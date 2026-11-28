@@ -130,7 +130,12 @@ static inline std::string modDiag(const uint8_t* buf, uint32_t bufSize) {
     for (int i = 0; i < 16; i++) { snprintf(t, sizeof t, "%02X", buf[12 + i]); s += t; }
     s += " enc[0..16)=";
     for (int i = 0; i < 16 && MOD_HDR + i < bufSize; i++) { snprintf(t, sizeof t, "%02X", buf[MOD_HDR + i]); s += t; }
-    uint8_t d[16]; memcpy(d, buf + MOD_HDR, 16);
+    // A .mod can be as short as the 0x1C header check that admitted it;
+    // only decrypt what is actually there.
+    uint8_t d[16] = { 0 };
+    size_t dn = bufSize > MOD_HDR ? bufSize - MOD_HDR : 0;
+    if (dn > 16) dn = 16;
+    memcpy(d, buf + MOD_HDR, dn);
     uint32_t key[4], rounds; modKey(0, key, rounds); tea_decrypt(d, 16, key, rounds);
     s += " dec0[0..16)=";
     for (int i = 0; i < 16; i++) { snprintf(t, sizeof t, "%02X", d[i]); s += t; }
@@ -336,12 +341,44 @@ static inline bool brCheckGeometry(const BrChunk& geom, bool& nonEmpty, std::str
     }
     if (!native && numVerts > 0) {
         uint64_t e0 = geometryStructSize(sd, slen, false);
-        uint64_t e1 = e0 ? e0 : geometryStructSize(sd, slen, true);
+        uint64_t e1 = geometryStructSize(sd, slen, true);
         bool fits = (e0 > 0 && e0 <= slen) || (e1 > 0 && e1 <= slen);
         if (!fits) {
             snprintf(t, sizeof t, "a geometry declares more data (%u verts, %u tris) than the file holds - the model is truncated", numVerts, numTris);
             why = t;
             return false;
+        }
+    }
+    if (!native && numTris > 0) {
+        // librw builds meshes by bucketing triangles under their material
+        // index, guarded only by an assert; a triangle naming a material
+        // the list does not have writes outside the bucket array while
+        // streaming. Zero materials with triangles is that same write.
+        if (numMats == 0) {
+            why = "a geometry declares triangles but no materials";
+            return false;
+        }
+        // The material ids themselves are only judged when the struct
+        // layout is pinned exactly (one size variant reproduces the chunk
+        // byte for byte); anything else keeps the policy of not judging
+        // what could not be parsed.
+        uint64_t e0 = geometryStructSize(sd, slen, false);
+        uint64_t e1 = geometryStructSize(sd, slen, true);
+        if (e0 == slen || e1 == slen) {
+            bool withF = e0 != slen;
+            uint32_t numTex = (flags >> 16) & 0xFF;
+            if (numTex == 0) numTex = (flags & 0x04 ? 1 : 0) + (flags & 0x80 ? 2 : 0);
+            size_t triOff = 16 + (withF ? 12 : 0)
+                + ((flags & 0x08) ? (size_t)numVerts * 4 : 0)
+                + (size_t)numTex * numVerts * 8;
+            for (uint32_t ti = 0; ti < numTris; ti++) {
+                uint32_t matId = rd16(sd + triOff + (size_t)ti * 8 + 4);
+                if (matId >= numMats) {
+                    snprintf(t, sizeof t, "a geometry triangle names material %u of %u", matId, numMats);
+                    why = t;
+                    return false;
+                }
+            }
         }
     }
 
@@ -693,27 +730,34 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
                 if (type <= 6) fixMatFxBlob(node.kids[extIdx].kids[fxIdx].data, st);
                 else {
                     RwNode extracted; bool got = false;
-                    if (!hasTex) {
+                    {
                         const MatFxTex* pick = nullptr;
                         for (auto& t : texs) { if (t.key == "diffuseTex") pick = &t; }
                         if (!pick) { for (auto& t : texs) { if (t.key == "albedoTex") pick = &t; } }
                         if (!pick) { for (auto& t : texs) { if (t.key == "baseColorTex" || t.key == "colorTex") pick = &t; } }
                         const MatFxTex* mask = nullptr; const MatFxTex* lay[4] = { nullptr, nullptr, nullptr, nullptr };
                         if (!pick) {
-                            // pbrTerrain: диффуза нет вовсе; наружу выносим маску (имя = имя модели), а рецепт запекания отдаём сборщику TXD
+                            // pbrTerrain: диффуза в блобе нет; наружу выносим маску (имя = имя модели), а рецепт запекания отдаём сборщику TXD
                             for (auto& t : texs) { if (t.key == "landscapeMask") mask = &t; else if (t.key == "landscapeMapR") lay[0] = &t; else if (t.key == "landscapeMapG") lay[1] = &t; else if (t.key == "landscapeMapB") lay[2] = &t; else if (t.key == "landscapeMapA") lay[3] = &t; }
                             for (int i = 0; i < 4; i++) if (lay[i] && matfxTexName(node.kids[extIdx].kids[fxIdx].data.data(), *lay[i]).empty()) lay[i] = nullptr;   // пустой слот слоя (тип 9)
-                            if (mask) pick = mask; else for (auto& t : texs) { if (t.key.rfind("landscapeMap", 0) == 0) { pick = &t; break; } }
                         }
-                        if (pick) {
+                        if (mask) {
+                            // Рецепт регистрируем и когда у материала уже есть свой rwTEXTURE (у террейна это
+                            // обычно та же маска в роли диффуза): раньше рецепт терялся вместе с hasTex, сплат
+                            // не собирался и в игре была видна сырая маска. Имена берём из блоба, поэтому рецепт
+                            // полезен сборщику TXD даже без разбора дерева текстуры маски.
+                            const auto& blob = node.kids[extIdx].kids[fxIdx].data;
+                            TerrainRecipe r; r.tex = normTexName(matfxTexName(blob.data(), *mask));
+                            for (int i = 0; i < 4; i++) if (lay[i]) r.layers[i] = normTexName(matfxTexName(blob.data(), *lay[i]));
+                            if (type == 9) matfx9Scales(blob.data(), blob.size(), r.scale); else matfx10Vec4(blob.data(), blob.size(), "landscapeScale", r.scale);
+                            if (!r.tex.empty()) { st.recipes.push_back(r); st.terrain++; }
+                            if (!hasTex) pick = mask;
+                        } else if (!pick) {
+                            for (auto& t : texs) { if (t.key.rfind("landscapeMap", 0) == 0) { pick = &t; break; } }
+                        }
+                        if (!hasTex && pick) {
                             std::vector<RwNode> nodes; const auto& blob = node.kids[extIdx].kids[fxIdx].data;
                             if (parseChildren(blob.data() + pick->off, pick->len, nodes, 8) && nodes.size() == 1 && nodes[0].container) { extracted = std::move(nodes[0]); got = true; }
-                            if (got && pick == mask) {
-                                TerrainRecipe r; r.tex = normTexName(matfxTexName(blob.data(), *mask));
-                                for (int i = 0; i < 4; i++) if (lay[i]) r.layers[i] = normTexName(matfxTexName(blob.data(), *lay[i]));
-                                if (type == 9) matfx9Scales(blob.data(), blob.size(), r.scale); else matfx10Vec4(blob.data(), blob.size(), "landscapeScale", r.scale);
-                                if (!r.tex.empty()) { st.recipes.push_back(r); st.terrain++; }
-                            }
                         }
                     }
                     float pbrRefl = -1.f;

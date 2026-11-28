@@ -5,11 +5,16 @@
 #include "Particle.h"
 #include "RpAnimBlend.h"
 #include "AnimBlendClumpData.h"
-#include "Bones.h"
+#include "eBoneTag.h"
+#include "PedNode.h"
 #include "Ped.h"
+#include "PedIntelligence.h"
+#include "TaskSimpleStandStill.h"
 #include "TaskSimpleSwim.h"
 #include "TaskSimpleClimb.h"
 #include "AnimBlendAssociation.h"
+#include "AnimBlendHierarchy.h"
+#include "AnimBlendStaticAssociation.h"
 #include "Fire.h"
 #include "DMAudio.h"
 #include "General.h"
@@ -43,7 +48,6 @@
 #include "CutsceneShadow.h"
 #include "Clock.h"
 #include "Wanted.h"
-#include "SaveBuf.h"
 
 CPed *gapTempPedList[50];
 uint16 gnNumTempPedList;
@@ -68,6 +72,11 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 #ifdef USE_CUTSCENE_SHADOW_FOR_PED
 	m_pRTShadow = nil;
 #endif
+	m_pIntelligence = nil;
+	bHasJustLeftCar = false;
+	bHasJustSoughtCover = false;
+	bIgnoreHeightCheckOnGotoPointTask = false;
+	m_nRandomSeed = (uint16)CGeneral::GetRandomNumber();
 	// Until the first PreRender poses this ped, bone queries answer from the
 	// standard table rather than from an unposed hierarchy.
 	bCalledPreRender = false;
@@ -82,6 +91,17 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_pSwimTask = nil;
 	m_fSwimStopTime = 0.0f;
 	m_nPedType = pedType;
+	// SA: every ped is born with its intelligence - task manager, event
+	// machinery and scanners. It is pool-allocated (140 slots); if that pool
+	// is exhausted this stays nil and the ped simply has no SA brain yet.
+	m_pIntelligence = new CPedIntelligence(this);
+	if(m_pIntelligence){
+		// SA CPed's birth task: stand still, looped, until something
+		// better (a wander, a script command, an event response) takes
+		// the primary slots. TASK_PRIMARY_DEFAULT is the lowest primary,
+		// so this only ever runs when nothing else wants the ped.
+		m_pIntelligence->GetTaskManager().SetTask(new CTaskSimpleStandStill(0, true, false, 8.0f), TASK_PRIMARY_DEFAULT);
+	}
 	// A ped is asked for its stats before its model is set, and 48 places read
 	// them without a test. Start on the standard stat entry rather than on
 	// whatever a fresh allocation held.
@@ -125,6 +145,7 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_phoneTalkTimer = 0;
 	m_stateUnused = 0;
 	m_leaveCarTimer = 0;
+	m_enterCarTaskTimer = 0;
 	m_getUpTimer = 0;
 	m_attackTimer = 0;
 	m_timerUnused = 0;
@@ -398,6 +419,8 @@ CPed::~CPed(void)
 	m_pSwimTask = nil;
 	delete m_pClimbTask;
 	m_pClimbTask = nil;
+	delete m_pIntelligence;
+	m_pIntelligence = nil;
 	CWorld::Remove(this);
 	if (m_attractor)
 		GetPedAttractorManager()->DeRegisterPed(this, m_attractor);
@@ -410,7 +433,7 @@ CPed::~CPed(void)
 			// FIX: Passenger counter now being decreased after removing ourself from vehicle.
 			m_pMyVehicle->RemovePassenger(this);
 		}
-		if (m_nPedState == PED_EXIT_CAR || m_nPedState == PED_DRAGGED_FROM_CAR)
+		if (LeavingCar() || BeingDraggedOutOfCar())
 			m_pMyVehicle->m_nGettingOutFlags &= ~door_flag;
 		bInVehicle = false;
 		m_pMyVehicle = nil;
@@ -460,7 +483,6 @@ CPed::Initialise(void)
 	debug("Initialising CPed...\n");
 	CPedType::Initialise();
 	LoadFightData();
-	SetAnimOffsetForEnterOrExitVehicle();
 	debug("CPed ready\n");
 }
 
@@ -520,13 +542,13 @@ CPed::SetModelIndex(uint32 mi)
 	RpAnimBlendClumpFillFrameArray(GetClump(), m_pFrames);
 	// Associations are built against a skeleton-specific reference clump. This
 	// call also retries groups that had no native/SA reference during startup.
-	CAnimManager::CreateAnimAssocGroups(GetModelIndex());
+	CAnimManager::CreateAnimAssocGroups();
 	CAnimManager::AddAnimation(GetClump(), m_animGroup, ANIM_ID_IDLE);
 
 	if (!CanUseTorsoWhenLooking())
 		m_pedIK.m_flags |= CPedIK::LOOKAROUND_HEAD_ONLY;
 
-	(*RPANIMBLENDCLUMPDATA(m_rwObject))->velocity2d = &m_vecAnimMoveDelta;
+	RpAnimBlendClumpGetData(GetClump())->m_PedPosition = (CVector*)&m_vecAnimMoveDelta;
 
 	if(modelInfo->GetHitColModel() == nil)
 		modelInfo->CreateHitColModelSkinned(GetClump());
@@ -723,9 +745,9 @@ CPed::SetMoveAnimSpeed(CAnimBlendAssociation *assoc)
 {
 	float pitchFactor = Clamp(m_pedIK.m_fSlopePitch, -0.3f, 0.3f);
 	if (CharCreatedBy == MISSION_CHAR)
-		assoc->speed = pitchFactor + 1.0f;
+		assoc->m_Speed = pitchFactor + 1.0f;
 	else
-		assoc->speed = pitchFactor + 1.2f - m_randomSeed * (1.0f / MYRAND_MAX) * 0.4f;
+		assoc->m_Speed = pitchFactor + 1.2f - m_randomSeed * (1.0f / MYRAND_MAX) * 0.4f;
 }
 
 void
@@ -736,7 +758,7 @@ CPed::SetMoveAnim(void)
 
 	// A swimmer's legs belong to the stroke and a climber's to the climb. The
 	// ground blend would override both: the walk cycle does not exist in
-	// ASSOCGRP_SWIM, so asking for it mid-stroke replaced the stroke with a
+	// ANIM_GROUP_SWIM, so asking for it mid-stroke replaced the stroke with a
 	// standing ped's idle and the swimmer appeared to walk on the water.
 	if (m_pSwimTask || m_pClimbTask || (bIsDucking && bCrouchWhenShooting))
 		return;
@@ -748,11 +770,11 @@ CPed::SetMoveAnim(void)
 
 	AssocGroupId animGroupToUse;
 	if (m_leader && m_leader->IsPlayer())
-		animGroupToUse = ASSOCGRP_PLAYER;
+		animGroupToUse = ANIM_GROUP_PLAYER;
 	else
 		animGroupToUse = m_animGroup;
 
-	CAnimBlendAssociation *animAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_BLOCK);
+	CAnimBlendAssociation *animAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_SECONDARY_TASK_ANIM);
 	if (!animAssoc) {
 		animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIGHT_IDLE);
 		if (!animAssoc)
@@ -763,8 +785,8 @@ CPed::SetMoveAnim(void)
 
 		if (animAssoc) {
 			CAnimBlendAssociation *idleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE);
-			if (!idleAssoc || idleAssoc->blendDelta <= 0.0f) {
-				animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			if (!idleAssoc || idleAssoc->m_BlendDelta <= 0.0f) {
+				animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				animAssoc = CAnimManager::BlendAnimation(GetClump(), animGroupToUse, ANIM_ID_IDLE, 8.0f);
 			}
 		}
@@ -777,8 +799,8 @@ CPed::SetMoveAnim(void)
 
 		if (animAssoc) {
 			CAnimBlendAssociation *idleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE);
-			if (!idleAssoc || idleAssoc->blendDelta <= 0.0f) {
-				animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			if (!idleAssoc || idleAssoc->m_BlendDelta <= 0.0f) {
+				animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				animAssoc = CAnimManager::BlendAnimation(GetClump(), animGroupToUse, ANIM_ID_IDLE, 4.0f);
 			}
 		}
@@ -786,12 +808,12 @@ CPed::SetMoveAnim(void)
 	if (!animAssoc) {
 		m_nStoredMoveState = m_nMoveState;
 		if (m_nMoveState == PEDMOVE_WALK || m_nMoveState == PEDMOVE_RUN || m_nMoveState == PEDMOVE_SPRINT) {
-			for (CAnimBlendAssociation *assoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_PARTIAL);
-				assoc; assoc = RpAnimBlendGetNextAssociation(assoc, ASSOC_PARTIAL)) {
+			for (CAnimBlendAssociation *assoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_IS_PARTIAL);
+				assoc; assoc = RpAnimBlendGetNextAssociation(assoc, ANIMATION_IS_PARTIAL)) {
 
-				if (!(assoc->flags & ASSOC_FADEOUTWHENDONE)) {
-					assoc->blendDelta = -2.0f;
-					assoc->flags |= ASSOC_DELETEFADEDOUT;
+				if (!(assoc->m_Flags & ANIMATION_IS_FINISH_AUTO_REMOVE)) {
+					assoc->m_BlendDelta = -2.0f;
+					assoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 
@@ -830,7 +852,7 @@ CPed::SetMoveAnim(void)
 					walkAssoc = RpAnimBlendClumpGetAssociation(m_leader->GetClump(), ANIM_ID_SPRINT);
 
 				if (walkAssoc) {
-					animAssoc->speed = walkAssoc->speed;
+					animAssoc->m_Speed = walkAssoc->m_Speed;
 				} else {
 					SetMoveAnimSpeed(animAssoc);
 				}
@@ -848,7 +870,7 @@ CPed::StopNonPartialAnims(void)
 
 	for (assoc = RpAnimBlendClumpGetFirstAssociation(GetClump()); assoc; assoc = RpAnimBlendGetNextAssociation(assoc)) {
 		if (!assoc->IsPartial())
-			assoc->flags &= ~ASSOC_RUNNING;
+			assoc->m_Flags &= ~ANIMATION_IS_PLAYING;
 	}
 }
 
@@ -859,7 +881,7 @@ CPed::RestartNonPartialAnims(void)
 
 	for (assoc = RpAnimBlendClumpGetFirstAssociation(GetClump()); assoc; assoc = RpAnimBlendGetNextAssociation(assoc)) {
 		if (!assoc->IsPartial())
-			assoc->SetRun();
+			assoc->m_Flags |= ANIMATION_IS_PLAYING;
 	}
 }
 
@@ -1160,7 +1182,7 @@ CPed::CanUseTorsoWhenLooking(void)
 	// vetoed it for every female animation group, which is why women never
 	// turned their torso to look at something - the head swung on its own and
 	// the body stayed square to the direction of travel.
-	if(m_nPedState == PED_DRIVING || m_nPedState == PED_DRAGGED_FROM_CAR)
+	if(m_nPedState == PED_DRIVING || BeingDraggedOutOfCar())
 		return false;
 	if(bIsDucking)
 		return false;
@@ -1283,11 +1305,11 @@ CPed::MoveHeadToLook(void)
 		}
 
 		if (animToPlay != ANIM_ID_UNDEFINED) {
-			CAnimBlendAssociation *newAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, animToPlay, 4.0f);
+			CAnimBlendAssociation *newAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, animToPlay, 4.0f);
 
 			if (newAssoc) {
-				newAssoc->flags |= ASSOC_FADEOUTWHENDONE;
-				newAssoc->flags |= ASSOC_DELETEFADEDOUT;
+				newAssoc->m_Flags |= ANIMATION_IS_FINISH_AUTO_REMOVE;
+				newAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 			}
 		}
 		bShakeFist = false;
@@ -1380,7 +1402,7 @@ CPed::GetAimAnimBlendAmount(void)
 
 	// -1 means "no blend", which makes MoveLimb step towards the target the way
 	// SA does when the fire animation is not playing yet.
-	return aimAssoc ? aimAssoc->blendAmount : -1.0f;
+	return aimAssoc ? aimAssoc->m_BlendAmount : -1.0f;
 }
 
 void
@@ -1664,7 +1686,7 @@ CPed::CalculateNewVelocity(void)
 	if(!fightAssoc)
 		fightAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIGHT_IDLE);
 
-	if ((!idleAssoc || idleAssoc->blendAmount < 0.5f) && !fightAssoc && !bIsDucking) {
+	if ((!idleAssoc || idleAssoc->m_BlendAmount < 0.5f) && !fightAssoc && !bIsDucking) {
 		LimbOrientation newUpperLegs;
 		newUpperLegs.yaw = localWalkAngle;
 
@@ -1962,7 +1984,7 @@ CPed::ProcessBuoyancy(void)
 							InflictDamage(nil, WEAPONTYPE_DROWNING, 15.0f, PED_PIECE_TORSO, false);
 
 						if (bIsInTheAir) {
-							RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
+							RpAnimBlendClumpSetBlendDeltas(GetClump(), ANIMATION_IS_PARTIAL, -1000.0f);
 							bIsInTheAir = false;
 						}
 						pos.z = pos.z - 0.8f;
@@ -2278,7 +2300,7 @@ CPed::ProcessControl(void)
 								if (!runAssoc)
 									runAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_SPRINT);
 
-								if (runAssoc && runAssoc->blendAmount > 0.9f && runAssoc->IsRunning()) {
+								if (runAssoc && runAssoc->m_BlendAmount > 0.9f && runAssoc->IsPlaying()) {
 									SetWaitState(WAITSTATE_HITWALL, nil);
 								}
 							}
@@ -2310,7 +2332,7 @@ CPed::ProcessControl(void)
 									float angleToFace;
 
 									if (m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT && m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS) {
-										if (m_nPedState != PED_SEEK_POSITION && m_nPedState != PED_SEEK_CAR) {
+										if (m_nPedState != PED_SEEK_POSITION) {
 											if (m_nPedState == PED_WANDER_PATH) {
 												m_pNextPathNode = &ThePaths.m_pathNodes[closestNodeId];
 												CVector bestCoords = CPathFind::TakeWidthIntoAccountForWandering(m_pNextPathNode, m_randomSeed);
@@ -2447,7 +2469,7 @@ CPed::ProcessControl(void)
 								if (!bVehEnterDoorIsBlocked) {
 									if (collidingVeh->GetStatus() != STATUS_PLAYER || CharCreatedBy == MISSION_CHAR) {
 
-										if (m_nPedState == PED_SEEK_CAR) {
+										if (EnteringCar()) {
 											SetDirectionToWalkAroundObject(collidingVeh);
 											CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
 										} else {
@@ -2457,7 +2479,7 @@ CPed::ProcessControl(void)
 										if (CTimer::GetTimeInMilliseconds() >= CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer
 											|| m_nPedStateTimer >= CTimer::GetTimeInMilliseconds()) {
 
-											if (m_nPedState == PED_SEEK_CAR) {
+											if (EnteringCar()) {
 												SetDirectionToWalkAroundObject(collidingVeh);
 												CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
 											} else {
@@ -2789,8 +2811,8 @@ CPed::ProcessControl(void)
 							jumpAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FALL_GLIDE);
 
 						if (jumpAssoc) {
-							jumpAssoc->blendDelta = -3.0f;
-							jumpAssoc->flags |= ASSOC_DELETEFADEDOUT;
+							jumpAssoc->m_BlendDelta = -3.0f;
+							jumpAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 						}
 						if (m_nPedState == PED_JUMP)
 							m_nPedState = PED_IDLE;
@@ -2801,8 +2823,8 @@ CPed::ProcessControl(void)
 							jumpAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FALL_GLIDE);
 
 						if (jumpAssoc) {
-							jumpAssoc->blendDelta = -3.0f;
-							jumpAssoc->flags |= ASSOC_DELETEFADEDOUT;
+							jumpAssoc->m_BlendDelta = -3.0f;
+							jumpAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 						}
 					}
 				} else {
@@ -2889,6 +2911,14 @@ CPed::ProcessControl(void)
 				if (!CWorld::TestSphereAgainstWorld(posToCheck, 0.2f, this, true, true, false, true, false, false))
 					bHeadStuckInCollision = false;
 			}
+			// SA intelligence tick: scanners, events, tasks. The VC
+			// objective driver below still steers the ped until its
+			// removal slice; the intelligence runs alongside so its
+			// state (scanners, event history, mental state) is live.
+			if (m_pIntelligence) {
+				m_pIntelligence->ProcessFirst();
+				m_pIntelligence->Process();
+			}
 			ProcessObjective();
 			if (!bIsAimingGun) {
 				if (bIsRestoringGun)
@@ -2924,7 +2954,7 @@ CPed::ProcessControl(void)
 					CPad *pad = CPad::GetPad(0);
 
 					if (!pad->ArePlayerControlsDisabled()) {
-						int vehAnim = m_pVehicleAnim->animId;
+						int vehAnim = m_pVehicleAnim->m_AnimId;
 
 						int16 padWalkX = pad->GetPedWalkLeftRight();
 						int16 padWalkY = pad->GetPedWalkUpDown();
@@ -2937,14 +2967,14 @@ CPed::ProcessControl(void)
 									bCancelEnteringCar = true;
 								} else
 									cancelJack = true;
-							} else if (vehAnim == ANIM_ID_CAR_OPEN_LHS && m_pVehicleAnim->GetTimeLeft() > 0.75f) {
+							} else if (vehAnim == ANIM_ID_CAR_OPEN_LHS && (m_pVehicleAnim->m_BlendHier->m_fTotalTime - m_pVehicleAnim->m_CurrentTime) > 0.75f) {
 								cancelJack = true;
 							} else if (vehAnim == ANIM_ID_CAR_PULLOUT_LHS || vehAnim == ANIM_ID_CAR_PULLOUT_LHS || vehAnim == ANIM_ID_CAR_PULLOUT_RHS || vehAnim == ANIM_ID_CAR_PULLOUT_RHS) {
 								bCancelEnteringCar = true;
 								cancelJack = false;
 							}
 						}
-						if (cancelJack && vehAnim == ANIM_ID_CAR_OPEN_LHS && m_pVehicleAnim->GetTimeLeft() > 0.75f && m_pVehicleAnim->GetTimeLeft() < 0.78f) {
+						if (cancelJack && vehAnim == ANIM_ID_CAR_OPEN_LHS && (m_pVehicleAnim->m_BlendHier->m_fTotalTime - m_pVehicleAnim->m_CurrentTime) > 0.75f && (m_pVehicleAnim->m_BlendHier->m_fTotalTime - m_pVehicleAnim->m_CurrentTime) < 0.78f) {
 							cancelJack = false;
 							QuitEnteringCar();
 							RestorePreviousObjective();
@@ -2977,11 +3007,6 @@ CPed::ProcessControl(void)
 				case PED_WANDER_PATH:
 					WanderPath();
 					break;
-				case PED_ENTER_CAR:
-				case PED_CARJACK:
-				{
-					break;
-				}
 				case PED_FLEE_POSITION:
 					ms_vec2DFleePosition = m_fleeFromPos;
 					Flee();
@@ -3024,12 +3049,6 @@ CPed::ProcessControl(void)
 					}
 					PointGunAt();
 					break;
-				case PED_SEEK_CAR:
-					SeekCar();
-					break;
-				case PED_SEEK_BOAT_POSITION:
-					SeekBoatPosition();
-					break;
 				case PED_BUY_ICE_CREAM:
 					BuyIceCream();
 					break;
@@ -3066,12 +3085,6 @@ CPed::ProcessControl(void)
 					break;
 				case PED_GETUP:
 					SetGetUp();
-					break;
-				case PED_ENTER_TRAIN:
-					EnterTrain();
-					break;
-				case PED_EXIT_TRAIN:
-					ExitTrain();
 					break;
 				case PED_DRIVING:
 				{
@@ -3139,11 +3152,11 @@ CPed::ProcessControl(void)
 				case PED_HANDS_UP:
 					if (m_pedStats->m_flags & STAT_GUN_PANIC) {
 						if (!RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_HANDSCOWER)) {
-							CAnimManager::AddAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HANDSCOWER);
+							CAnimManager::AddAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HANDSCOWER);
 							Say(SOUND_PED_HANDS_COWER);
 						}
 					} else if (!RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_HANDSUP)) {
-						CAnimManager::AddAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HANDSUP);
+						CAnimManager::AddAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HANDSUP);
 						Say(SOUND_PED_HANDS_UP);
 					}
 					break;
@@ -3473,19 +3486,19 @@ CPed::PlayFootSteps(void)
 		return;
 
 	for (; assoc; assoc = RpAnimBlendGetNextAssociation(assoc)) {
-		if (assoc->flags & ASSOC_WALK) {
+		if (assoc->m_Flags & ANIMATION_WALK) {
 			walkRunAssoc = assoc;
-			walkRunAssocBlend += assoc->blendAmount;
-		} else if ((assoc->flags & ASSOC_NOWALK) == 0) {
-			idleAssocBlend += assoc->blendAmount;
+			walkRunAssocBlend += assoc->m_BlendAmount;
+		} else if ((assoc->m_Flags & ANIMATION_DONT_ADD_TO_PARTIAL_BLEND) == 0) {
+			idleAssocBlend += assoc->m_BlendAmount;
 		}
 	}
 
 	if (walkRunAssoc && walkRunAssocBlend > 0.5f && idleAssocBlend < 1.0f) {
 
 		float stepStart = 1.f / 15.f;
-		float stepEnd = walkRunAssoc->hierarchy->totalLength / 2.0f + stepStart;
-		float currentTime = walkRunAssoc->currentTime;
+		float stepEnd = walkRunAssoc->m_BlendHier->m_fTotalTime / 2.0f + stepStart;
+		float currentTime = walkRunAssoc->m_CurrentTime;
 
 		if (isSkater) {
 			// both are unused
@@ -3493,7 +3506,7 @@ CPed::PlayFootSteps(void)
 			static float animSections = 15.f;
 
 			float moveStart, soundVolume, skateTime;
-			if (walkRunAssoc->animId == ANIM_ID_WALK) {
+			if (walkRunAssoc->m_AnimId == ANIM_ID_WALK) {
 				moveStart = 0.0f;
 				skateTime = 8.f / 15.f;
 			} else {
@@ -3525,11 +3538,11 @@ CPed::PlayFootSteps(void)
 					soundVolume = 1.f;
 					break;
 			}
-			if (soundVolume > 0.2f && currentTime > moveStart && currentTime - walkRunAssoc->timeStep <= moveStart) {
-				DMAudio.PlayOneShot(m_audioEntityId, SOUND_SKATING, ((int)(127.f * soundVolume) | (walkRunAssoc->animId << 8)));
+			if (soundVolume > 0.2f && currentTime > moveStart && currentTime - walkRunAssoc->m_TimeStep <= moveStart) {
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_SKATING, ((int)(127.f * soundVolume) | (walkRunAssoc->m_AnimId << 8)));
 			} else if (soundVolume > 0.2f) {
-				if (currentTime > skateTime && currentTime - walkRunAssoc->timeStep <= skateTime) {
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_SKATING, ((int)(127.f * soundVolume) | (walkRunAssoc->animId << 8)));
+				if (currentTime > skateTime && currentTime - walkRunAssoc->m_TimeStep <= skateTime) {
+					DMAudio.PlayOneShot(m_audioEntityId, SOUND_SKATING, ((int)(127.f * soundVolume) | (walkRunAssoc->m_AnimId << 8)));
 				}
 			}
 
@@ -3538,9 +3551,9 @@ CPed::PlayFootSteps(void)
 			
 			// This section is shortened/optimized for sanity.
 
-			if (currentTime >= stepStart && currentTime - walkRunAssoc->timeStep < stepStart)
+			if (currentTime >= stepStart && currentTime - walkRunAssoc->m_TimeStep < stepStart)
 				stepPart = 1;
-			else if (currentTime >= stepEnd && currentTime - walkRunAssoc->timeStep < stepEnd)
+			else if (currentTime >= stepEnd && currentTime - walkRunAssoc->m_TimeStep < stepEnd)
 				stepPart = 2;
 
 			if (stepPart != 0) {
@@ -4232,8 +4245,6 @@ CPed::CanPedReturnToState(void)
 	case PED_CHAT:
 	case PED_MUG:
 	case PED_AI_CONTROL:
-	case PED_SEEK_CAR:
-	case PED_SEEK_BOAT_POSITION:
 	case PED_FOLLOW_ROUTE:
 	case PED_CPR:
 	case PED_SOLICIT:
@@ -4250,7 +4261,7 @@ CPed::CanPedReturnToState(void)
 bool
 CPed::CanSetPedState(void)
 {
-	return !DyingOrDead() && m_nPedState != PED_ARRESTED && !EnteringCar() && m_nPedState != PED_STEAL_CAR;
+	return !DyingOrDead() && m_nPedState != PED_ARRESTED && !EnteringCar();
 }
 
 bool
@@ -4278,10 +4289,10 @@ CPed::PedGetupCB(CAnimBlendAssociation* animAssoc, void* arg)
 	CPed* ped = (CPed*)arg;
 
 	if (ped->m_nPedState == PED_GETUP)
-		RpAnimBlendClumpSetBlendDeltas(ped->GetClump(), ASSOC_PARTIAL, -1000.0f);
+		RpAnimBlendClumpSetBlendDeltas(ped->GetClump(), ANIMATION_IS_PARTIAL, -1000.0f);
 
 	ped->bFallenDown = false;
-	animAssoc->blendDelta = -1000.0f;
+	animAssoc->m_BlendDelta = -1000.0f;
 	if (ped->m_nPedState == PED_GETUP)
 		ped->RestorePreviousState();
 
@@ -4312,7 +4323,7 @@ CPed::PedLandCB(CAnimBlendAssociation* animAssoc, void* arg)
 {
 	CPed* ped = (CPed*)arg;
 
-	animAssoc->blendDelta = -1000.0f;
+	animAssoc->m_BlendDelta = -1000.0f;
 	ped->bIsLanding = false;
 
 	if (ped->m_nPedState == PED_JUMP)
@@ -4329,532 +4340,8 @@ CPed::PedStaggerCB(CAnimBlendAssociation* animAssoc, void* arg)
 		// nothing
 	*/
 }
-void
-CPed::PedSetOutCarCB(CAnimBlendAssociation *animAssoc, void *arg)
-{
-	CPed *ped = (CPed*)arg;
 
-	CVehicle *veh = ped->m_pMyVehicle;
 
-	bool startedToRun = false;
-	ped->bUsesCollision = true;
-	ped->m_actionX = 0.0f;
-	ped->m_actionY = 0.0f;
-	ped->bVehExitWillBeInstant = false;
-	if (veh && veh->IsBoat())
-		ped->ApplyMoveSpeed();
-
-	if (ped->m_objective == OBJECTIVE_LEAVE_CAR)
-		ped->RestorePreviousObjective();
-	else if (ped->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE) {
-		ped->m_fHealth = 0.0f;
-		ped->SetDie(ANIM_ID_FLOOR_HIT, 4.0f, 0.5f);
-	}
-
-	ped->bInVehicle = false;
-	if (veh && (veh->IsAutomobile() || veh->IsBike())) {
-		CWorld::pIgnoreEntity = veh;
-		if (CWorld::TestSphereAgainstWorld(ped->GetPosition() - CVector(0.f, 0.f, 0.2f),
-				0.4f, veh, true, true, false, false, false, false)
-			|| CWorld::TestSphereAgainstWorld(ped->GetPosition() + CVector(0.f, 0.f, 0.2f),
-				0.4f, veh, true, true, false, false, false, false)
-			|| !CWorld::GetIsLineOfSightClear(veh->GetPosition(), ped->GetPosition(), true, false, false, true, false, false, false)) {
-			CWorld::pIgnoreEntity = nil;
-			ped->PositionPedOutOfCollision();
-		}
-		CWorld::pIgnoreEntity = nil;
-	}
-
-	if (ped->m_nPedState == PED_EXIT_CAR) {
-		if (ped->m_nPedType == PEDTYPE_COP) {
-			ped->SetIdle();
-			if (((CCopPed*)ped)->m_nCopType == COP_MIAMIVICE && ped->m_pMyVehicle && ped->m_pMyVehicle->pDriver == ped) {
-				DMAudio.PlayOneShot(ped->m_audioEntityId, SOUND_PED_MIAMIVICE_EXITING_CAR, 0.f);
-			}
-		} else
-			ped->RestorePreviousState();
-
-		veh = ped->m_pMyVehicle;
-		if (ped->bFleeAfterExitingCar && veh) {
-			ped->bFleeAfterExitingCar = false;
-			ped->SetFlee(veh->GetPosition(), 12000);
-			ped->bUsePedNodeSeek = true;
-			ped->m_pNextPathNode = nil;
-			if (CGeneral::GetRandomNumber() & 1 || ped->m_pedStats->m_nFear > 70) {
-				ped->SetMoveState(PEDMOVE_SPRINT);
-				ped->Say(SOUND_PED_FLEE_SPRINT);
-			} else {
-				ped->SetMoveState(PEDMOVE_RUN);
-				ped->Say(SOUND_PED_FLEE_RUN);
-			}
-			startedToRun = true;
-
-			// This is not a good way to do this...
-			ped->m_nLastPedState = PED_WANDER_PATH;
-
-		} else if (ped->bWanderPathAfterExitingCar) {
-			ped->SetWanderPath(CGeneral::GetRandomNumberInRange(0.0f, 8.0f));
-			ped->bWanderPathAfterExitingCar = false;
-			if (ped->m_nPedType == PEDTYPE_PROSTITUTE)
-				ped->SetObjectiveTimer(30000);
-			ped->m_nLastPedState = PED_NONE;
-
-		} else if (ped->bGonnaKillTheCarJacker) {
-
-			// Kill objective is already given at this point.
-			ped->bGonnaKillTheCarJacker = false;
-			if (ped->m_pedInObjective) {
-				if (!(CGeneral::GetRandomNumber() & 1)
-					&& ped->m_nPedType != PEDTYPE_COP
-					&& (!ped->m_pedInObjective->IsPlayer() || !CTheScripts::IsPlayerOnAMission())) {
-					ped->ClearObjective();
-					ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
-				}
-				ped->m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + 1500;
-			}
-			int waitTime = 1500;
-			ped->SetWaitState(WAITSTATE_PLAYANIM_COWER, &waitTime);
-			ped->SetMoveState(PEDMOVE_RUN);
-			startedToRun = true;
-		} else if (ped->m_objective == OBJECTIVE_NONE && ped->CharCreatedBy != MISSION_CHAR && ped->m_nPedState == PED_IDLE && !ped->IsPlayer()) {
-			ped->SetWanderPath(CGeneral::GetRandomNumberInRange(0.0f, 8.0f));
-		}
-	} else if (ped->m_nPedState == PED_DRIVING) {
-		ped->m_nPedState = PED_IDLE;
-	}
-
-	if (animAssoc)
-		animAssoc->blendDelta = -1000.0f;
-
-	ped->RestartNonPartialAnims();
-	ped->m_pVehicleAnim = nil;
-	ped->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
-	veh = ped->m_pMyVehicle;
-	if (veh) {
-		if (ped->m_nPedType == PEDTYPE_PROSTITUTE) {
-			if (veh->pDriver) {
-				if (veh->pDriver->IsPlayer() && ped->CharCreatedBy == RANDOM_CHAR) {
-					CWorld::Players[CWorld::PlayerInFocus].m_nNextSexMoneyUpdateTime = 0;
-					CWorld::Players[CWorld::PlayerInFocus].m_nNextSexFrequencyUpdateTime = 0;
-					CWorld::Players[CWorld::PlayerInFocus].m_pHooker = nil;
-					CWorld::Players[CWorld::PlayerInFocus].m_nMoney -= 100;
-					if (CWorld::Players[CWorld::PlayerInFocus].m_nMoney < 0)
-						CWorld::Players[CWorld::PlayerInFocus].m_nMoney = 0;
-				}
-			}
-		}
-		if (veh && veh->IsBike())
-			// BUG? 
-			veh->m_nGettingOutFlags &= ~GetBikeDoorFlag(ped->m_vehDoor);
-		else
-			veh->m_nGettingOutFlags &= ~GetCarDoorFlag(ped->m_vehDoor);
-
-		if (veh->pDriver == ped) {
-			veh->RemoveDriver();
-#ifndef FIX_BUGS // RemoveDriver does it anyway
-			veh->SetStatus(STATUS_ABANDONED);
-#endif
-			if (veh->m_nDoorLock == CARLOCK_LOCKED_INITIALLY)
-				veh->m_nDoorLock = CARLOCK_UNLOCKED;
-			if (ped->m_nPedType == PEDTYPE_COP && veh->IsLawEnforcementVehicle())
-				veh->ChangeLawEnforcerState(false);
-			if (veh->IsBike()) {
-				if (Abs(veh->m_vecMoveSpeed.x) < 0.1 && Abs(veh->m_vecMoveSpeed.y) < 0.1f) {
-					((CBike*)veh)->bIsStanding = true;
-				}
-			}
-		} else {
-			veh->RemovePassenger(ped);
-		}
-
-		if (veh->bIsBus && !veh->IsUpsideDown() && !veh->IsOnItsSide()) {
-			float angleAfterExit;
-			if (ped->m_vehDoor == CAR_DOOR_LF) {
-				angleAfterExit = HALFPI + veh->GetForward().Heading();
-			} else {
-				angleAfterExit = veh->GetForward().Heading() - HALFPI;
-			}
-			ped->SetHeading(angleAfterExit);
-			ped->m_fRotationDest = angleAfterExit;
-			ped->m_fRotationCur = angleAfterExit;
-			if (!ped->bBusJacked)
-				ped->SetMoveState(PEDMOVE_WALK);
-		}
-		if (CGarages::IsPointWithinAnyGarage(ped->GetPosition()))
-			veh->bLightsOn = false;
-	}
-
-	if (ped->IsPlayer())
-		AudioManager.PlayerJustLeftCar();
-
-	ped->ReplaceWeaponWhenExitingVehicle();
-
-	ped->bOnBoat = false;
-	if (ped->bBusJacked) {
-		ped->SetFall(1500, ANIM_ID_KO_SKID_BACK, false);
-		ped->bBusJacked = false;
-	}
-	ped->m_nStoredMoveState = PEDMOVE_NONE;
-	if (!ped->IsPlayer()) {
-		// It's a shame...
-#ifdef FIX_BUGS
-		int createdBy = ped->CharCreatedBy;
-#else
-		int createdBy = !ped->CharCreatedBy;
-#endif
-
-		if (createdBy == MISSION_CHAR && !startedToRun)
-			ped->SetMoveState(PEDMOVE_WALK);
-	}
-	ped->bHeldHostageInCar = false;
-}
-
-void
-CPed::PedSetDraggedOutCarCB(CAnimBlendAssociation *dragAssoc, void *arg)
-{
-	CAnimBlendAssociation *quickJackedAssoc;
-	CVehicle *vehicle; 
-	CPed *ped = (CPed*)arg;
-
-	uint8 exitFlags = 0;
-	quickJackedAssoc = RpAnimBlendClumpGetAssociation(ped->GetClump(), ANIM_ID_CAR_CLOSEDOOR_LHS_0);
-	if (dragAssoc && dragAssoc->animId == ANIM_ID_BIKE_HIT && ped->m_pMyVehicle) {
-		if (ped->m_vehDoor == CAR_DOOR_LF || ped->m_vehDoor == CAR_DOOR_RF) {
-			CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_BIKE_FALL_OFF, 100.0f);
-			ped->m_pMyVehicle->m_nGettingOutFlags &= ~(CAR_DOOR_FLAG_RF | CAR_DOOR_FLAG_LF);
-		} else {
-			CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_BIKE_FALLR, 100.0f);
-			ped->m_pMyVehicle->m_nGettingOutFlags &= ~(CAR_DOOR_FLAG_RR | CAR_DOOR_FLAG_LR);
-		}
-		((CBike*)ped->m_pMyVehicle)->KnockOffRider(WEAPONTYPE_UNIDENTIFIED, 0, ped, true);
-		return;
-	}
-
-	if (ped->m_nPedState != PED_ARRESTED) {
-		ped->m_nLastPedState = PED_NONE;
-		if (dragAssoc)
-			dragAssoc->blendDelta = -1000.0f;
-	}
-	ped->RestartNonPartialAnims();
-	ped->m_pVehicleAnim = nil;
-	ped->m_pSeekTarget = nil;
-	vehicle = ped->m_pMyVehicle;
-
-	if (vehicle && vehicle->IsBike())
-		exitFlags = GetBikeDoorFlagInclJumpInFromFront(ped->m_vehDoor);
-	else
-		exitFlags = GetCarDoorFlag(ped->m_vehDoor);
-
-	if (vehicle)
-		vehicle->m_nGettingOutFlags &= ~exitFlags;
-
-	if (vehicle) {
-		if (vehicle->pDriver == ped) {
-			vehicle->RemoveDriver();
-			if (vehicle->m_nDoorLock == CARLOCK_LOCKED_INITIALLY)
-				vehicle->m_nDoorLock = CARLOCK_UNLOCKED;
-
-			if (ped->m_nPedType == PEDTYPE_COP && vehicle->IsLawEnforcementVehicle())
-				vehicle->ChangeLawEnforcerState(false);
-		} else {
-			vehicle->RemovePassenger(ped);
-		}
-	}
-	ped->bInVehicle = false;
-	if (ped->IsPlayer())
-		AudioManager.PlayerJustLeftCar();
-
-	if (ped->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE) {
-		ped->m_fHealth = 0.0f;
-		if(dragAssoc)
-			dragAssoc->SetDeleteCallback(PedSetDraggedOutCarPositionCB, ped);
-		else
-			PedSetDraggedOutCarPositionCB(nil, ped);
-		ped->SetDie(ANIM_ID_FLOOR_HIT, 1000.0f, 0.5f);
-		return;
-	}
-
-	if (!dragAssoc) {
-		// A missing animation has no delete event. Complete the positioning
-		// immediately, after detaching the occupant from their seat.
-		if (quickJackedAssoc)
-			PedSetQuickDraggedOutCarPositionCB(nil, ped);
-		else
-			PedSetDraggedOutCarPositionCB(nil, ped);
-	} else if (quickJackedAssoc) {
-		dragAssoc->SetDeleteCallback(PedSetQuickDraggedOutCarPositionCB, ped);
-	} else {
-		dragAssoc->SetDeleteCallback(PedSetDraggedOutCarPositionCB, ped);
-		if (ped->CanSetPedState())
-			CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
-	}
-
-	ped->ReplaceWeaponWhenExitingVehicle();
-
-	ped->m_nStoredMoveState = PEDMOVE_NONE;
-	ped->bVehExitWillBeInstant = false;
-}
-
-void
-CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
-{
-	CPed *ped = (CPed*)arg;
-
-	CVehicle *veh = ped->m_pMyVehicle;
-
-	// Pointless code
-	if (!veh)
-		return;
-
-	// Situation of entering car as a driver while there is already a driver exiting atm.
-	CPed *driver = veh->pDriver;
-	if (driver && driver->m_nPedState == PED_DRIVING && !veh->bIsBus && driver->m_objective == OBJECTIVE_LEAVE_CAR
-		&& (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_nPedState == PED_CARJACK)) {
-
-		if (!ped->IsPlayer() && (ped->CharCreatedBy != MISSION_CHAR || driver->IsPlayer())) {
-			ped->QuitEnteringCar();
-			return;
-		}
-		if (driver->CharCreatedBy == MISSION_CHAR) {
-			PedSetOutCarCB(nil, veh->pDriver);
-			if (driver->m_pMyVehicle) {
-				driver->PositionPedOutOfCollision();
-			} else {
-				driver->m_pMyVehicle = veh;
-				driver->PositionPedOutOfCollision();
-				driver->m_pMyVehicle = nil;
-			}
-			veh->pDriver = nil;
-		} else {
-			driver->SetDead();
-			driver->FlagToDestroyWhenNextProcessed();
-			veh->pDriver = nil;
-		}
-	}
-
-	if (ped->bRemoveMeWhenIGotIntoCar) {
-		ped->bRemoveMeWhenIGotIntoCar = false;
-		ped->bRemoveFromWorld = true;
-	}
-	if (ped->bCollectBusFare) {
-		ped->bCollectBusFare = false;
-		if (FindPlayerPed())
-			FindPlayerPed()->m_nLastBusFareCollected += 5;
-	}
-
-	if (!ped->IsNotInWreckedVehicle() || ped->DyingOrDead())
-		return;
-
-	ped->bInVehicle = true;
-	if (ped->m_nPedType == PEDTYPE_PROSTITUTE) {
-		if (veh->pDriver) {
-			if (veh->pDriver->IsPlayer() && ped->CharCreatedBy == RANDOM_CHAR) {
-				CWorld::Players[CWorld::PlayerInFocus].m_nSexFrequency = 1000;
-				CWorld::Players[CWorld::PlayerInFocus].m_nNextSexMoneyUpdateTime = CTimer::GetTimeInMilliseconds() + 1000;
-				CWorld::Players[CWorld::PlayerInFocus].m_nNextSexFrequencyUpdateTime = CTimer::GetTimeInMilliseconds() + 3000;
-				CWorld::Players[CWorld::PlayerInFocus].m_pHooker = (CCivilianPed*)ped;
-			}
-		}
-	}
-	if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_nPedState == PED_CARJACK)
-		veh->bIsBeingCarJacked = false;
-
-	if (veh->m_nNumGettingIn)
-		--veh->m_nNumGettingIn;
-
-	if (ped->IsPlayer() && ((CPlayerPed*)ped)->AdrenalineActive())
-		((CPlayerPed*)ped)->ClearAdrenaline();
-
-	if (veh->IsBoat()) {
-		if (ped->IsPlayer()) {
-			CCarCtrl::RegisterVehicleOfInterest(veh);
-			if (veh->GetStatus() == STATUS_SIMPLE) {
-				veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, -0.00001f);
-				veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-			}
-			veh->SetStatus(STATUS_PLAYER);
-			AudioManager.PlayerJustGotInCar();
-		}
-		veh->SetDriver(ped);
-		if (!veh->bEngineOn)
-			veh->bEngineOn = true;
-
-		ped->SetPedState(PED_DRIVING);
-		ped->StopNonPartialAnims();
-		ped->RemoveWeaponWhenEnteringVehicle();
-		return;
-	}
-
-	if (ped->m_pVehicleAnim)
-		ped->m_pVehicleAnim->blendDelta = -1000.0f;
-
-	ped->bDoBloodyFootprints = false;
-	if (veh->m_nAlarmState == -1)
-		veh->m_nAlarmState = 15000;
-
-	if (ped->IsPlayer()) {
-		if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || veh->IsBike()) {
-			if (veh->GetStatus() == STATUS_SIMPLE) {
-				veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
-				veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-			}
-			veh->SetStatus(STATUS_PLAYER);
-		}
-		AudioManager.PlayerJustGotInCar();
-	} else if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER) {
-		if (veh->GetStatus() == STATUS_SIMPLE) {
-			veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
-			veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-		}
-		veh->SetStatus(STATUS_PHYSICS);
-	}
-	
-	if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER) {
-		for (int i = 0; i < veh->m_nNumMaxPassengers; ++i) {
-			CPed *passenger = veh->pPassengers[i];
-			if (passenger && !passenger->bStayInCarOnJack && !passenger->bHeldHostageInCar && (passenger->m_leader != ped || !ped->bIsLeader)) {
-				passenger->SetObjective(OBJECTIVE_LEAVE_CAR, veh);
-				passenger->m_leaveCarTimer = CTimer::GetTimeInMilliseconds();
-			}
-		}
-	}
-
-	if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_nPedState == PED_CARJACK) {
-		veh->SetDriver(ped);
-		if (veh->VehicleCreatedBy == PARKED_VEHICLE) {
-			veh->VehicleCreatedBy = RANDOM_VEHICLE;
-			++CCarCtrl::NumRandomCars;
-			--CCarCtrl::NumParkedCars;
-		}
-		if (veh->bIsAmbulanceOnDuty) {
-			veh->bIsAmbulanceOnDuty = false;
-			--CCarCtrl::NumAmbulancesOnDuty;
-		}
-		if (veh->bIsFireTruckOnDuty) {
-			veh->bIsFireTruckOnDuty = false;
-			--CCarCtrl::NumFiretrucksOnDuty;
-		}
-		if (ped->m_nPedType == PEDTYPE_COP && veh->IsLawEnforcementVehicle())
-			veh->ChangeLawEnforcerState(true);
-
-		if (!veh->bEngineOn) {
-			veh->bEngineOn = true;
-			DMAudio.PlayOneShot(veh->m_audioEntityId, SOUND_CAR_ENGINE_START, 1.0f);
-		}
-		if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && ped->CharCreatedBy == RANDOM_CHAR
-			&& ped != FindPlayerPed() && ped->m_nPedType != PEDTYPE_MEDIC) {
-
-			CCarCtrl::JoinCarWithRoadSystem(veh);
-			veh->AutoPilot.m_nCarMission = MISSION_CRUISE;
-			veh->AutoPilot.m_nTempAction = TEMPACT_NONE;
-			veh->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
-			veh->AutoPilot.m_nCruiseSpeed = 25;
-		}
-		ped->SetPedState(PED_DRIVING);
-		if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER) {
-
-			if (ped->m_prevObjective == OBJECTIVE_RUN_TO_AREA || ped->m_prevObjective == OBJECTIVE_GOTO_CHAR_ON_FOOT
-				|| ped->m_prevObjective == OBJECTIVE_SPRINT_TO_AREA || ped->m_prevObjective == OBJECTIVE_KILL_CHAR_ON_FOOT)
-				ped->m_prevObjective = OBJECTIVE_NONE;
-
-			ped->RestorePreviousObjective();
-		}
-
-	} else {
-
-		bool slowDown = false;
-		if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && veh->pDriver && ped->CharCreatedBy == RANDOM_CHAR)
-			slowDown = true;
-
-		// VC also has a dead condition in here.
-
-		if (veh->IsBike()) {
-			veh->AddPassenger(ped, 0);
-		} else if (veh->bIsBus) {
-			veh->AddPassenger(ped);
-		} else {
-			switch (ped->m_vehDoor) {
-				case CAR_DOOR_RF:
-					veh->AddPassenger(ped, 0);
-					break;
-				case CAR_DOOR_RR:
-					veh->AddPassenger(ped, 2);
-					break;
-				case CAR_DOOR_LR:
-					veh->AddPassenger(ped, 1);
-					break;
-				default:
-					veh->AddPassenger(ped);
-				break;
-			}
-		}
-		ped->SetPedState(PED_DRIVING);
-		if (ped->m_prevObjective == OBJECTIVE_RUN_TO_AREA || ped->m_prevObjective == OBJECTIVE_GOTO_CHAR_ON_FOOT
-			|| ped->m_prevObjective == OBJECTIVE_SPRINT_TO_AREA || ped->m_prevObjective == OBJECTIVE_KILL_CHAR_ON_FOOT)
-			ped->m_prevObjective = OBJECTIVE_NONE;
-
-		ped->RestorePreviousObjective();
-
-		// VC has conditional OBJECTIVE_LEAVE_CAR here, which runs if it entered the first dead condition.
-
-		if(slowDown)
-			veh->AutoPilot.m_nCruiseSpeed = 17;
-	}
-
-	int8 doorFlag;
-	if (veh->IsBike()) {
-		doorFlag = GetBikeDoorFlagInclJumpInFromFront(ped->m_vehDoor);
-	} else {
-		doorFlag = GetEnterCarDoorFlag(ped->m_vehDoor, veh->m_nNumMaxPassengers);
-	}
-
-	veh->m_nGettingInFlags &= ~doorFlag;
-	if(ped->IsPlayer())
-		REVC_LOG_INFO("Vehicle entry: seated (vehicle model=%d, driver=%d, door=%d)",
-			veh->GetModelIndex(), veh->pDriver == ped, ped->m_vehDoor);
-
-	if (veh->bIsBus && !veh->m_nGettingInFlags)
-		((CAutomobile*)veh)->SetBusDoorTimer(1000, 1);
-
-	switch (ped->m_objective) {
-		case OBJECTIVE_KILL_CHAR_ON_FOOT:
-		case OBJECTIVE_KILL_CHAR_ANY_MEANS:
-		case OBJECTIVE_LEAVE_CAR:
-		case OBJECTIVE_FOLLOW_CAR_IN_CAR:
-		case OBJECTIVE_GOTO_AREA_ANY_MEANS:
-		case OBJECTIVE_GOTO_AREA_ON_FOOT:
-		case OBJECTIVE_RUN_TO_AREA:
-		case OBJECTIVE_GOTO_SEAT_ON_FOOT:
-		case OBJECTIVE_GOTO_ATM_ON_FOOT:
-		case OBJECTIVE_GOTO_BUS_STOP_ON_FOOT:
-		case OBJECTIVE_GOTO_PIZZA_ON_FOOT:
-		case OBJECTIVE_GOTO_SHELTER_ON_FOOT:
-		case OBJECTIVE_SPRINT_TO_AREA:
-		case OBJECTIVE_GOTO_ICE_CREAM_VAN_ON_FOOT:
-			break;
-		default:
-			ped->SetObjective(OBJECTIVE_NONE);
-	}
-
-	ped->AddInCarAnims(veh, veh->pDriver == ped);
-	if (veh->bIsBus)
-		ped->bRenderPedInCar = false;
-
-	// FIX: RegisterVehicleOfInterest not just registers the vehicle, but also updates register time. So remove the IsThisVehicleInteresting check.
-#ifndef FIX_BUGS
-	if (ped->IsPlayer() && !CCarCtrl::IsThisVehicleInteresting(veh) && veh->VehicleCreatedBy != MISSION_VEHICLE) {
-#else
-	if (ped->IsPlayer() && veh->VehicleCreatedBy != MISSION_VEHICLE) {
-#endif
-		CCarCtrl::RegisterVehicleOfInterest(veh);
-
-		if (!veh->bHasBeenOwnedByPlayer && veh->VehicleCreatedBy != MISSION_VEHICLE)
-			CEventList::RegisterEvent(EVENT_STEAL_CAR, EVENT_ENTITY_VEHICLE, veh, ped, 1500);
-
-		veh->bHasBeenOwnedByPlayer = true;
-	}
-	ped->bChangedSeat = true;
-}
 
 bool
 CPed::CanBeDeleted(void)
@@ -4973,9 +4460,9 @@ RtQuat *
 CPed::FrameQuat(int32 node) const
 {
 	if(node < 0 || node >= TOTAL_PED_NODES || m_pFrames[node] == nil ||
-	   m_pFrames[node]->hanimFrame == nil)
+	   m_pFrames[node]->KeyFrame == nil)
 		return nil;
-	return &m_pFrames[node]->hanimFrame->q;
+	return (RtQuat*)&m_pFrames[node]->KeyFrame->q;
 }
 
 // A ped keeps only the model id it was created with; the model behind that id
@@ -5557,7 +5044,7 @@ CVector vecTestTemp(-1.0f, -1.0f, -1.0f);
 void
 CPed::Render(void)
 {
-	if (bInVehicle && m_pMyVehicle && m_nPedState != PED_EXIT_CAR && m_nPedState != PED_DRAGGED_FROM_CAR) {
+	if (bInVehicle && m_pMyVehicle && !LeavingCar() && !BeingDraggedOutOfCar()) {
 		if (!bRenderPedInCar)
 			return;
 
@@ -5578,7 +5065,7 @@ CPed::Render(void)
 		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump());
 		if(hier == nil)
 			return;
-		int idx = RpHAnimIDGetIndex(hier, m_pFrames[PED_NODE_RIGHT_HAND]->nodeID);
+		int idx = RpHAnimIDGetIndex(hier, m_pFrames[PED_NODE_RIGHT_HAND]->BoneTag);
 		RwMatrix *mat = GetBoneMatrixSafe(hier, idx);
 		if(mat == nil)
 			return;
@@ -5727,17 +5214,17 @@ CPed::SetFall(int extraTime, AnimationId animId, uint8 evenIfNotInControl)
 
 		if (fallAssoc) {
 			fallAssoc->SetCurrentTime(0.0f);
-			fallAssoc->blendAmount = 0.0f;
-			fallAssoc->blendDelta = 8.0f;
-			fallAssoc->SetRun();
+			fallAssoc->m_BlendAmount = 0.0f;
+			fallAssoc->m_BlendDelta = 8.0f;
+			fallAssoc->m_Flags |= ANIMATION_IS_PLAYING;
 		}
 		else {
-			fallAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, animId, 8.0f);
+			fallAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, animId, 8.0f);
 		}
 		if(!fallAssoc && (animId == ANIM_ID_BIKE_FALLR || animId == ANIM_ID_BIKE_FALL_OFF))
-			fallAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT,
+			fallAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT,
 				ANIM_ID_FALL_BACK, 8.0f); // same skeleton; no VC clips on SA peds
-		if (fallAssoc && animId == ANIM_ID_BIKE_FALLR && fallAssoc->animId == animId)
+		if (fallAssoc && animId == ANIM_ID_BIKE_FALLR && fallAssoc->m_AnimId == animId)
 			fallAssoc->SetCurrentTime(0.4f);
 	}
 
@@ -5745,18 +5232,18 @@ CPed::SetFall(int extraTime, AnimationId animId, uint8 evenIfNotInControl)
 		m_getUpTimer = UINT32_MAX;
 	} else if (fallAssoc) {
 		if (IsPlayer()) {
-			if (fallAssoc->animId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS || fallAssoc->animId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS) {
-				m_getUpTimer = 1000.0f * fallAssoc->hierarchy->totalLength
+			if (fallAssoc->m_AnimId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS || fallAssoc->m_AnimId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS) {
+				m_getUpTimer = 1000.0f * fallAssoc->m_BlendHier->m_fTotalTime
 					+ CTimer::GetTimeInMilliseconds()
-					- 1000.0f * fallAssoc->currentTime
+					- 1000.0f * fallAssoc->m_CurrentTime
 					+ 100.0f;
 			} else {
-				m_getUpTimer = 1000.0f * fallAssoc->hierarchy->totalLength
+				m_getUpTimer = 1000.0f * fallAssoc->m_BlendHier->m_fTotalTime
 					+ CTimer::GetTimeInMilliseconds()
 					+ 500.0f;
 			}
 		} else {
-			m_getUpTimer = 1000.0f * fallAssoc->hierarchy->totalLength
+			m_getUpTimer = 1000.0f * fallAssoc->m_BlendHier->m_fTotalTime
 				+ CTimer::GetTimeInMilliseconds()
 				+ extraTime
 				+ ((m_randomSeed + CTimer::GetFrameCounter()) % 1000);
@@ -5786,10 +5273,10 @@ CPed::Fall(void)
 	CAnimBlendAssociation *fallAssoc;
 
 	if (IsPlayer() && (bKnockedUpIntoAir || bKnockedOffBike) && !bIsStanding) {
-		firstPartialAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_PARTIAL);
+		firstPartialAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_IS_PARTIAL);
 
 		// What???
-		if (firstPartialAssoc && (firstPartialAssoc->animId == ANIM_ID_FALL_BACK || firstPartialAssoc->animId == ANIM_ID_FALL_FRONT))
+		if (firstPartialAssoc && (firstPartialAssoc->m_AnimId == ANIM_ID_FALL_BACK || firstPartialAssoc->m_AnimId == ANIM_ID_FALL_FRONT))
 			fallAssoc = firstPartialAssoc;
 		else
 			fallAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FALL_BACK);
@@ -5797,18 +5284,18 @@ CPed::Fall(void)
 		if (!fallAssoc)
 			fallAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FALL_FRONT);
 
-		if (!fallAssoc && firstPartialAssoc && 0.8f * firstPartialAssoc->hierarchy->totalLength < firstPartialAssoc->currentTime) {
-			if (firstPartialAssoc->flags & ASSOC_FRONTAL) {
-				CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_FRONT, 8.0f);
+		if (!fallAssoc && firstPartialAssoc && 0.8f * firstPartialAssoc->m_BlendHier->m_fTotalTime < firstPartialAssoc->m_CurrentTime) {
+			if (firstPartialAssoc->m_Flags & ANIMATION_IS_FRONT) {
+				CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_FRONT, 8.0f);
 			} else {
-				CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_BACK, 8.0f);
+				CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_BACK, 8.0f);
 			}
-		} else if (fallAssoc && fallAssoc->blendAmount > 0.3f && fallAssoc->blendDelta >= 0.0f)	{
-			float time = fallAssoc->currentTime;
+		} else if (fallAssoc && fallAssoc->m_BlendAmount > 0.3f && fallAssoc->m_BlendDelta >= 0.0f)	{
+			float time = fallAssoc->m_CurrentTime;
 
-			if (time > 0.667f && time - fallAssoc->timeStep <= 0.667f) {
+			if (time > 0.667f && time - fallAssoc->m_TimeStep <= 0.667f) {
 				fallAssoc->SetCurrentTime(0.0f);
-				fallAssoc->SetRun();
+				fallAssoc->m_Flags |= ANIMATION_IS_PLAYING;
 			}
 		}
 	} else if ((bKnockedUpIntoAir || bKnockedOffBike) && bIsStanding && !bWasStanding) {
@@ -5820,13 +5307,13 @@ CPed::Fall(void)
 		if (fallAssoc) {
 			bKnockedUpIntoAir = false;
 			bKnockedOffBike = false;
-			fallAssoc->speed = 3.0f;
+			fallAssoc->m_Speed = 3.0f;
 			if (IsPlayer())
 				Say(SOUND_PED_LAND);
 
 		} else {
-			firstPartialAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_PARTIAL);
-			if (firstPartialAssoc && !firstPartialAssoc->IsRunning()) {
+			firstPartialAssoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_IS_PARTIAL);
+			if (firstPartialAssoc && !firstPartialAssoc->IsPlaying()) {
 				bKnockedUpIntoAir = false;
 				bKnockedOffBike = false;
 			}
@@ -5862,7 +5349,7 @@ CPed::SetInTheAir(void)
 		return;
 
 	bIsInTheAir = true;
-	CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_GLIDE, 4.0f);
+	CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_GLIDE, 4.0f);
 
 	if (m_nPedState == PED_ATTACK) {
 		ClearAttack();
@@ -5890,7 +5377,7 @@ CPed::InTheAir(void)
 					SetLanding();
 			} else if (m_nPedState != PED_ABSEIL_FROM_HELI && !RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FALL_FALL)) {
 				if (m_vecMoveSpeed.z < -0.1f)
-					CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_FALL, 4.0f);
+					CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_FALL, 4.0f);
 			}
 		}
 	}
@@ -5908,9 +5395,9 @@ CPed::SetLanding(void)
 	if (fallAssoc && bIsDrowning)
 		return;
 
-	RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
+	RpAnimBlendClumpSetBlendDeltas(GetClump(), ANIMATION_IS_PARTIAL, -1000.0f);
 	if (fallAssoc || m_nPedType == PEDTYPE_COP && bKnockedUpIntoAir) {
-		landAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_COLLAPSE);
+		landAssoc = CAnimManager::AddAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_COLLAPSE);
 		DMAudio.PlayOneShot(m_audioEntityId, SOUND_FALL_COLLAPSE, 1.0f);
 
 		if (IsPlayer())
@@ -5922,12 +5409,12 @@ CPed::SetLanding(void)
 		}
 
 	} else {
-		landAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_LAND);
+		landAssoc = CAnimManager::AddAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_LAND);
 		DMAudio.PlayOneShot(m_audioEntityId, SOUND_FALL_LAND, 1.0f);
 	}
 
 	if (!landAssoc)
-		landAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_LAND);
+		landAssoc = CAnimManager::AddAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_LAND);
 	bIsInTheAir = false;
 	if (!landAssoc) {
 		// No landing callback can arrive without a compatible SA clip.
@@ -5990,7 +5477,7 @@ CPed::SetGetUp(void)
 			} else {
 				CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_ID_IDLE, 8.0f);
 			}
-			animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 		}
 
 		if (m_nWaitState == WAITSTATE_SUN_BATHE_IDLE) {
@@ -5998,17 +5485,17 @@ CPed::SetGetUp(void)
 
 			// Seemingly they planned to use different getup anims for different conditions, but sadly in final game all getup anims(GETUP1, GETUP2, GETUP3) are same...
 			if (bFleeWhenStanding && m_threatEx)
-				animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
+				animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
 			else
-				animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
+				animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
 
-		} else if (RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_FRONTAL))
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_FRONT, 1000.0f);
+		} else if (RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_IS_FRONT))
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_GETUP_FRONT, 1000.0f);
 		else
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
 
 		if(!animAssoc)
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_GETUP_0, 1000.0f);
 		if(animAssoc)
 			animAssoc->SetFinishCallback(PedGetupCB, this);
 		else { // Missing custom get-up clip: never strand a living ped in PED_GETUP.
@@ -6189,8 +5676,7 @@ CPed::Seek(void)
 
 	if (m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER) {
 
-		if (m_nPedState != PED_EXIT_TRAIN && m_nPedState != PED_ENTER_TRAIN && m_nPedState != PED_SEEK_BOAT_POSITION &&
-			m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER && m_objective != OBJECTIVE_SOLICIT_VEHICLE && !bDuckAndCover) {
+		if (m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER && m_objective != OBJECTIVE_SOLICIT_VEHICLE && !bDuckAndCover) {
 			
 			if ((!m_pedInObjective || !m_pedInObjective->bInVehicle)
 				&& (CTimer::GetFrameCounter() + m_randomSeed + 60) % 32 == 0) {
@@ -7436,9 +6922,9 @@ CPed::SetEvasiveStep(CPhysical *reason, uint8 animType)
 				stepAnim = ANIM_ID_HANDSCOWER;
 		}
 		if (!RpAnimBlendClumpGetAssociation(GetClump(), stepAnim)) {
-			CAnimBlendAssociation *stepAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, stepAnim, 8.0f);
+			CAnimBlendAssociation *stepAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, stepAnim, 8.0f);
 			if (!stepAssoc) return;
-			stepAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+			stepAssoc->m_Flags &= ~ANIMATION_IS_BLEND_AUTO_REMOVE;
 			stepAssoc->SetFinishCallback(PedEvadeCB, this);
 
 			if (animType == 0)
@@ -7547,12 +7033,12 @@ CPed::SetEvasiveDive(CPhysical *reason, uint8 onlyRandomJump)
 		if (animAssoc)
 			return;
 
-		animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HANDSUP, 8.0f);
+		animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HANDSUP, 8.0f);
 		if (!animAssoc) {
 			ClearLookFlag();
 			return;
 		}
-		animAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+		animAssoc->m_Flags &= ~ANIMATION_IS_BLEND_AUTO_REMOVE;
 		animAssoc->SetFinishCallback(PedEvadeCB, this);
 		SetStoredState();
 		SetPedState(PED_EVADE_STEP);
@@ -7562,7 +7048,7 @@ CPed::SetEvasiveDive(CPhysical *reason, uint8 onlyRandomJump)
 		ClearAimFlag();
 		SetStoredState();
 		SetPedState(PED_EVADE_DIVE);
-		animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_EV_DIVE, 8.0f);
+		animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_EV_DIVE, 8.0f);
 		if (animAssoc)
 			animAssoc->SetFinishCallback(PedEvadeCB, this);
 		else
@@ -7588,25 +7074,25 @@ CPed::PedEvadeCB(CAnimBlendAssociation* animAssoc, void* arg)
 		if (ped->m_nPedState == PED_EVADE_DIVE || ped->m_nPedState == PED_EVADE_STEP)
 			ped->RestorePreviousState();
 
-	} else if (animAssoc->animId == ANIM_ID_EV_DIVE) {
+	} else if (animAssoc->m_AnimId == ANIM_ID_EV_DIVE) {
 		ped->bUpdateAnimHeading = true;
 		ped->ClearLookFlag();
 		if (ped->m_nPedState == PED_EVADE_DIVE) {
 			ped->m_getUpTimer = CTimer::GetTimeInMilliseconds() + 1;
 			ped->SetPedState(PED_FALL);
 		}
-		animAssoc->flags &= ~ASSOC_FADEOUTWHENDONE;
-		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+		animAssoc->m_Flags &= ~ANIMATION_IS_FINISH_AUTO_REMOVE;
+		animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 
-	} else if (animAssoc->flags & ASSOC_FADEOUTWHENDONE) {
+	} else if (animAssoc->m_Flags & ANIMATION_IS_FINISH_AUTO_REMOVE) {
 		ped->ClearLookFlag();
 		if (ped->m_nPedState == PED_EVADE_DIVE || ped->m_nPedState == PED_EVADE_STEP)
 			ped->RestorePreviousState();
 
 	} else if (ped->m_nPedState != PED_ARRESTED) {
-		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
-		if (animAssoc->blendDelta >= 0.0f)
-			animAssoc->blendDelta = -4.0f;
+		animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		if (animAssoc->m_BlendDelta >= 0.0f)
+			animAssoc->m_BlendDelta = -4.0f;
 
 		ped->ClearLookFlag();
 		if (ped->m_nPedState == PED_EVADE_DIVE || ped->m_nPedState == PED_EVADE_STEP) {
@@ -7642,7 +7128,7 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 			FlagToDestroyWhenNextProcessed();
 	} else if (bInVehicle) {
 		if (m_pVehicleAnim)
-			m_pVehicleAnim->blendDelta = -1000.0f;
+			m_pVehicleAnim->m_BlendDelta = -1000.0f;
 	} else if (EnteringCar()) {
 		QuitEnteringCar();
 	}
@@ -7651,14 +7137,14 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 	if (animId == ANIM_ID_UNDEFINED) {
 		bIsPedDieAnimPlaying = false;
 	} else {
-		dieAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, animId, delta);
+		dieAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, animId, delta);
 		if(!dieAssoc && animId != ANIM_ID_KO_SHOT_FRONT_0)
-			dieAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_KO_SHOT_FRONT_0, delta);
+			dieAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_KO_SHOT_FRONT_0, delta);
 		if(dieAssoc){
 			if (speed > 0.0f)
-				dieAssoc->speed = speed;
-			dieAssoc->flags &= ~ASSOC_FADEOUTWHENDONE;
-			if (dieAssoc->IsRunning()) {
+				dieAssoc->m_Speed = speed;
+			dieAssoc->m_Flags &= ~ANIMATION_IS_FINISH_AUTO_REMOVE;
+			if (dieAssoc->IsPlaying()) {
 				dieAssoc->SetFinishCallback(FinishDieAnimCB, this);
 				bIsPedDieAnimPlaying = true;
 			}
@@ -7674,7 +7160,7 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 	}
 
 	Say(SOUND_PED_DEATH);
-	if (m_nLastPedState == PED_ENTER_CAR || m_nLastPedState == PED_CARJACK)
+	if (EnteringCar())
 		QuitEnteringCar();
 
 	if (!bInVehicle)
@@ -7683,8 +7169,8 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 	m_bloodyFootprintCountOrDeathTime = CTimer::GetTimeInMilliseconds();
 	if (!CGame::nastyGame && animId == ANIM_ID_FLOOR_HIT) {
 		if (dieAssoc) {
-			dieAssoc->SetCurrentTime(dieAssoc->hierarchy->totalLength - 0.01f);
-			dieAssoc->SetRun();
+			dieAssoc->SetCurrentTime(dieAssoc->m_BlendHier->m_fTotalTime - 0.01f);
+			dieAssoc->m_Flags |= ANIMATION_IS_PLAYING;
 		}
 	}
 }
@@ -7716,7 +7202,7 @@ CPed::SetDead(void)
 	RemoveWeaponModel(weapon->m_nModelId);
 
 	m_currentWeapon = WEAPONTYPE_UNARMED;
-	CEventList::RegisterEvent(EVENT_INJURED_PED, EVENT_ENTITY_PED, this, nil, 250);
+	CEventList::RegisterEvent(SCRIPT_EVENT_INJURED_PED, EVENT_ENTITY_PED, this, nil, 250);
 	if (this != FindPlayerPed()) {
 		RemoveWeaponAnims(0, -1000.0f);
 		CreateDeadPedWeaponPickups();
@@ -7727,7 +7213,7 @@ CPed::SetDead(void)
 	m_deadBleeding = false;
 	bDoBloodyFootprints = false;
 	bVehExitWillBeInstant = false;
-	CEventList::RegisterEvent(EVENT_DEAD_PED, EVENT_ENTITY_PED, this, nil, 1000);
+	CEventList::RegisterEvent(SCRIPT_EVENT_DEAD_PED, EVENT_ENTITY_PED, this, nil, 1000);
 }
 
 void
@@ -7780,8 +7266,8 @@ CPed::Chat(void)
 		if (CGeneral::GetRandomNumber() < 512) {
 			CAnimBlendAssociation *chatAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_CHAT);
 			if (chatAssoc) {
-				chatAssoc->blendDelta = -4.0f;
-				chatAssoc->flags |= ASSOC_DELETEFADEDOUT;
+				chatAssoc->m_BlendDelta = -4.0f;
+				chatAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 			}
 			bIsTalking = false;
 		} else
@@ -7789,11 +7275,11 @@ CPed::Chat(void)
 
 	} else {
 
-		if (CGeneral::GetRandomNumber() < 20 && !RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_IDLE)) {
-			CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
+		if (CGeneral::GetRandomNumber() < 20 && !RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_200)) {
+			CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
 		}
-		if (!bIsTalking && !RpAnimBlendClumpGetFirstAssociation(GetClump(), ASSOC_IDLE)) {
-			CAnimBlendAssociation *chatAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_CHAT, 4.0f);
+		if (!bIsTalking && !RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_200)) {
+			CAnimBlendAssociation *chatAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_CHAT, 4.0f);
 			if (chatAssoc) {
 				float chatTime = CGeneral::GetRandomNumberInRange(0.0f, 3.0f);
 				chatAssoc->SetCurrentTime(chatTime);
@@ -7813,8 +7299,8 @@ CPed::ClearChat(void)
 {
 	CAnimBlendAssociation *animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_CHAT);
 	if (animAssoc) {
-		animAssoc->blendDelta = -8.0f;
-		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+		animAssoc->m_BlendDelta = -8.0f;
+		animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 	}
 	bIsTalking = false;
 	ClearLookFlag();
@@ -7898,7 +7384,7 @@ StartTalkingOnMobileCB(CAnimBlendAssociation* assoc, void* arg)
 {
 	CPed* ped = (CPed*)arg;
 	if (ped->m_nPedState == PED_ANSWER_MOBILE)
-		CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_TALK, 4.0f);
+		CAnimManager::BlendAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_TALK, 4.0f);
 }
 
 void
@@ -7922,7 +7408,7 @@ CPed::SetAnswerMobile(void)
 		ClearLookFlag();
 #endif
 		RemoveWeaponAnims(GetWeapon()->m_eWeaponType, -4.0f);
-		CAnimBlendAssociation *assoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_IN, 4.0f);
+		CAnimBlendAssociation *assoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_IN, 4.0f);
 		if (!assoc) {
 			SetIdle(); // do not enter an unfinishable phone state
 			return;
@@ -7946,7 +7432,7 @@ CPed::ClearAnswerMobile(void)
 		m_nLastPedState = PED_NONE;
 
 	if (RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_PHONE_TALK)) {
-		CAnimBlendAssociation *assoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_OUT, 8.0f);
+		CAnimBlendAssociation *assoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_OUT, 8.0f);
 		if (assoc)
 			assoc->SetFinishCallback(FinishTalkingOnMobileCB, this);
 		else
@@ -7972,7 +7458,7 @@ CPed::AnswerMobile(void)
 	CAnimBlendAssociation *phoneTalkAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_PHONE_TALK);
 	if (phoneInAssoc || phoneTalkAssoc || phoneOutAssoc) {
 		if (phoneInAssoc) {
-			if (phoneInAssoc->currentTime >= 0.85f && !m_pWeaponModel) {
+			if (phoneInAssoc->m_CurrentTime >= 0.85f && !m_pWeaponModel) {
 				CBaseModelInfo *phoneModel = CModelInfo::GetModelInfo(MI_MOBILE);
 				m_pWeaponModel = (RpAtomic*)phoneModel->CreateInstance();
 				phoneModel->AddRef();
@@ -7982,14 +7468,14 @@ CPed::AnswerMobile(void)
 				// bool unused = IsPlayer();
 			}
 		} else if (phoneOutAssoc) {
-			if (phoneOutAssoc->currentTime >= 0.5f && phoneOutAssoc->currentTime - phoneOutAssoc->timeStep < 0.5f) {
+			if (phoneOutAssoc->m_CurrentTime >= 0.5f && phoneOutAssoc->m_CurrentTime - phoneOutAssoc->m_TimeStep < 0.5f) {
 				RemoveWeaponModel(MI_MOBILE);
 				SetCurrentWeapon(m_storedWeapon);
 				m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
 			}
 		}
 	} else {
-		CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_TALK, 4.0f);
+		CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_TALK, 4.0f);
 	}
 }
 
@@ -8006,227 +7492,13 @@ CPed::Teleport(CVector pos)
 	CWorld::Add(this);
 }
 
-void
-CPed::SetSeekCar(CVehicle *car, uint32 doorNode)
-{
-	if (m_nPedState == PED_SEEK_CAR)
-		return;
 
-	if (!CanSetPedState() || m_nPedState == PED_DRIVING)
-		return;
-
-	SetStoredState();
-	m_pSeekTarget = car;
-	m_pSeekTarget->RegisterReference((CEntity**) &m_pSeekTarget);
-	m_carInObjective = car;
-	m_carInObjective->RegisterReference((CEntity**) &m_carInObjective);
-	m_pMyVehicle = car;
-	m_pMyVehicle->RegisterReference((CEntity**) &m_pMyVehicle);
-	// m_pSeekTarget->RegisterReference((CEntity**) &m_pSeekTarget);
-	m_vehDoor = doorNode;
-	m_distanceToCountSeekDone = 0.5f;
-	SetPedState(PED_SEEK_CAR);
-
-}
-
-void
-CPed::SeekCar(void)
-{
-	CVehicle *vehToSeek = m_carInObjective;
-	CVector dest(0.0f, 0.0f, 0.0f);
-	if (!vehToSeek) {
-		RestorePreviousState();
-		return;
-	}
-
-	if (m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
-		if (!vehToSeek->IsBike() && m_vehDoor && m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER) {
-			if (IsRoomToBeCarJacked()) {
-				dest = GetPositionToOpenCarDoor(vehToSeek, m_vehDoor, this);
-			} else if (m_nPedType == PEDTYPE_COP) {
-				dest = GetPositionToOpenCarDoor(vehToSeek, CAR_DOOR_RF, this);
-			} else {
-				SetMoveState(PEDMOVE_STILL);
-			}
-		} else
-			GetNearestDoor(vehToSeek, dest);
-	} else {
-		if (m_carJackTimer > CTimer::GetTimeInMilliseconds()) {
-			SetMoveState(PEDMOVE_STILL);
-			return;
-		}
-		if (vehToSeek->GetModelIndex() == MI_COACH) {
-			GetNearestDoor(vehToSeek, dest);
-		} else {
-			if (vehToSeek->IsTrain()) {
-				if (vehToSeek->GetStatus() != STATUS_TRAIN_NOT_MOVING) {
-					RestorePreviousObjective();
-					RestorePreviousState();
-					return;
-				}
-				if (!GetNearestTrainDoor(vehToSeek, dest)) {
-					RestorePreviousObjective();
-					RestorePreviousState();
-					return;
-				}
-			} else {
-				if (!GetNearestPassengerDoor(vehToSeek, dest)) {
-					if (vehToSeek->m_nNumPassengers == vehToSeek->m_nNumMaxPassengers) {
-						RestorePreviousObjective();
-						RestorePreviousState();
-					} else {
-						SetMoveState(PEDMOVE_STILL);
-					}
-					bVehEnterDoorIsBlocked = true;
-					return;
-				}
-				bVehEnterDoorIsBlocked = false;
-			}
-		}
-	}
-
-	if (dest.x == 0.0f && dest.y == 0.0f) {
-#ifdef FIX_BUGS
-		if ((!IsPlayer() && CharCreatedBy != MISSION_CHAR) || vehToSeek->VehicleCreatedBy != MISSION_VEHICLE || vehToSeek->pDriver || !vehToSeek->CanPedOpenLocks(this)) {
-			if(IsPlayer())
-				REVC_LOG_WARNING("Vehicle entry: no usable door (vehicle model=%d, objective=%d, driver=%d, locks=%d)",
-					vehToSeek->GetModelIndex(), m_objective, vehToSeek->pDriver != nil,
-					vehToSeek->CanPedOpenLocks(this));
-#else
-		if ((!IsPlayer() && CharCreatedBy != MISSION_CHAR) || vehToSeek->VehicleCreatedBy != MISSION_VEHICLE || vehToSeek->pDriver) {
-#endif
-			RestorePreviousState();
-			if (IsPlayer()) {
-				ClearObjective();
-			} else if (CharCreatedBy == RANDOM_CHAR) {
-				m_carJackTimer = CTimer::GetTimeInMilliseconds() + 30000;
-			}
-			SetMoveState(PEDMOVE_STILL);
-			TheCamera.ClearPlayerWeaponMode();
-			CCarCtrl::RemoveFromInterestingVehicleList(vehToSeek);
-			return;
-		}
-		dest = vehToSeek->GetPosition();
-		if (bCollidedWithMyVehicle) {
-			WarpPedIntoCar(m_pMyVehicle);
-			return;
-		}
-	}
-	CVector doorDest = dest;
-	bool foundBetterPosToSeek = PossiblyFindBetterPosToSeekCar(&dest, vehToSeek);
-	m_vecSeekPos = dest;
-	float distToDestSqr = (m_vecSeekPos - GetPosition()).MagnitudeSqr();
-
-	if (bIsRunning ||
-		vehToSeek->pDriver && distToDestSqr > sq(2.0f) && (Abs(vehToSeek->m_vecMoveSpeed.x) > 0.01f || Abs(vehToSeek->m_vecMoveSpeed.y) > 0.01f))
-		SetMoveState(PEDMOVE_RUN);
-	else if (distToDestSqr < sq(2.0f))
-		SetMoveState(PEDMOVE_WALK);
-
-	if (distToDestSqr >= 1.0f)
-		bCanPedEnterSeekedCar = false;
-	else if (2.0f * vehToSeek->GetColModel()->boundingBox.max.x > distToDestSqr)
-		bCanPedEnterSeekedCar = true;
-
-	if (vehToSeek->m_nGettingInFlags & GetCarDoorFlag(m_vehDoor))
-		bVehEnterDoorIsBlocked = true;
-	else
-		bVehEnterDoorIsBlocked = false;
-
-	// Sample player approaches without flooding the log on every frame.
-	bool arrived = Seek();
-	if (IsPlayer() && (CTimer::GetFrameCounter() & 31) == 0)
-		REVC_LOG_INFO("Vehicle entry seek: model=%d door=%d dist2d=%.2f dz=%.2f radius=%.2f arrived=%d detour=%d blocked=%d canEnter=%d doorPos=(%.2f,%.2f,%.2f) seekPos=(%.2f,%.2f,%.2f) pedPos=(%.2f,%.2f,%.2f)",
-			vehToSeek->GetModelIndex(), m_vehDoor, (dest - GetPosition()).Magnitude2D(), dest.z - GetPosition().z,
-			m_distanceToCountSeekDone, arrived, foundBetterPosToSeek, bVehEnterDoorIsBlocked, vehToSeek->CanPedEnterCar(),
-			doorDest.x, doorDest.y, doorDest.z, dest.x, dest.y, dest.z, GetPosition().x, GetPosition().y, GetPosition().z);
-
-	// Arrived to the car
-	if (arrived) {
-		if (!foundBetterPosToSeek) {
-			if (1.6f + GetPosition().z > dest.z && GetPosition().z - 0.5f < dest.z) {
-				if (vehToSeek->IsTrain()) {
-					SetEnterTrain(vehToSeek, m_vehDoor);
-				} else
-				{
-					m_fRotationCur = m_fRotationDest;
-					if (!bVehEnterDoorIsBlocked) {
-						vehToSeek->SetIsStatic(false);
-						if (m_objective == OBJECTIVE_SOLICIT_VEHICLE) {
-							SetSolicit(1000);
-						} else if (m_objective == OBJECTIVE_BUY_ICE_CREAM) {
-							SetBuyIceCream();
-						} else if (vehToSeek->m_nNumGettingIn < vehToSeek->m_nNumMaxPassengers + 1
-							&& vehToSeek->CanPedEnterCar()) {
-
-							switch (vehToSeek->GetStatus()) {
-								case STATUS_PLAYER:
-								case STATUS_SIMPLE:
-								case STATUS_PHYSICS:
-								case STATUS_PLAYER_DISABLED:
-									if (vehToSeek->IsBike()) {
-										if ((!m_leader || m_leader != vehToSeek->pDriver) &&
-											((m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_RF || m_vehDoor == CAR_WINDSCREEN) && vehToSeek->pDriver ||
-											(m_vehDoor == CAR_DOOR_LR || m_vehDoor == CAR_DOOR_RR) && vehToSeek->pPassengers[0])) {
-											SetCarJack(vehToSeek);
-										} else {
-											SetEnterCar(vehToSeek, m_vehDoor);
-										}
-									} else if (!vehToSeek->bIsBus && (!m_leader || m_leader != vehToSeek->pDriver) &&
-										(m_vehDoor == CAR_DOOR_LF && vehToSeek->pDriver || m_vehDoor == CAR_DOOR_RF && vehToSeek->pPassengers[0] || m_vehDoor == CAR_DOOR_LR && vehToSeek->pPassengers[1] || m_vehDoor == CAR_DOOR_RR && vehToSeek->pPassengers[2])) {
-										SetCarJack(vehToSeek);
-										if (m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && m_vehDoor != CAR_DOOR_LF)
-											vehToSeek->pDriver->bFleeAfterExitingCar = true;
-									} else {
-										SetEnterCar(vehToSeek, m_vehDoor);
-									}
-									break;
-								case STATUS_ABANDONED:
-									if (vehToSeek->IsBike()) {
-										if ((m_vehDoor == CAR_DOOR_LR || m_vehDoor == CAR_DOOR_RR) && vehToSeek->pPassengers[0]) {
-											if (vehToSeek->pPassengers[0]->bDontDragMeOutCar) {
-												if (IsPlayer())
-													SetEnterCar(vehToSeek, m_vehDoor);
-											} else {
-												SetCarJack(vehToSeek);
-											}
-										} else {
-											SetEnterCar(vehToSeek, m_vehDoor);
-										}
-									} else if (m_vehDoor == CAR_DOOR_RF && vehToSeek->pPassengers[0]) {
-										if (vehToSeek->pPassengers[0]->bDontDragMeOutCar) {
-											if (IsPlayer())
-												SetEnterCar(vehToSeek, m_vehDoor);
-										} else {
-											SetCarJack(vehToSeek);
-										}
-									} else {
-										SetEnterCar(vehToSeek, m_vehDoor);
-									}
-									break;
-								case STATUS_WRECKED:
-									SetIdle();
-									break;
-								default:
-									return;
-							}
-						} else {
-							RestorePreviousState();
-						}
-					} else {
-						SetMoveState(PEDMOVE_STILL);
-					}
-				}
-			}
-		}
-	}
-}
 
 bool
 CPed::CheckForExplosions(CVector2D &area)
 {
 	int event = 0;
-	if (CEventList::FindClosestEvent(EVENT_EXPLOSION, GetPosition(), &event)) {
+	if (CEventList::FindClosestEvent(SCRIPT_EVENT_EXPLOSION, GetPosition(), &event)) {
 		area.x = gaEvent[event].posn.x;
 		area.y = gaEvent[event].posn.y;
 		CEntity *actualEntity = nil;
@@ -8254,7 +7526,7 @@ CPed::CheckForExplosions(CVector2D &area)
 
 		CEventList::ClearEvent(event);
 		return true;
-	} else if (CEventList::FindClosestEvent(EVENT_FIRE, GetPosition(), &event)) {
+	} else if (CEventList::FindClosestEvent(SCRIPT_EVENT_FIRE, GetPosition(), &event)) {
 		area.x = gaEvent[event].posn.x;
 		area.y = gaEvent[event].posn.y;
 		CEventList::ClearEvent(event);
@@ -8270,7 +7542,7 @@ CPed *
 CPed::CheckForGunShots(void)
 {
 	int event;
-	if (CEventList::FindClosestEvent(EVENT_GUNSHOT, GetPosition(), &event)) {
+	if (CEventList::FindClosestEvent(SCRIPT_EVENT_GUNSHOT, GetPosition(), &event)) {
 		if (gaEvent[event].entityType == EVENT_ENTITY_PED) {
 			// Probably due to we don't want peds to go gunshot area? (same on VC)
 			bGonnaInvestigateEvent = false;
@@ -8285,7 +7557,7 @@ CPed *
 CPed::CheckForDeadPeds(void)
 {
 	int event;
-	if (CEventList::FindClosestEvent(EVENT_DEAD_PED, GetPosition(), &event)) {
+	if (CEventList::FindClosestEvent(SCRIPT_EVENT_DEAD_PED, GetPosition(), &event)) {
 		int pedHandle = gaEvent[event].entityRef;
 		if (pedHandle && gaEvent[event].entityType == EVENT_ENTITY_PED) {
 			bGonnaInvestigateEvent = true;
@@ -8347,42 +7619,15 @@ CPed::IsPointerValid(void)
 void
 CPed::SetPedPositionInCar(void)
 {
-	bool notYet = false;
 	if (CReplay::IsPlayingBack())
 		return;
 
-	if (bChangedSeat) {
-		if (m_pMyVehicle->IsBike()) {
-			if (RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_RHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_BIKE_FRONT)) {
-				LineUpPedWithCar(LINE_UP_TO_CAR_START);
-				return;
-			}
-			bChangedSeat = false;
-		} else {
-			if (RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_CLOSEDOOR_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_CLOSEDOOR_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_SHUFFLE_RHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_SHUFFLE_RHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_CLOSEDOOR_LHS_1)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_CLOSEDOOR_RHS_1)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_1)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_RHS_1)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)
-				|| RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_GETIN_LHS_0)) {
-				notYet = true;
-			}
-		}
-		if (notYet) {
-			LineUpPedWithCar(LINE_UP_TO_CAR_START);
-			bChangedSeat = false;
-			return;
-		}
-	}
+	// SA CPed::SetPedPositionInCar (0x5DF910) snaps the ped onto his seat
+	// unconditionally. The VC-era bChangedSeat gate that used to sit here
+	// returned early while a get-in association existed, which on bikes
+	// suppressed the per-frame seat snap from the drive task for as long as
+	// the association lingered: the ride pose then played wherever the
+	// line-up had left the ped instead of on the saddle (debug-27).
 	CVehicleModelInfo *vehModel = (CVehicleModelInfo *)CModelInfo::GetModelInfo(m_pMyVehicle->GetModelIndex());
 	CMatrix newMat(m_pMyVehicle->GetMatrix());
 	CVector seatPos;
@@ -8404,6 +7649,23 @@ CPed::SetPedPositionInCar(void)
 		} else {
 			seatPos = vehModel->GetFrontSeatPosn();
 		}
+	}
+	if (m_pMyVehicle->IsBike() && seatPos.IsZero()) {
+		// The model's clump named no ped_frontseat/ped_backseat node,
+		// so the seat offset never left the vehicle's pivot and the
+		// rider was placed inside the engine (debug-23, archive
+		// bikes). A generic saddle position is wrong for any given
+		// bike in detail but puts him on the bike; the Bike seat log
+		// line at spawn time says which models need it.
+		static bool warnedMissingBikeSeat = false;
+		if (!warnedMissingBikeSeat) {
+			REVC_LOG_WARNING("Bike seat position missing (model=%d); using generic saddle offset",
+				m_pMyVehicle->GetModelIndex());
+			warnedMissingBikeSeat = true;
+		}
+		seatPos = (m_pMyVehicle->pDriver == this)
+			? CVector(0.0f, -0.25f, 0.85f)
+			: CVector(0.0f, -0.75f, 0.90f);
 	}
 	if (m_pMyVehicle->IsBike()) {
 		((CBike*)m_pMyVehicle)->CalculateLeanMatrix();
@@ -8434,6 +7696,25 @@ CPed::SetPedPositionInCar(void)
 		m_fRotationCur = m_pMyVehicle->GetForward().Heading();
 	}
 	SetMatrix(newMat);
+
+	// debug-27 diagnostic: with the ped root now snapped exactly onto the
+	// seat point, report where the ride clip puts the pelvis relative to
+	// that point, once per ped/vehicle pairing. A correct ride clip holds
+	// the pelvis a few centimetres above the seat point; a large positive
+	// or negative value blames the clip (or its anim group), not the seat.
+	if (m_pMyVehicle->IsBike()) {
+		static CPed *seatCheckPed;
+		static CVehicle *seatCheckVeh;
+		if (seatCheckPed != this || seatCheckVeh != m_pMyVehicle) {
+			seatCheckPed = this;
+			seatCheckVeh = m_pMyVehicle;
+			CVector pelvis = GetBonePosition(BONE_PELVIS);
+			REVC_LOG_INFO("Bike seat check: model=%d seat=(%.3f, %.3f, %.3f) pelvisAboveSeat=%+.3f pelvisSideOff=%.3f",
+				m_pMyVehicle->GetModelIndex(), seatPos.x, seatPos.y, seatPos.z,
+				pelvis.z - newMat.GetPosition().z,
+				(pelvis - newMat.GetPosition()).Magnitude2D());
+		}
+	}
 }
 
 void
@@ -8620,10 +7901,10 @@ CPed::LookForInterestingNodes(void)
 	CVector2D effectPos = *objMat * effect->pos;
 	switch (effect->attractor.type) {
 		case ATTRACTORTYPE_ICECREAM:
-			SetInvestigateEvent(EVENT_ICECREAM, effectPos, 0.1f, 15000, angleToFace);
+			SetInvestigateEvent(SCRIPT_EVENT_ICECREAM, effectPos, 0.1f, 15000, angleToFace);
 			break;
 		case ATTRACTORTYPE_STARE:
-			SetInvestigateEvent(EVENT_SHOPSTALL, effectPos, 1.0f,
+			SetInvestigateEvent(SCRIPT_EVENT_SHOPSTALL, effectPos, 1.0f,
 								CGeneral::GetRandomNumberInRange(8000, 10 * effect->attractor.probability + 8500),
 								angleToFace);
 			break;
@@ -8643,25 +7924,25 @@ PlayRandomAnimationsFromAnimBlock(CPed* ped, AssocGroupId animGroup, uint32 firs
 		return;
 	CAnimBlendAssociation *assoc;
 	for (assoc = RpAnimBlendClumpGetFirstAssociation(ped->GetClump()); assoc; assoc = RpAnimBlendGetNextAssociation(assoc)) {
-		if(assoc->groupId == animGroup && assoc->animId >= first &&
-		   assoc->animId < first + amount &&
-		   CAnimManager::IsAnimationCompatibleWithClump(ped->GetClump(), assoc->hierarchy))
+		if(assoc->m_AnimGroupId == animGroup && assoc->m_AnimId >= first &&
+		   assoc->m_AnimId < first + amount)
 			break;
 	}
 
 	if (CTimer::GetTimeInMilliseconds() > ped->m_nWaitTimer && assoc)
-		assoc->flags &= ~ASSOC_REPEAT;
+		assoc->m_Flags &= ~ANIMATION_IS_LOOPED;
 
-	if (!assoc || assoc->blendDelta < 0.0f) {
+	if (!assoc || assoc->m_BlendDelta < 0.0f) {
 		// Look up clips through the ped's own association bank. The VC block
 		// need not be loaded for an SA skeleton, and an SA IFP may omit clips.
 		uint32 randomStart = CGeneral::GetRandomNumberInRange(0, amount);
 		int selectedId = -1, fallbackId = -1;
 		for(uint32 i = 0; i < amount; ++i){
 			int id = first + (randomStart + i) % amount;
-			if(!CAnimManager::GetAnimAssociation(ped->GetClump(), animGroup, (AnimationId)id))
+			CAnimBlendStaticAssociation *wantedAnim = CAnimManager::GetAnimAssociation(animGroup, (AnimationId)id);
+			if(wantedAnim == nil || !wantedAnim->IsValid())
 				continue;
-			if(assoc && assoc->animId == id)
+			if(assoc && assoc->m_AnimId == id)
 				fallbackId = id;
 			else{
 				selectedId = id;
@@ -8682,7 +7963,7 @@ PlayRandomAnimationsFromAnimBlock(CPed* ped, AssocGroupId animGroup, uint32 firs
 		}
 		assoc = next;
 		assoc->SetFinishCallback(CPed::FinishedWaitCB, ped);
-		if (assoc->flags & ASSOC_REPEAT)
+		if (assoc->m_Flags & ANIMATION_IS_LOOPED)
 			ped->m_nWaitTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(3000, 8000);
 		else
 			ped->m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 8000;
@@ -8704,14 +7985,14 @@ CPed::ClearWaitState(void)
 				if (m_nWaitState == WAITSTATE_USE_ATM) {
 					assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_ATM);
 					if (assoc)
-						assoc->blendDelta = -8.0f;
+						assoc->m_BlendDelta = -8.0f;
 					if (m_attractor)
 						GetPedAttractorManager()->DeRegisterPed(this, m_attractor);
 
 				} else if (m_nWaitState == WAITSTATE_PLAYANIM_CHAT) {
 					assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_CHAT);
 					if (assoc)
-						assoc->blendDelta = -8.0f;
+						assoc->m_BlendDelta = -8.0f;
 					if (m_attractor)
 						GetPedAttractorManager()->DeRegisterPed(this, m_attractor);
 
@@ -8720,17 +8001,17 @@ CPed::ClearWaitState(void)
 						case WAITSTATE_SIT_DOWN:
 							assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_SEAT_DOWN);
 							if (assoc)
-								assoc->blendDelta = -8.0f;
+								assoc->m_BlendDelta = -8.0f;
 							break;
 						case WAITSTATE_SIT_IDLE:
 							assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_SEAT_IDLE);
 							if (assoc)
-								assoc->blendDelta = -8.0f;
+								assoc->m_BlendDelta = -8.0f;
 							break;
 						case WAITSTATE_SIT_UP:
 							assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_SEAT_UP);
 							if (assoc)
-								assoc->blendDelta = -8.0f;
+								assoc->m_BlendDelta = -8.0f;
 							break;
 						default:
 							break;
@@ -8742,8 +8023,8 @@ CPed::ClearWaitState(void)
 			break;
 		case WAITSTATE_RIOT:
 			for (assoc = RpAnimBlendClumpGetFirstAssociation(GetClump()); assoc; assoc = RpAnimBlendGetNextAssociation(assoc))
-				if(assoc->groupId == ASSOCGRP_RIOT && CAnimManager::IsAnimationCompatibleWithClump(GetClump(), assoc->hierarchy))
-					assoc->blendDelta = -1000.0f;
+				if(assoc->m_AnimGroupId == ANIM_GROUP_RIOT)
+					assoc->m_BlendDelta = -1000.0f;
 			break;
 		case WAITSTATE_FAST_FALL:
 			if (RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_KO_SKID_FRONT))
@@ -8753,22 +8034,22 @@ CPed::ClearWaitState(void)
 		case WAITSTATE_BOMBER:
 			assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_BOMBER);
 			if (assoc)
-				assoc->blendDelta = -8.0f;
+				assoc->m_BlendDelta = -8.0f;
 			break;
 		case WAITSTATE_STRIPPER:
 			for (assoc = RpAnimBlendClumpGetFirstAssociation(GetClump()); assoc; assoc = RpAnimBlendGetNextAssociation(assoc))
-				if(assoc->groupId == ASSOCGRP_STRIP && CAnimManager::IsAnimationCompatibleWithClump(GetClump(), assoc->hierarchy))
-					assoc->blendDelta = -1000.0f;
+				if(assoc->m_AnimGroupId == ANIM_GROUP_STRIP)
+					assoc->m_BlendDelta = -1000.0f;
 			break;
 		case WAITSTATE_LANCESITTING:
 			assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_PARKSIT_M_IN);
 			if (assoc)
-				assoc->blendDelta = -8.0f;
+				assoc->m_BlendDelta = -8.0f;
 			break;
 		case WAITSTATE_PLAYANIM_HANDSUP_SIMPLE:
 			assoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_HANDSUP);
 			if (assoc)
-				assoc->blendDelta = -8.0f;
+				assoc->m_BlendDelta = -8.0f;
 			break;
 		default:
 			break;
@@ -8799,10 +8080,10 @@ CPed::SetWaitState(eWaitState state, void *time)
 			break;
 		case WAITSTATE_CROSS_ROAD:
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 1000;
-			CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
+			CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
 			break;
 		case WAITSTATE_CROSS_ROAD_LOOK:
-			CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_ROADCROSS, 8.0f);
+			CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_ROADCROSS, 8.0f);
 
 			if (time)
 				m_nWaitTimer = CTimer::GetTimeInMilliseconds() + *(int*)time;
@@ -8820,7 +8101,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 		case WAITSTATE_DOUBLEBACK:
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 3500;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 #ifdef FIX_BUGS
 			animAssoc->SetFinishCallback(RestoreHeadingRateCB, this);
@@ -8829,13 +8110,13 @@ CPed::SetWaitState(eWaitState state, void *time)
 		case WAITSTATE_HITWALL:
 			m_headingRate = 2.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 5000;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HIT_WALL, 16.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HIT_WALL, 16.0f);
 			if(!animAssoc){ missingAnim = true; break; }
-			animAssoc->flags |= ASSOC_DELETEFADEDOUT;
-			animAssoc->flags |= ASSOC_FADEOUTWHENDONE;
+			animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+			animAssoc->m_Flags |= ANIMATION_IS_FINISH_AUTO_REMOVE;
 			animAssoc->SetDeleteCallback(FinishedWaitCB, this);
 
-			if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && CharCreatedBy == RANDOM_CHAR && m_nPedState == PED_SEEK_CAR) {
+			if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && CharCreatedBy == RANDOM_CHAR && EnteringCar()) {
 				ClearObjective();
 				RestorePreviousState();
 				m_carJackTimer = CTimer::GetTimeInMilliseconds() + 30000;
@@ -8844,14 +8125,14 @@ CPed::SetWaitState(eWaitState state, void *time)
 		case WAITSTATE_TURN180:
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 5000;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_TURN_180, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_TURN_180, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			break;
 		case WAITSTATE_SURPRISE:
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 2000;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HIT_WALL, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HIT_WALL, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			break;
@@ -8860,14 +8141,14 @@ CPed::SetWaitState(eWaitState state, void *time)
 			SetMoveAnim();
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 5000;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_TIRED, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_TIRED, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 #ifdef FIX_BUGS
 			animAssoc->SetFinishCallback(RestoreHeadingRateCB, this);
 #endif
 
 			// Random char as passenger? Cop, medic etc.?
-			if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && CharCreatedBy == RANDOM_CHAR && m_nPedState == PED_SEEK_CAR) {
+			if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && CharCreatedBy == RANDOM_CHAR && EnteringCar()) {
 				ClearObjective();
 				RestorePreviousState();
 				m_carJackTimer = CTimer::GetTimeInMilliseconds() + 30000;
@@ -8878,7 +8159,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 			SetMoveAnim();
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 5000;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_HBHB_0, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 #ifdef FIX_BUGS
 			animAssoc->SetFinishCallback(RestoreHeadingRateCB, this);
@@ -8899,7 +8180,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 			else
 				m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 3000;
 
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, waitAnim, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, waitAnim, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetDeleteCallback(FinishedWaitCB, this);
 			break;
@@ -8916,10 +8197,10 @@ CPed::SetWaitState(eWaitState state, void *time)
 			else
 				m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 3000;
 
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, waitAnim, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, waitAnim, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
-			animAssoc->flags &= ~ASSOC_FADEOUTWHENDONE;
-			animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			animAssoc->m_Flags &= ~ANIMATION_IS_FINISH_AUTO_REMOVE;
+			animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 			animAssoc->SetDeleteCallback(FinishedWaitCB, this);
 			break;
 		case WAITSTATE_FINISH_FLEE:
@@ -8927,26 +8208,26 @@ CPed::SetWaitState(eWaitState state, void *time)
 			SetMoveAnim();
 			m_headingRate = 0.0f;
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 2500;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE_TIRED, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE_TIRED, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 #ifdef FIX_BUGS
 			animAssoc->SetFinishCallback(RestoreHeadingRateCB, this);
 #endif
 			break;
 		case WAITSTATE_SIT_DOWN:
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_SEAT_DOWN, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_SEAT_DOWN, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 100000;
 			break;
 		case WAITSTATE_SIT_UP:
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_SEAT_UP, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_SEAT_UP, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 100000;
 			break;
 		case WAITSTATE_SIT_IDLE:
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_SEAT_IDLE, 128.f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_SEAT_IDLE, 128.f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			if (time)
@@ -8955,7 +8236,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 				m_nWaitTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(25000, 30000);
 			break;
 		case WAITSTATE_USE_ATM:
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_ATM, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_ATM, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetFinishCallback(FinishedWaitCB, this);
 			if (time)
@@ -8965,7 +8246,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 			break;
 		case WAITSTATE_SUN_BATHE_IDLE:
 			m_headingRate = 0.0f;
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_SUNBATHE, ANIM_ID_PARKSIT_M_IN, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_SUNBATHE, ANIM_ID_PARKSIT_M_IN, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
 			animAssoc->SetDeleteCallback(DeleteSunbatheIdleAnimCB, this);
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(50000, 100000);
@@ -8974,7 +8255,7 @@ CPed::SetWaitState(eWaitState state, void *time)
 			SetFall(-1, ANIM_ID_KO_SKID_FRONT, true);
 			break;
 		case WAITSTATE_BOMBER:
-			CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_BOMBER, 4.0f);
+			CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_BOMBER, 4.0f);
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + *(int*)time;
 			break;
 		case WAITSTATE_GROUND_ATTACK:
@@ -8994,13 +8275,13 @@ CPed::SetWaitState(eWaitState state, void *time)
 			break;
 		}
 		case WAITSTATE_LANCESITTING:
-			CAnimManager::BlendAnimation(GetClump(), CAnimManager::GetAnimGroupForAnimation(ANIM_ID_PARKSIT_M_IN), ANIM_ID_PARKSIT_M_IN, 4.0f);
+			CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_BEACH, ANIM_ID_PARKSIT_M_IN, 4.0f);
 			break;
 		case WAITSTATE_PLAYANIM_HANDSUP_SIMPLE:
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HANDSUP, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HANDSUP, 4.0f);
 			if(!animAssoc){ missingAnim = true; break; }
-			animAssoc->flags &= ~ASSOC_FADEOUTWHENDONE;
-			animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			animAssoc->m_Flags &= ~ANIMATION_IS_FINISH_AUTO_REMOVE;
+			animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 			animAssoc->SetDeleteCallback(FinishedWaitCB, this);
 			m_nWaitTimer = CTimer::GetTimeInMilliseconds() + *(int*)time;
 			break;
@@ -9053,8 +8334,8 @@ CPed::Wait(void)
 
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_HBHB_0);
 				if (animAssoc) {
-					animAssoc->blendDelta = -8.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -8.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 			break;
@@ -9064,8 +8345,8 @@ CPed::Wait(void)
 				ClearWaitState();
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_ROADCROSS);
 				if (animAssoc) {
-					animAssoc->blendDelta = -8.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -8.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 			break;
@@ -9075,7 +8356,7 @@ CPed::Wait(void)
 				uint32 timeLeft = m_nWaitTimer - CTimer::GetTimeInMilliseconds();
 				if (timeLeft < 2500 && timeLeft > 2000) {
 					m_nWaitTimer -= 500;
-					CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
+					CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
 				}
 			} else {
 				ClearWaitState();
@@ -9109,7 +8390,7 @@ CPed::Wait(void)
 		case WAITSTATE_SURPRISE:
 			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer) {
 				if (RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_HIT_WALL)) {
-					animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
+					animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_XPRESSSCRATCH, 4.0f);
 					if (animAssoc) {
 						animAssoc->SetFinishCallback(FinishedWaitCB, this);
 						m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 5000;
@@ -9137,14 +8418,14 @@ CPed::Wait(void)
 
 			if (animAssoc) {
 				if (animAssoc->IsPartial()) {
-					animAssoc->blendDelta = -8.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -8.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				} else {
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 					CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_ID_IDLE, 4.0f);
 				}
 
-				if (animAssoc->animId == ANIM_ID_TURN_180) {
+				if (animAssoc->m_AnimId == ANIM_ID_TURN_180) {
 					m_fRotationCur = CGeneral::LimitRadianAngle(PI + m_fRotationCur);
 					ClearWaitState();
 					SetMoveState(PEDMOVE_WALK);
@@ -9173,7 +8454,7 @@ CPed::Wait(void)
 					break;
 			}
 
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT, animToPlay, 4.0f);
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT, animToPlay, 4.0f);
 
 			if (animToPlay == ANIM_ID_TURN_180)
 				animAssoc->SetFinishCallback(FinishedWaitCB, this);
@@ -9186,8 +8467,8 @@ CPed::Wait(void)
 				ClearWaitState();
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_HBHB_0);
 				if (animAssoc) {
-					animAssoc->blendDelta = -8.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -8.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 			break;
@@ -9259,8 +8540,8 @@ CPed::Wait(void)
 				}
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), mustHaveAnim);
 				if (animAssoc) {
-					animAssoc->blendDelta = -4.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -4.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 			break;
@@ -9282,8 +8563,8 @@ CPed::Wait(void)
 			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer) {
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), mustHaveAnim);
 				if (animAssoc) {
-					animAssoc->blendDelta = -4.0f;
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_BlendDelta = -4.0f;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 				if (m_attractor && m_objective == OBJECTIVE_WAIT_ON_FOOT_AT_ICE_CREAM_VAN) {
 					GetPedAttractorManager()->BroadcastDeparture(this, m_attractor);
@@ -9308,7 +8589,7 @@ CPed::Wait(void)
 			animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_IDLE_TIRED);
 			if (animAssoc) {
 				if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer) {
-					animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+					animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 					CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_ID_IDLE, 4.0f);
 					int timer = 2000;
 					ClearWaitState();
@@ -9432,7 +8713,7 @@ CPed::Wait(void)
 				break;
 			}
 
-			PlayRandomAnimationsFromAnimBlock(this, ASSOCGRP_RIOT, ANIM_ID_RIOT_ANGRY, ANIM_ID_RIOT_FUKU - ANIM_ID_RIOT_ANGRY + 1);
+			PlayRandomAnimationsFromAnimBlock(this, ANIM_GROUP_RIOT, ANIM_ID_RIOT_ANGRY, ANIM_ID_RIOT_FUKU - ANIM_ID_RIOT_ANGRY + 1);
 			if (IsPedInControl() && CGeneral::GetRandomNumberInRange(0.f,1.f) < 0.25f
 				&& CPopulation::CanJeerAtStripper(m_modelIndex)) {
 				for (int i = 0; i < m_numNearPeds; ++i) {
@@ -9453,7 +8734,7 @@ CPed::Wait(void)
 				ClearWaitState();
 			break;
 		case WAITSTATE_STRIPPER:
-			PlayRandomAnimationsFromAnimBlock(this, ASSOCGRP_STRIP, ANIM_ID_STRIP_A, ANIM_ID_STRIP_G - ANIM_ID_STRIP_A + 1);
+			PlayRandomAnimationsFromAnimBlock(this, ANIM_GROUP_STRIP, ANIM_ID_STRIP_A, ANIM_ID_STRIP_G - ANIM_ID_STRIP_A + 1);
 			break;
 		case WAITSTATE_PLAYANIM_HANDSUP_SIMPLE:
 			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer)
@@ -9548,11 +8829,10 @@ CPed::SetSolicit(uint32 time)
 			m_chatTimer = CTimer::GetTimeInMilliseconds() + time;
 
 			if(!m_carInObjective->bIsVan && !m_carInObjective->bIsBus){
-				// The group comes from the vehicle's handling line, not its
-				// model: two cars sharing a model but not a handling entry can
-				// animate from different sets.
+				// CAR_hookertalk is a default-group clip; the vehicle's
+				// handling anim group only covers the in/out clips.
 				m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(),
-					(AssocGroupId)m_carInObjective->GetAnimGroupId(), ANIM_ID_CAR_HOOKERTALK, 4.0f);
+					ANIM_GROUP_DEFAULT, ANIM_ID_CAR_HOOKERTALK, 4.0f);
 			}
 
 			SetPedState(PED_SOLICIT);
@@ -9586,8 +8866,8 @@ CPed::Solicit(void)
 			return;
 		CAnimBlendAssociation *talkAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_CAR_HOOKERTALK);
 		if (talkAssoc) {
-			talkAssoc->blendDelta = -1000.0f;
-			talkAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			talkAssoc->m_BlendDelta = -1000.0f;
+			talkAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 		}
 		RestorePreviousState();
 		RestorePreviousObjective();
@@ -9635,138 +8915,6 @@ CPed::BuyIceCream(void)
 	}
 }
 
-bool
-CPed::PossiblyFindBetterPosToSeekCar(CVector *pos, CVehicle *veh)
-{
-	bool foundIt = false;
-
-	CVector helperPos = GetPosition();
-	helperPos.z = pos->z - 0.5f;
-
-	CVector foundPos = *pos;
-	foundPos.z -= 0.5f;
-
-	// If there is another car between target car and us.
-	if (CWorld::TestSphereAgainstWorld((foundPos + helperPos) / 2.0f, 0.25f, veh, false, true, false, false, false, false)) {
-
-		CColModel *vehCol = veh->GetModelInfo()->GetColModel();
-		CVector *colMin = &vehCol->boundingBox.min;
-		CVector *colMax = &vehCol->boundingBox.max;
-
-		CVector leftRearPos = CVector(colMin->x - 0.5f, colMin->y - 0.5f, 0.0f);
-		CVector rightRearPos = CVector(0.5f + colMax->x, colMin->y - 0.5f, 0.0f);
-		CVector leftFrontPos = CVector(colMin->x - 0.5f, 0.5f + colMax->y, 0.0f);
-		CVector rightFrontPos = CVector(0.5f + colMax->x, 0.5f + colMax->y, 0.0f);
-
-		leftRearPos = veh->GetMatrix() * leftRearPos;
-		rightRearPos = veh->GetMatrix() * rightRearPos;
-		leftFrontPos = veh->GetMatrix() * leftFrontPos;
-		rightFrontPos = veh->GetMatrix() * rightFrontPos;
-
-		// Makes helperPos veh-ped distance vector.
-		helperPos -= veh->GetPosition();
-
-		// ?!? I think it's absurd to use this unless another function like SeekCar finds next pos. with it and we're trying to simulate it's behaviour.
-		// On every run it returns another pos. for ped, with same distance to the veh.
-		// Sequence of positions are not guaranteed, it depends on global pos. (So sometimes it returns positions to make ped draw circle, sometimes don't)
-		helperPos = veh->GetMatrix() * helperPos;
-
-		float vehForwardHeading = veh->GetForward().Heading();
-
-		// I'm absolutely not sure about these namings.
-		// NTVF = needed turn if we're looking to vehicle front and wanna look to...
-
-		float potentialLrHeading = Atan2(leftRearPos.x - helperPos.x, leftRearPos.y - helperPos.y);
-		float NTVF_LR = CGeneral::LimitRadianAngle(potentialLrHeading - vehForwardHeading);
-
-		float potentialRrHeading = Atan2(rightRearPos.x - helperPos.x, rightRearPos.y - helperPos.y);
-		float NTVF_RR = CGeneral::LimitRadianAngle(potentialRrHeading - vehForwardHeading);
-
-		float potentialLfHeading = Atan2(leftFrontPos.x - helperPos.x, leftFrontPos.y - helperPos.y);
-		float NTVF_LF = CGeneral::LimitRadianAngle(potentialLfHeading - vehForwardHeading);
-
-		float potentialRfHeading = Atan2(rightFrontPos.x - helperPos.x, rightFrontPos.y - helperPos.y);
-		float NTVF_RF = CGeneral::LimitRadianAngle(potentialRfHeading - vehForwardHeading);
-
-		bool canHeadToLr = NTVF_LR <= -PI || NTVF_LR >= -HALFPI;
-
-		bool canHeadToRr = NTVF_RR <= HALFPI || NTVF_RR >= PI;
-
-		bool canHeadToLf = NTVF_LF >= 0.0f || NTVF_LF <= -HALFPI;
-
-		bool canHeadToRf = NTVF_RF <= 0.0f || NTVF_RF >= HALFPI;
-
-		// Only order of conditions are different among enterTypes.
-		if (m_vehDoor == CAR_DOOR_RR) {
-			if (canHeadToRr) {
-				foundPos = rightRearPos;
-				foundIt = true;
-			} else if (canHeadToRf) {
-				foundPos = rightFrontPos;
-				foundIt = true;
-			} else if (canHeadToLr) {
-				foundPos = leftRearPos;
-				foundIt = true;
-			} else if (canHeadToLf) {
-				foundPos = leftFrontPos;
-				foundIt = true;
-			}
-		} else if(m_vehDoor == CAR_DOOR_RF) {
-			if (canHeadToRf) {
-				foundPos = rightFrontPos;
-				foundIt = true;
-			} else if (canHeadToRr) {
-				foundPos = rightRearPos;
-				foundIt = true;
-			} else if (canHeadToLf) {
-				foundPos = leftFrontPos;
-				foundIt = true;
-			} else if (canHeadToLr) {
-				foundPos = leftRearPos;
-				foundIt = true;
-			}
-		} else if (m_vehDoor == CAR_DOOR_LF) {
-			if (canHeadToLf) {
-				foundPos = leftFrontPos;
-				foundIt = true;
-			} else if (canHeadToLr) {
-				foundPos = leftRearPos;
-				foundIt = true;
-			} else if (canHeadToRf) {
-				foundPos = rightFrontPos;
-				foundIt = true;
-			} else if (canHeadToRr) {
-				foundPos = rightRearPos;
-				foundIt = true;
-			}
-		} else if (m_vehDoor == CAR_DOOR_LR) {
-			if (canHeadToLr) {
-				foundPos = leftRearPos;
-				foundIt = true;
-			} else if (canHeadToLf) {
-				foundPos = leftFrontPos;
-				foundIt = true;
-			} else if (canHeadToRr) {
-				foundPos = rightRearPos;
-				foundIt = true;
-			} else if (canHeadToRf) {
-				foundPos = rightFrontPos;
-				foundIt = true;
-			}
-		}
-	}
-	if (!foundIt)
-		return false;
-
-	helperPos = GetPosition() - foundPos;
-	helperPos.z = 0.0f;
-	if (helperPos.MagnitudeSqr() <= sq(0.5f))
-		return false;
-
-	pos->x = foundPos.x;
-	pos->y = foundPos.y;
-	return true;
-}
 
 void
 CPed::SetLeader(CEntity *leader)
@@ -9849,18 +8997,18 @@ CPed::SetJump(bool highJump, bool climbJump)
 		// as a jump with no animation at all.
 		float moveBlendAmount = 0.0f;
 		CAnimBlendAssociation *moveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_SPRINT);
-		if (!moveAssoc || moveAssoc->blendAmount < 0.3f)
+		if (!moveAssoc || moveAssoc->m_BlendAmount < 0.3f)
 			moveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_RUN);
-		if (!moveAssoc || moveAssoc->blendAmount < 0.3f)
+		if (!moveAssoc || moveAssoc->m_BlendAmount < 0.3f)
 			moveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_WALK);
-		if (moveAssoc && moveAssoc->blendAmount > 0.3f && moveAssoc->hierarchy &&
-		   moveAssoc->hierarchy->totalLength > 0.0f) {
-			moveBlendAmount = moveAssoc->currentTime / moveAssoc->hierarchy->totalLength + 0.367f;
+		if (moveAssoc && moveAssoc->m_BlendAmount > 0.3f && moveAssoc->m_BlendHier &&
+		   moveAssoc->m_BlendHier->m_fTotalTime > 0.0f) {
+			moveBlendAmount = moveAssoc->m_CurrentTime / moveAssoc->m_BlendHier->m_fTotalTime + 0.367f;
 			if (moveBlendAmount > 1.0f)
 				moveBlendAmount -= 1.0f;
 		}
 
-		CAnimBlendAssociation *jumpAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT,
+		CAnimBlendAssociation *jumpAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT,
 			moveBlendAmount >= 0.5f ? ANIM_ID_JUMP_LAUNCH_R : ANIM_ID_JUMP_LAUNCH, 8.0f);
 		if (!jumpAssoc) {
 			RestorePreviousState(); // no launch clip => no finish callback
@@ -9872,7 +9020,7 @@ CPed::SetJump(bool highJump, bool climbJump)
 		// clip plays. Without it the body keeps the run pose through the
 		// anticipation and only changes once the launch clip ends, which is the
 		// "hop with no jump animation" users see.
-		CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_DEFAULT,
+		CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_DEFAULT,
 			climbJump ? ANIM_ID_CLIMB_JUMP : ANIM_ID_JUMP_GLIDE, 8.0f);
 		jumpAssoc->SetFinishCallback(FinishLaunchCB, this);
 		m_fRotationDest = m_fRotationCur;
@@ -9899,11 +9047,11 @@ CPed::ApplyLaunchForce(bool highJump, bool climbJump)
 	// SA: CTaskSimpleJump::Launch interpolates 0.17 -> 0.22 for a sprint and
 	// 0.1 -> 0.17 for a run, which is what these two lines already are.
 	if (sprintAssoc) {
-		horizontalSpeed = 0.05f * sprintAssoc->blendAmount + 0.17f;
+		horizontalSpeed = 0.05f * sprintAssoc->m_BlendAmount + 0.17f;
 	} else {
 		CAnimBlendAssociation *runAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_RUN);
 		if (runAssoc)
-			horizontalSpeed = 0.07f * runAssoc->blendAmount + 0.10f;
+			horizontalSpeed = 0.07f * runAssoc->m_BlendAmount + 0.10f;
 	}
 
 	// SA CTaskSimpleJump::Launch: fJumpForce = (ped->IsPlayer() || m_bHighJump)
@@ -9976,13 +9124,13 @@ CPed::FinishLaunchCB(CAnimBlendAssociation *animAssoc, void *arg)
 		obstacle = ped;
 
 	if (obstacle) {
-		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
-		CAnimBlendAssociation *handsCoverAssoc = CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_HIT_WALL, 8.0f);
+		animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		CAnimBlendAssociation *handsCoverAssoc = CAnimManager::BlendAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_HIT_WALL, 8.0f);
 		if (!handsCoverAssoc) {
 			FinishHitHeadCB(nil, ped);
 			return;
 		}
-		handsCoverAssoc->flags &= ~ASSOC_FADEOUTWHENDONE;
+		handsCoverAssoc->m_Flags &= ~ANIMATION_IS_FINISH_AUTO_REMOVE;
 		handsCoverAssoc->SetFinishCallback(FinishHitHeadCB, ped);
 		ped->bIsLanding = true;
 		return;
@@ -9990,8 +9138,8 @@ CPed::FinishLaunchCB(CAnimBlendAssociation *animAssoc, void *arg)
 
 	ped->bIsStanding = false;
 	ped->bIsInTheAir = true;
-	animAssoc->blendDelta = -1000.0f;
-	CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_JUMP_GLIDE);
+	animAssoc->m_BlendDelta = -1000.0f;
+	CAnimManager::AddAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_JUMP_GLIDE);
 
 	if (ped->bDoBloodyFootprints) {
 		CVector bloodPos(0.0f, 0.0f, 0.0f);
@@ -10036,7 +9184,7 @@ CPed::FinishJumpCB(CAnimBlendAssociation *animAssoc, void *arg)
 	ped->bResetWalkAnims = true;
 	ped->bIsLanding = false;
 
-	animAssoc->blendDelta = -1000.0f;
+	animAssoc->m_BlendDelta = -1000.0f;
 }
 
 void
@@ -10045,8 +9193,8 @@ CPed::FinishHitHeadCB(CAnimBlendAssociation *animAssoc, void *arg)
 	CPed *ped = (CPed*)arg;
 
 	if (animAssoc) {
-		animAssoc->blendDelta = -4.0f;
-		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
+		animAssoc->m_BlendDelta = -4.0f;
+		animAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 	}
 
 	if (ped->m_nPedState == PED_JUMP)
@@ -10146,7 +9294,7 @@ CPed::WarpPedIntoCar(CVehicle *car)
 		DMAudio.PlayOneShot(car->m_audioEntityId, SOUND_CAR_ENGINE_START, 1.0f);
 	}
 
-	RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
+	RpAnimBlendClumpSetBlendDeltas(GetClump(), ANIMATION_IS_PARTIAL, -1000.0f);
 
 	AddInCarAnims(car, car->pDriver == this);
 	RemoveWeaponWhenEnteringVehicle();
@@ -10343,61 +9491,3 @@ CPed::Say(uint16 audio, int32 time)
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
-#define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
-#define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
-void
-CPed::Save(uint8*& buf)
-{
-	ZeroSaveBuf(buf, 52);
-	CopyToBuf(buf, GetPosition().x);
-	CopyToBuf(buf, GetPosition().y);
-	CopyToBuf(buf, GetPosition().z);
-	ZeroSaveBuf(buf, 288);
-	CopyToBuf(buf, CharCreatedBy);
-	ZeroSaveBuf(buf, 499);
-	CopyToBuf(buf, m_fHealth);
-	CopyToBuf(buf, m_fArmour);
-	ZeroSaveBuf(buf, 172);
-	for (int i = 0; i < 10; i++) // has to be hardcoded
-		m_weapons[i].Save(buf);
-	ZeroSaveBuf(buf, 252);
-}
-
-void
-CPed::Load(uint8*& buf)
-{
-	SkipSaveBuf(buf, 52);
-	CopyFromBuf(buf, GetMatrix().GetPosition().x);
-	CopyFromBuf(buf, GetMatrix().GetPosition().y);
-	CopyFromBuf(buf, GetMatrix().GetPosition().z);
-	SkipSaveBuf(buf, 288);
-	CopyFromBuf(buf, CharCreatedBy);
-	SkipSaveBuf(buf, 499);
-	CopyFromBuf(buf, m_fHealth);
-	CopyFromBuf(buf, m_fArmour);
-	SkipSaveBuf(buf, 172);
-	m_currentWeapon = WEAPONTYPE_UNARMED;
-
-	CWeapon bufWeapon;
-	for (int i = 0; i < 10; i++) { // has to be hardcoded
-		bufWeapon.Load(buf);
-
-		if (bufWeapon.m_eWeaponType != WEAPONTYPE_UNARMED) {
-			int modelId = CWeaponInfo::GetWeaponInfo(bufWeapon.m_eWeaponType)->m_nModelId;
-			if (modelId != -1) {
-				CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
-				int modelId2 = CWeaponInfo::GetWeaponInfo(bufWeapon.m_eWeaponType)->m_nModel2Id;
-				if (modelId2 != -1)
-					CStreaming::RequestModel(modelId2, STREAMFLAGS_DEPENDENCY);
-
-				CStreaming::LoadAllRequestedModels(false);
-			}
-			GiveWeapon(bufWeapon.m_eWeaponType, bufWeapon.m_nAmmoTotal, false);
-		}
-	}
-	SkipSaveBuf(buf, 252);
-}
-#undef CopyFromBuf
-#undef CopyToBuf
-#endif

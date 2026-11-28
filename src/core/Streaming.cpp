@@ -277,6 +277,11 @@ CStreaming::Init2(void)
 	desiredNumVehiclesLoaded = (int32)((ms_memoryAvailable / MB - 65) / 3 + 12);
 	if(desiredNumVehiclesLoaded > MAXVEHICLESLOADED)
 		desiredNumVehiclesLoaded = MAXVEHICLESLOADED;
+	// The loaded-vehicle table is wider than the traffic residency target
+	// (scripts and cheats may hold many more distinct models); streaming
+	// keeps preloading traffic only up to the target it always had.
+	if(desiredNumVehiclesLoaded > 50)
+		desiredNumVehiclesLoaded = 50;
 #else
 	ms_memoryAvailable = 65 * MB;
 	desiredNumVehiclesLoaded = 25;
@@ -616,7 +621,7 @@ CStreaming::LoadCdDirectory(void)
 	ms_imageOffsets[4] = -1;
 	ms_imageOffsets[5] = -1;
 	ms_imageSize = GetGTA3ImgSize();
-	// PS2 uses CFileMgr::GetCdFile on all IMG files to fill the array
+	// The original used CFileMgr::GetCdFile on all IMG files to fill the array
 #endif
 
 	i = CdStreamGetNumImages();
@@ -787,18 +792,37 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 #endif
 			if(modelId == -1)
 				modelId = CTxdStore::AddTxdSlot(direntry.name);
+			if(modelId == -1){
+				// Slot pool full: same treatment as a full anim store.
+				*dot = '.';
+				lastID = -1;
+				continue;
+			}
 			modelId += STREAM_OFFSET_TXD;
 			bAddToStreaming = true;
 		}else if(strncasecmp(dot+1, "COL", 3) == 0){
 			modelId = CColStore::FindColSlot(direntry.name);
 			if(modelId == -1)
 				modelId = CColStore::AddColSlot(direntry.name);
+			if(modelId == -1){
+				*dot = '.';
+				lastID = -1;
+				continue;
+			}
 			modelId += STREAM_OFFSET_COL;
 			bAddToStreaming = true;
 		}else if(strncasecmp(dot+1, "IFP", 3) == 0){
 			modelId = CAnimManager::RegisterAnimBlock(direntry.name);
-			modelId += STREAM_OFFSET_ANIM;
-			bAddToStreaming = true;
+			if(modelId == -1){
+				// Anim block store full; without a block this IFP can
+				// never be addressed, so leave it out of the stream
+				// list instead of registering a bogus model index.
+				*dot = '.';
+				lastID = -1;
+			}else{
+				modelId += STREAM_OFFSET_ANIM;
+				bAddToStreaming = true;
+			}
 		}else{
 			*dot = '.';
 			lastID = -1;
@@ -858,8 +882,8 @@ GetObjectName(int streamId)
 		snprintf(objname, sizeof(objname), "%s.col", cn ? cn : "unknown");
 	}else{
 		assert(streamId < NUMSTREAMINFO);
-		CAnimBlock *ab = CAnimManager::GetAnimationBlock(streamId-STREAM_OFFSET_ANIM);
-		snprintf(objname, sizeof(objname), "%s.ifp", ab ? ab->name : "unknown");
+		CAnimBlock *ab = &CAnimManager::GetAnimBlocks()[streamId-STREAM_OFFSET_ANIM];
+		snprintf(objname, sizeof(objname), "%s.ifp", ab ? ab->Name : "unknown");
 	}
 	return objname;
 }
@@ -932,7 +956,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 			}
 		}
 		if(!txdReady ||
-		   animId != -1 && !CAnimManager::GetAnimationBlock(animId)->isLoaded){
+		   animId != -1 && !CAnimManager::GetAnimBlocks()[animId].IsLoaded){
 			RemoveModel(streamId);
 			ReRequestModel(streamId);
 			RwStreamClose(stream, &mem);
@@ -941,10 +965,8 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 
 		// Set Txd and anims to use
 		CTxdStore::AddRef(mi->GetTxdSlot());
-#if GTA_VERSION > GTAVC_PS2
 		if(animId != -1)
 			CAnimManager::AddAnimBlockRef(animId);
-#endif
 
 		PUSH_MEMID(MEMID_STREAM_MODELS);
 		CTxdStore::SetCurrentTxd(mi->GetTxdSlot());
@@ -983,10 +1005,8 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		// Txd and anims no longer needed unless we only read part of the file
 		if(ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_STARTED){
 			CTxdStore::RemoveRefWithoutDelete(mi->GetTxdSlot());
-#if GTA_VERSION > GTAVC_PS2
 			if(animId != -1)
 				CAnimManager::RemoveAnimBlockRefWithoutDelete(animId);
-#endif
 		}
 
 		if(!success){
@@ -1051,45 +1071,9 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 			return false;
 		}
 		PUSH_MEMID(MEMID_STREAM_ANIMATION);
-		// The ped animation set is SA only, so a streamed animation block is
-		// mapped onto its "sa_" dictionary instead of filling a VC one. The
-		// custom bank is preferred and the streamed data is the fallback.
-		{
-			CAnimBlock *nativeBlock = CAnimManager::GetAnimationBlock(streamId - STREAM_OFFSET_ANIM);
-			char blockName[MAX_ANIMBLOCK_NAME];
-			blockName[0] = '\0';
-			if(nativeBlock && nativeBlock->name[0])
-				CAnimManager::MakeSAAnimBlockName(nativeBlock->name, blockName, sizeof(blockName));
-#ifdef CUSTOM_MODELS
-			if(blockName[0]){
-				char customAnimFile[64];
-				snprintf(customAnimFile, sizeof(customAnimFile), "ANIM\\%s.IFP", nativeBlock->name);
-				CAnimManager::LoadSAAnimFileFromCustom(customAnimFile);
-			}
-#endif
-			// Never pour the streamed Vice City dictionary into the SA block:
-			// its clips are the old set, and mixing them in is what used to
-			// make a ped fall back to a VC animation once a block was paged
-			// in mid-game. An SA bank only ever comes from the custom archives.
-			CAnimBlock *saBlock = blockName[0] ? CAnimManager::GetAnimationBlock(blockName) : nil;
-			if(saBlock == nil || !saBlock->isLoaded){
-				POP_MEMID();
-				RwStreamClose(stream, &mem);
-				return false;
-			}
-#ifdef CUSTOM_MODELS
-			CUSTOM_LOG("stream animation %d: SA block %s ready; building groups\n",
-				streamId - STREAM_OFFSET_ANIM, blockName[0] ? blockName : "(unnamed)");
-#endif
-		}
+		CAnimManager::LoadAnimFile(stream, true);
 		CAnimManager::CreateAnimAssocGroups();
-#ifdef CUSTOM_MODELS
-		CUSTOM_LOG("stream animation %d: groups returned\n", streamId - STREAM_OFFSET_ANIM);
-#endif
 		POP_MEMID();
-#ifdef CUSTOM_MODELS
-		CUSTOM_LOG("stream animation %d: memory scope popped\n", streamId - STREAM_OFFSET_ANIM);
-#endif
 	}
 
 	RwStreamClose(stream, &mem);
@@ -1190,10 +1174,8 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 		POP_MEMID();
 		mi->RemoveRef();
 		CTxdStore::RemoveRefWithoutDelete(mi->GetTxdSlot());
-#if GTA_VERSION > GTAVC_PS2
 		if(mi->GetAnimFileIndex() != -1)
 			CAnimManager::RemoveAnimBlockRefWithoutDelete(mi->GetAnimFileIndex());
-#endif
 	}else if(streamId >= STREAM_OFFSET_TXD && streamId < STREAM_OFFSET_COL){
 		// Txd
 		CTxdStore::AddRef(streamId - STREAM_OFFSET_TXD);
@@ -1230,6 +1212,23 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 }
 
 void
+CStreaming::RequestAnim(int32 animId, int32 flags)
+{
+#ifdef CUSTOM_MODELS
+	// An animation block the streaming image has no bytes for may still
+	// be provided by the custom content layer (an .ani bank named like
+	// the block). Load it synchronously, like the ped bank at startup,
+	// instead of queuing a stream item that can never be read.
+	if (animId >= 0 &&
+	    !CAnimManager::GetAnimBlocks()[animId].IsLoaded &&
+	    ms_aInfoForModel[animId + STREAM_OFFSET_ANIM].GetCdSize() == 0 &&
+	    CAnimManager::TryLoadAnimBlockFromCustom(animId))
+		return;
+#endif
+	RequestModel(animId + STREAM_OFFSET_ANIM, flags);
+}
+
+void
 CStreaming::RequestModel(int32 id, int32 flags)
 {
 	CSimpleModelInfo *mi;
@@ -1242,12 +1241,6 @@ CStreaming::RequestModel(int32 id, int32 flags)
 		return;
 	if(id < STREAM_OFFSET_TXD && CModelInfo::GetModelInfo(id) == nil)
 		return;
-
-	if(id >= STREAM_OFFSET_ANIM && id < NUMSTREAMINFO){
-		CAnimBlock *animBlock = CAnimManager::GetAnimationBlock(id - STREAM_OFFSET_ANIM);
-		if(animBlock)
-			animBlock->unloadPending = false;
-	}
 
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_INQUEUE){
 		// updgrade to priority
@@ -1647,7 +1640,6 @@ CStreaming::RemoveModel(int32 id)
 	// explicit removal or memory-pressure path invalidate its hierarchy.
 	if(id >= STREAM_OFFSET_ANIM && id < NUMSTREAMINFO &&
 	   CAnimManager::GetNumRefsToAnimBlock(id - STREAM_OFFSET_ANIM) > 0){
-		CAnimManager::GetAnimationBlock(id - STREAM_OFFSET_ANIM)->unloadPending = true;
 		debug("Keeping animation block %d loaded while associations reference it\n", id - STREAM_OFFSET_ANIM);
 		return;
 	}
@@ -2414,7 +2406,9 @@ CStreaming::StreamZoneModels(const CVector &pos)
 				ms_bIsPedFromPedGroupLoaded[i] = false;
 			ms_bIsPedFromPedGroupLoaded[j] = true;
 			int newMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j];
-			if(newMI != oldMI){
+			// An empty group slot (-1) is a wasted switch, like picking the
+			// model that is already out: nothing to request or remove.
+			if(newMI != -1 && newMI != oldMI){
 				RequestModel(newMI, STREAMFLAGS_DEPENDENCY);
 				debug("Request Ped %s\n", CModelInfo::GetModelInfo(newMI)->GetModelName());
 				if(ms_numPedsLoaded == MAXZONEPEDSLOADED){
@@ -2907,34 +2901,41 @@ CStreaming::LoadCustomFile(int32 streamId)
 			}
 		}
 		if(!txdReady ||
-		   animId != -1 && !CAnimManager::GetAnimationBlock(animId)->isLoaded){
+		   animId != -1 && !CAnimManager::GetAnimBlocks()[animId].IsLoaded){
 			RemoveModel(streamId);
 			ReRequestModel(streamId);
 			return;
 		}
 
 		CTxdStore::AddRef(mi->GetTxdSlot());
-#if GTA_VERSION > GTAVC_PS2
 		if(animId != -1)
 			CAnimManager::AddAnimBlockRef(animId);
-#endif
 
 		PUSH_MEMID(MEMID_STREAM_MODELS);
 		CTxdStore::SetCurrentTxd(mi->GetTxdSlot());
 		success = CCustomModels::Load(streamId);
+		bool noVehicleSlot = false;
 		if(success && mi->GetModelType() == MITYPE_VEHICLE)
-			success = AddToLoadedVehiclesList(streamId);
+			noVehicleSlot = !AddToLoadedVehiclesList(streamId);
 		POP_MEMID();
 		UpdateMemoryUsed();
 
 		// Txd and anims no longer needed
 		CTxdStore::RemoveRefWithoutDelete(mi->GetTxdSlot());
-#if GTA_VERSION > GTAVC_PS2
 		if(animId != -1)
 			CAnimManager::RemoveAnimBlockRefWithoutDelete(animId);
-#endif
 
-		if(!success){
+		if(!success || noVehicleSlot){
+			if(noVehicleSlot){
+				// The model itself loaded fine; every vehicle tracking slot
+				// is held by a vehicle still in the world. Unloading and
+				// re-requesting would reload the same DFF forever (the
+				// debug-13 loop after the 51st spawned car), so drop it
+				// without re-requesting, as the stock loader does.
+				debug("No vehicle slot free for %s; not retrying\n", mi->GetModelName());
+				RemoveModel(streamId);
+				return;
+			}
 			debug("Failed to load %s from the custom folder\n", mi->GetModelName());
 			RemoveModel(streamId);
 			ReRequestModel(streamId);
@@ -4223,30 +4224,7 @@ CStreaming::LoadSceneCollision(const CVector &pos)
 	CStreaming::LoadAllRequestedModels(false);
 }
 
-void
-CStreaming::MemoryCardSave(uint8 *buf, uint32 *size)
-{
-	int i;
 
-	*size = NUM_DEFAULT_MODELS;
-	for(i = 0; i < NUM_DEFAULT_MODELS; i++)
-		if(ms_aInfoForModel[i].m_loadState == STREAMSTATE_LOADED)
-			buf[i] = ms_aInfoForModel[i].m_flags;
-		else
-			buf[i] = 0xFF;
-}
-
-void 
-CStreaming::MemoryCardLoad(uint8 *buf, uint32 size)
-{
-	uint32 i;
-
-	assert(size == NUM_DEFAULT_MODELS);
-	for(i = 0; i < size; i++)
-		if(ms_aInfoForModel[i].m_loadState == STREAMSTATE_LOADED)
-			if(buf[i] != 0xFF)
-				ms_aInfoForModel[i].m_flags = buf[i];
-}
 
 void
 CStreaming::UpdateForAnimViewer(void)

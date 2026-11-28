@@ -4,7 +4,7 @@
 #include "Physical.h"
 #include "AutoPilot.h"
 #include "ModelIndices.h"
-#include "AnimationId.h"
+#include "AnimationEnums.h"
 #include "WeaponType.h"
 #include "Collision.h"
 #include "cHandlingDataMgr.h"
@@ -298,9 +298,7 @@ public:
 	uint8 bRestingOnPhysical : 1; // Dont go static cause car is sitting on a physical object that might get removed
 	uint8 bParking : 1;
 	uint8 bCanPark : 1;
-#if (!defined GTA_PS2 || defined FIX_BUGS)
 	uint8 m_bombType : 3;
-#endif
 	uint8 bDriverLastFrame : 1;
 	// SA CVehicle::vehicleFlags.bIsRCVehicle. Needed by CanBeDriven, which is
 	// what decides whether a ped may take the wheel.
@@ -316,9 +314,7 @@ public:
 	// SA engine inertia state belongs to each instance, not the shared handling.
 	float m_fTransmissionInertiaRatio;
 	float m_fTransmissionInertiaSmoothing;
-#if (!defined GTA_PS2 || defined FIX_BUGS)
 	CEntity* m_pBombRigger;
-#endif
 	uint32 m_nSetPieceExtendedRangeTime;
 	// SA CVehicle::m_nRenderLightsFlags: which lamps actually registered a
 	// corona this frame. CBike::Render reads m_bRightFront to decide whether to
@@ -735,10 +731,6 @@ public:
 	// both thin wrappers over the same solver.
 	void UpdateTractorLink(bool applyFullVelocityAtHookUp, bool applyDistToSpeed);
 	void UpdateTrailerLink(bool applyFullVelocityAtHookUp, bool applyDistToSpeed);
-#ifdef COMPATIBLE_SAVES
-	virtual void Save(uint8*& buf);
-	virtual void Load(uint8*& buf);
-#endif
 
 	eVehicleAppearance GetVehicleAppearance(void);
 
@@ -907,6 +899,10 @@ public:
 	// without clearing the others.
 	void SetGettingInFlags(uint8 doorFlag) { m_nGettingInFlags |= doorFlag; }
 	void SetGettingOutFlags(uint8 doorFlag) { m_nGettingOutFlags |= doorFlag; }
+	// SA CVehicle::ClearGettingOutFlags: the clearing twin of the above.
+	void ClearGettingOutFlags(uint8 doorFlag) { m_nGettingOutFlags &= ~doorFlag; }
+	// SA CVehicle::ClearGettingInFlags: same for the getting-in flags.
+	void ClearGettingInFlags(uint8 doorFlag) { m_nGettingInFlags &= ~doorFlag; }
 	bool CanPedOpenLocks(CPed *ped);
 	bool CanDoorsBeDamaged(void);
 	bool CanPedEnterCar(void);
@@ -914,6 +910,9 @@ public:
 	bool CanPedJumpOutCar(void);
 	bool CanPedJumpOutCar(CPed *ped);
 	bool CanPedJumpOffBike(void);
+	// SA CVehicle::CanPedStepOutCar (0x6D1F30): slow and steady enough
+	// for a ped to step out rather than jump.
+	bool CanPedStepOutCar(bool bIgnoreSpeedUpright) const;
 	// do these two actually return something?
 	CPed *SetUpDriver(void);
 	CPed *SetupPassenger(int n);

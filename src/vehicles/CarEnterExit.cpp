@@ -8,6 +8,8 @@
 #include "Bike.h"
 #include "Boat.h"
 #include "Ped.h"
+#include "PedIntelligence.h"
+#include "TaskComplexLeaveCar.h"
 #include "PlayerPed.h"
 #include "ModelInfo.h"
 #include "VehicleModelInfo.h"
@@ -18,6 +20,7 @@
 #include "Collision.h"
 #include "EventList.h"
 #include "Timer.h"
+#include "Pad.h"
 #include "Script.h"
 #include "Fire.h"
 #include "Streaming.h"
@@ -60,12 +63,12 @@ static AssocGroupId
 GetVehicleAnimGroupFor(const CVehicle *veh, AnimationId animId)
 {
 	if(veh == nil)
-		return ASSOCGRP_STDCARAMIMS;
+		return ANIM_GROUP_STDCARAMIMS;
 	// The group index comes from the handling record (see handling.cfg's `^`
 	// lines), which is what SA reads here as well.
 	const int32 groupId = veh->GetAnimGroupId();
 	if(groupId >= CVehicleAnimGroupData::NUM_VEH_ANIM_GROUPS)
-		return ASSOCGRP_STDCARAMIMS;
+		return ANIM_GROUP_STDCARAMIMS;
 	return CVehicleAnimGroupData::GetGroupForAnim((AssocGroupId)groupId, animId);
 }
 
@@ -81,31 +84,38 @@ CCarEnterExit::AddInCarAnim(const CVehicle *vehicle, CPed *ped, bool bAsDriver)
 	if(bAsDriver){
 		if(vehicle->IsBike()){
 			animId = ANIM_ID_BIKE_RIDE;
-			grpId = GetVehicleAnimGroupFor(vehicle, animId);
+			// SA resolves this through the bike's own ride-anim data,
+			// not the ^ vehicle groups (those live in the 351-offset
+			// space and have no BIKE_RIDE slot to resolve through;
+			// passing 194 into them came back empty for every bike).
+			grpId = ((const CBike*)vehicle)->m_bikeAnimType;
 		}else if(vehicle->IsBoat() && vehicle->m_pHandlingData && vehicle->m_pHandlingData->m_bSitInBoat){
-			grpId = ASSOCGRP_DEFAULT;
+			grpId = ANIM_GROUP_DEFAULT;
 			animId = ANIM_ID_DRIVE_BOAT;
 		}else if(vehicle->bLowVehicle){
-			grpId = ASSOCGRP_DEFAULT;
+			grpId = ANIM_GROUP_DEFAULT;
 			animId = ANIM_ID_CAR_LSIT;
 		}else{
-			grpId = ASSOCGRP_DEFAULT;
+			grpId = ANIM_GROUP_DEFAULT;
 			animId = ANIM_ID_CAR_SIT;
 		}
 	}else{
 		if(vehicle->IsBike()){
 			animId = ANIM_ID_BIKE_RIDE;
-			grpId = GetVehicleAnimGroupFor(vehicle, animId);
+			// As for the driver, above: the bike's own rider group.
+			grpId = ((const CBike*)vehicle)->m_bikeAnimType;
 		}else if(vehicle->bLowVehicle){
-			grpId = ASSOCGRP_DEFAULT;
+			grpId = ANIM_GROUP_DEFAULT;
 			animId = ANIM_ID_CAR_SITPLO;
 		}else{
-			grpId = ASSOCGRP_DEFAULT;
+			grpId = ANIM_GROUP_DEFAULT;
 			animId = ANIM_ID_CAR_SITP;
 		}
 	}
 
-	CAnimManager::BlendAnimation(ped->GetClump(), grpId, animId, 1000.0f);
+	CAnimBlendAssociation *sitAssoc = CAnimManager::BlendAnimation(ped->GetClump(), grpId, animId, 1000.0f);
+	if(vehicle->IsBike())
+		REVC_LOG_INFO("Bike anim: sit anim=%d group=%d clip=%s", animId, grpId, sitAssoc ? "found" : "MISSING");
 	ped->StopNonPartialAnims();
 }
 
@@ -285,8 +295,10 @@ CCarEnterExit::ComputeTargetDoorToExit(const CVehicle *vehicle, const CPed *ped)
 // SA CCarEnterExit::GetPositionToOpenCarDoor (0x64E740).
 //
 // The door position is the seat position from the model, pulled outwards by
-// the handling's seat offset, then offset once more by the get-in animation's
-// own lateral travel so the ped ends up clear of the body.
+// the handling's seat offset. Callers that have a ped should use the
+// ped-aware overload below instead: only that one also applies the get-in
+// animation's lateral travel, without which the point is unreachable
+// (it sits inside the car's collision).
 CVector
 CCarEnterExit::GetPositionToOpenCarDoor(const CVehicle *vehicle, int32 doorId)
 {
@@ -364,7 +376,7 @@ CCarEnterExit::GetNearestCarDoor(const CPed *ped, const CVehicle *vehicle, CVect
 			if((playerRunning || angryPedRunning) && doorId == 0){
 				if(IsRoomForPedToLeaveCar(veh, 18)){
 					doorId = 18;
-					outPos = GetPositionToOpenCarDoor(veh, 18);
+					outPos = GetPositionToOpenCarDoor(veh, 18, p);
 					return true;
 				}
 			}
@@ -374,8 +386,13 @@ CCarEnterExit::GetNearestCarDoor(const CPed *ped, const CVehicle *vehicle, CVect
 		psgrDraggedOutOffset = nil;
 	}
 
-	const CVector posDoorFLeft = GetPositionToOpenCarDoor(veh, CAR_DOOR_LF);
-	const CVector posDoorFRight = GetPositionToOpenCarDoor(veh, CAR_DOOR_RF);
+	// The stand point must include the get-in animation's lateral travel
+	// (the ped-aware form): the seat-plus-seat-offset point alone sits
+	// inside the car's collision, ~0.85m from where a ped can actually
+	// stand, and the seek arrival radius is 0.5m - the ped hovered at
+	// the door forever and never started the get-in.
+	const CVector posDoorFLeft = GetPositionToOpenCarDoor(veh, CAR_DOOR_LF, p);
+	const CVector posDoorFRight = GetPositionToOpenCarDoor(veh, CAR_DOOR_RF, p);
 
 	CVector2D pedPos2D = p->GetPosition();
 	CVector2D dir2DToDoorFLeft = CVector2D(posDoorFLeft) - pedPos2D;
@@ -607,6 +624,13 @@ bool
 CCarEnterExit::IsCarDoorReady(const CVehicle *vehicle, int32 doorId)
 {
 	CVehicle *veh = (CVehicle*)vehicle;
+	// A bike (and a boat) has no door the damage manager can lose or jam, and
+	// the base CVehicle door queries answer false to everything - so the
+	// entry gate refused bikes for good (debug-13: pcj600 door 8, ready=0 on
+	// every attempt). The door ids ComputeDoorFlag hands out for a bike name
+	// a seat side, not a door, and a seat is always ready.
+	if(veh->IsBike() || veh->IsBoat())
+		return true;
 	return veh->IsDoorReady((uint32)doorId) || veh->IsDoorFullyOpen((uint32)doorId);
 }
 
@@ -639,7 +663,7 @@ CCarEnterExit::IsCarSlowJackRequired(const CVehicle *vehicle, int32 doorId)
 	}
 
 	const uint8 group = vehicle->GetAnimGroupId();
-	if(group == ASSOCGRP_COACHCARANIMS || group == ASSOCGRP_BUSCARANIMS){
+	if(group == ANIM_GROUP_COACHCARANIMS || group == ANIM_GROUP_BUSCARANIMS){
 		switch(doorId){
 		case 8:  return false;
 		case 10: return vehicle->HasDriver();
@@ -698,6 +722,28 @@ bool
 CCarEnterExit::IsPedHealthy(CPed *ped)
 {
 	return ped->m_fHealth > 0.0f;
+}
+
+// SA CCarEnterExit::IsPlayerToQuitCarEnter (0x64F240, unreversed in the
+// reference): has the player changed his mind about getting into this
+// vehicle? He has once the entry has been going for a moment and he taps
+// the enter/exit input again; the tap that started the entry must not
+// itself count, hence the grace time.
+bool
+CCarEnterExit::IsPlayerToQuitCarEnter(const CPed *ped, const CVehicle *vehicle, int32 startTime, CTask *task)
+{
+	if (ped == nil || vehicle == nil || !ped->IsPlayer())
+		return false;
+	if ((int32)CTimer::GetTimeInMilliseconds() - startTime < 500)
+		return false;
+	CPad *pad = CPad::GetPad(0);
+	if (pad->ExitVehicleJustDown())
+		return true;
+	// Steering away from the car cancels too, as it did when the
+	// seek was a ped state the player controller could drop.
+	return pad->GetLeftStickXJustDown() || pad->GetLeftStickYJustDown() ||
+		pad->GetDPadUpJustDown() || pad->GetDPadDownJustDown() ||
+		pad->GetDPadLeftJustDown() || pad->GetDPadRightJustDown();
 }
 
 // SA CCarEnterExit::IsRoomForPedToLeaveCar (0x6504C0). The vehicle classes own
@@ -775,9 +821,9 @@ CCarEnterExit::IsVehicleStealable(const CVehicle *vehicle, const CPed *ped)
 	return true;
 }
 
-// SA CCarEnterExit::MakeUndraggedDriverPedLeaveCar (0x64F600). reVC has no ped
-// event system of its own, so this drives the driver out through the same
-// state machine the AI uses instead of posting a CEventDraggedOutCar.
+// SA CCarEnterExit::MakeUndraggedDriverPedLeaveCar (0x64F600). SA posts a
+// CEventDraggedOutCar; our event response for it is not ported yet, so the
+// driver is handed the leave task directly.
 void
 CCarEnterExit::MakeUndraggedDriverPedLeaveCar(const CVehicle *vehicle, const CPed *pedGettingIn)
 {
@@ -792,7 +838,8 @@ CCarEnterExit::MakeUndraggedDriverPedLeaveCar(const CVehicle *vehicle, const CPe
 	if(driver->IsPlayer())
 		return;	// the player decides for themselves
 
-	driver->SetExitCar(veh, CAR_DOOR_LF);
+	driver->GetIntelligence()->AddTaskPrimaryMaybeInGroup(
+		new CTaskComplexLeaveCar(veh, CAR_DOOR_LF, 0, true, false), true);
 }
 
 // SA CCarEnterExit::MakeUndraggedPassengerPedsLeaveCar (0x64F540).
@@ -814,7 +861,8 @@ CCarEnterExit::MakeUndraggedPassengerPedsLeaveCar(const CVehicle *targetVehicle,
 		const int32 doorId = ComputeTargetDoorToEnterAsPassenger(veh, i);
 		if(doorId < 0)
 			continue;
-		psgr->SetExitCar(veh, (uint32)doorId);
+		psgr->GetIntelligence()->AddTaskPrimaryMaybeInGroup(
+			new CTaskComplexLeaveCar(veh, doorId, 0, true, false), true);
 	}
 }
 
@@ -875,9 +923,9 @@ CCarEnterExit::RemoveCarSitAnim(const CPed *ped)
 	    anim = RpAnimBlendGetNextAssociation(anim, ANIMATION_SECONDARY_TASK_ANIM)){
 		// ANIMATION_IS_BLEND_AUTO_REMOVE is SA's flag; the association stores
 		// the internal equivalent, which SAFlagsToAssocFlags maps to
-		// ASSOC_DELETEFADEDOUT.
-		anim->flags |= ASSOC_DELETEFADEDOUT;
-		anim->blendDelta = -1000.0f;
+		// ANIMATION_IS_BLEND_AUTO_REMOVE.
+		anim->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		anim->m_BlendDelta = -1000.0f;
 	}
 	CAnimManager::BlendAnimation(((CPed*)ped)->GetClump(), ((CPed*)ped)->m_animGroup, ANIM_ID_IDLE, 1000.0f);
 }
@@ -892,9 +940,9 @@ CCarEnterExit::RemoveGetInAnims(const CPed *ped)
 	    anim = RpAnimBlendGetNextAssociation(anim, ANIMATION_IS_PARTIAL)){
 		// ANIMATION_IS_BLEND_AUTO_REMOVE is SA's flag; the association stores
 		// the internal equivalent, which SAFlagsToAssocFlags maps to
-		// ASSOC_DELETEFADEDOUT.
-		anim->flags |= ASSOC_DELETEFADEDOUT;
-		anim->blendDelta = -1000.0f;
+		// ANIMATION_IS_BLEND_AUTO_REMOVE.
+		anim->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		anim->m_BlendDelta = -1000.0f;
 	}
 }
 
@@ -950,6 +998,13 @@ CCarEnterExit::SetPedInCarDirect(CPed *ped, CVehicle *vehicle, int32 seatNumber,
 	if(vehicle == nil || ped == nil)
 		return false;
 
+	// The seat number is an index into pPassengers[]. Callers derive it
+	// from a door, and a door with no seat behind it maps to -1; the door
+	// computation below cannot be relied on to reject that (a bus answers
+	// door 8 for every passenger number), so the range is enforced here.
+	if(!bAsDriver && (seatNumber < 0 || seatNumber >= vehicle->m_nNumMaxPassengers))
+		return false;
+
 	if(vehicle->IsBike() || (vehicle->m_pHandlingData && vehicle->m_pHandlingData->m_bTandemSeats)){
 		// A bike has one seat per side; the driver takes the front.
 		if(bAsDriver){
@@ -986,6 +1041,16 @@ CCarEnterExit::SetPedInCarDirect(CPed *ped, CVehicle *vehicle, int32 seatNumber,
 
 	ped->SetPedState(PED_DRIVING);
 	ped->bUsesCollision = false;
+	// The seating contract the rest of this codebase reads (WarpPedIntoCar
+	// and CVehicle::SetUpDriver do the same): without bInVehicle the
+	// world loop never places the ped on his seat, the objective layer
+	// does not see the entry as done and hands him the enter task again
+	// inside the car, and PlayerInfo keeps treating him as on foot.
+	ped->bInVehicle = true;
+	ped->bIsInTheAir = false;
+	vehicle->RegisterReference((CEntity **) &ped->m_pMyVehicle);
+	if (bAsDriver && ped->IsPlayer())
+		vehicle->SetStatus(STATUS_PLAYER);
 	AddInCarAnim(vehicle, ped, bAsDriver);
 	return true;
 }

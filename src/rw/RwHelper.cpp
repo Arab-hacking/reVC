@@ -15,10 +15,10 @@ RtCharset *debugCharset;
 bool bDebugRenderGroups;
 #endif
 
-#ifdef PS2_ALPHA_TEST
-bool gPS2alphaTest = true;
+#ifdef ALPHA_TEST_EMU
+bool gAlphaTestEmu = true;
 #else
-bool gPS2alphaTest = false;
+bool gAlphaTestEmu = false;
 #endif
 bool gBackfaceCulling = true;
 
@@ -89,7 +89,7 @@ DefinedState(void)
 	rw::SetRenderState(rw::ALPHATESTFUNC, rw::ALPHAGREATEREQUAL);
 	rw::SetRenderState(rw::ALPHATESTREF, 3);
 
-	rw::SetRenderState(rw::GSALPHATEST, gPS2alphaTest);
+	rw::SetRenderState(rw::GSALPHATEST, gAlphaTestEmu);
 #elif defined(GTA_PC)
 	// D3D stuff
 	RwD3D8SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
@@ -315,36 +315,6 @@ SkinGetBonePositionsToTable(RpClump *clump, RwV3d *boneTable)
 
 		//assert(parent >= 0 && parent < numBones);
 	}
-}
-
-RpHAnimAnimation*
-HAnimAnimationCreateForHierarchy(RpHAnimHierarchy *hier)
-{
-	int i;
-#if defined FIX_BUGS || defined LIBRW
-	int numNodes = hier->numNodes*2;	// you're supposed to have at least two KFs per node
-#else
-	int numNodes = hier->numNodes;
-#endif
-	RpHAnimAnimation *anim = RpHAnimAnimationCreate(rpHANIMSTDKEYFRAMETYPEID, numNodes, 0, 0.0f);
-	if(anim == nil)
-		return nil;
-	RpHAnimStdKeyFrame *frame;
-	for(i = 0; i < numNodes; i++){
-		frame = (RpHAnimStdKeyFrame*)HANIMFRAME(anim, i);	// games uses struct size here, not safe
-		frame->q.real = 1.0f;
-		frame->q.imag.x = frame->q.imag.y = frame->q.imag.z = 0.0f;
-		frame->t.x = frame->t.y = frame->t.z = 0.0f;
-#if defined FIX_BUGS || defined LIBRW
-		// times are subtracted and divided giving NaNs
-		// so they can't both be 0
-		frame->time = i/hier->numNodes;
-#else
-		frame->time = 0.0f;
-#endif
-		frame->prevFrame = nil;
-	}
-	return anim;
 }
 
 void
@@ -791,7 +761,6 @@ ConvertPlatformAtomic(RpAtomic *atomic, void *data)
 		if(atomic->geometry->flags & rw::Geometry::NATIVE)
 			atomic->uninstance();
 		// no ADC in this game
-		//rw::ps2::unconvertADC(atomic->geometry);
 		rw::platform = driver;
 		atomic->pipeline = origPipe;
 	}

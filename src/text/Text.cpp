@@ -39,15 +39,7 @@ CText::Load(void)
 	CFileMgr::SetDir("TEXT");
 	switch(FrontEndMenuManager.m_PrefsLanguage){
 	case CMenuManager::LANGUAGE_AMERICAN:
-#ifdef GTA_PS2
-#ifdef GTA_PAL
-		sprintf(filename, "ENGLISH.GXT");
-#else
 		sprintf(filename, "AMERICAN.GXT");
-#endif
-#else
-		sprintf(filename, "AMERICAN.GXT");
-#endif
 		break;
 	case CMenuManager::LANGUAGE_FRENCH:
 		sprintf(filename, "FRENCH.GXT");
@@ -515,33 +507,7 @@ UnicodeToAscii(wchar *src)
 	return aStr;
 }
 
-char*
-UnicodeToAsciiForSaveLoad(wchar *src)
-{
-	static char aStr[256];
-	int len;
-	for(len = 0; *src != '\0' && len < 256; len++, src++)
-		if(*src < 256)
-			aStr[len] = *src;
-		else
-			aStr[len] = '#';
-	aStr[len] = '\0';
-	return aStr;
-}
 
-char*
-UnicodeToAsciiForMemoryCard(wchar *src)
-{
-	static char aStr[256];
-	int len;
-	for(len = 0; *src != '\0' && len < 256; len++, src++)
-		if(*src < 256)
-			aStr[len] = *src;
-		else
-			aStr[len] = '#';
-	aStr[len] = '\0';
-	return aStr;
-}
 
 void
 TextCopy(wchar *dst, const wchar *src)

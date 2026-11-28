@@ -13,16 +13,10 @@
 #include "RpAnimBlend.h"
 #include "AnimBlendAssociation.h"
 #include "soundlist.h"
-#include "SaveBuf.h"
 #ifdef FIX_BUGS
 #include "Replay.h"
 #endif
 
-#ifdef COMPATIBLE_SAVES
-#define PHONEINFO_SAVE_SIZE 0xA30
-#else
-#define PHONEINFO_SAVE_SIZE sizeof(CPhoneInfo)
-#endif
 
 CPhoneInfo gPhoneInfo;
 
@@ -56,9 +50,9 @@ CPhoneInfo::Update(void)
 		pPhoneDisplayingMessages = nil;
 		bDisplayingPhoneMessage = false;
 		CAnimBlendAssociation *talkAssoc = RpAnimBlendClumpGetAssociation(player->GetClump(), ANIM_ID_PHONE_TALK);
-		if (talkAssoc && talkAssoc->blendAmount > 0.5f) {
-			CAnimBlendAssociation *endAssoc = CAnimManager::BlendAnimation(player->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_OUT, 8.0f);
-			endAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+		if (talkAssoc && talkAssoc->m_BlendAmount > 0.5f) {
+			CAnimBlendAssociation *endAssoc = CAnimManager::BlendAnimation(player->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_OUT, 8.0f);
+			endAssoc->m_Flags &= ~ANIMATION_IS_BLEND_AUTO_REMOVE;
 			endAssoc->SetFinishCallback(PhonePutDownCB, player);
 		} else {
 			CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_PHONE);
@@ -119,7 +113,7 @@ CPhoneInfo::Update(void)
 								CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_PHONE);
 								TheCamera.SetWideScreenOn();
 								playerInfo->MakePlayerSafe(true);
-								CAnimBlendAssociation *phonePickAssoc = CAnimManager::BlendAnimation(player->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_IN, 4.0f);
+								CAnimBlendAssociation *phonePickAssoc = CAnimManager::BlendAnimation(player->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_IN, 4.0f);
 								phonePickAssoc->SetFinishCallback(PhonePickUpCB, &m_aPhones[phoneId]);
 								bPickingUpPhone = true;
 								pCallBackPed = player;
@@ -209,40 +203,6 @@ CPhoneInfo::IsMessageBeingDisplayed(int phoneId)
 	return pPhoneDisplayingMessages == &m_aPhones[phoneId];
 }
 
-void
-CPhoneInfo::Load(uint8 *buf, uint32 size)
-{
-INITSAVEBUF
-	ReadSaveBuf(&m_nMax, buf);
-	ReadSaveBuf(&m_nScriptPhonesMax, buf);
-	m_nMax = Clamp(m_nMax, 0, NUMPHONES);
-	m_nScriptPhonesMax = Clamp(m_nScriptPhonesMax, 0, m_nMax);
-	for (int i = 0; i < NUMPHONES; i++) {
-#ifdef COMPATIBLE_SAVES
-		ReadSaveBuf(&m_aPhones[i].m_vecPos, buf);
-		SkipSaveBuf(buf, 6 * 4);
-		ReadSaveBuf(&m_aPhones[i].m_repeatedMessagePickupStart, buf);
-		int32 tmp;
-		ReadSaveBuf(&tmp, buf);
-		// It's saved as building pool index in save file, convert it to true entity
-		m_aPhones[i].m_pEntity = tmp != 0 ? CPools::GetBuildingPool()->GetSlot(tmp - 1) : nil;
-		ReadSaveBuf(&m_aPhones[i].m_nState, buf);
-		ReadSaveBuf(&m_aPhones[i].m_visibleToCam, buf);
-		SkipSaveBuf(buf, 3);
-#else
-		ReadSaveBuf(&m_aPhones[i], buf);
-		// It's saved as building pool index in save file, convert it to true entity
-		if (m_aPhones[i].m_pEntity) {
-			m_aPhones[i].m_pEntity = CPools::GetBuildingPool()->GetSlot((uintptr)m_aPhones[i].m_pEntity - 1);
-		}
-#endif
-		if (!m_aPhones[i].m_pEntity || m_aPhones[i].m_pEntity->GetModelIndex() != MI_PHONEBOOTH1) {
-			m_aPhones[i].m_pEntity = nil;
-			m_aPhones[i].m_visibleToCam = false;
-		}
-	}
-VALIDATESAVEBUF(size)
-}
 
 void
 CPhoneInfo::SetPhoneMessage_JustOnce(int phoneId, wchar *msg1, wchar *msg2, wchar *msg3, wchar *msg4, wchar *msg5, wchar *msg6)
@@ -354,35 +314,6 @@ CPhoneInfo::Initialise(void)
 	}
 }
 
-void
-CPhoneInfo::Save(uint8 *buf, uint32 *size)
-{
-	*size = PHONEINFO_SAVE_SIZE;
-INITSAVEBUF
-	WriteSaveBuf(buf, m_nMax);
-	WriteSaveBuf(buf, m_nScriptPhonesMax);
-	for(int phoneId = 0; phoneId < NUMPHONES; phoneId++) {
-#ifdef COMPATIBLE_SAVES
-		WriteSaveBuf(buf, m_aPhones[phoneId].m_vecPos);
-		ZeroSaveBuf(buf, 6 * 4);
-		WriteSaveBuf(buf, m_aPhones[phoneId].m_repeatedMessagePickupStart);
-		// Convert entity pointer to building pool index while saving
-		int32 tmp = m_aPhones[phoneId].m_pEntity ? CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert((CBuilding*)m_aPhones[phoneId].m_pEntity) + 1 : 0;
-		WriteSaveBuf(buf, tmp);
-		WriteSaveBuf(buf, m_aPhones[phoneId].m_nState);
-		WriteSaveBuf(buf, m_aPhones[phoneId].m_visibleToCam);
-		ZeroSaveBuf(buf, 3);
-#else
-		CPhone* phone = WriteSaveBuf(buf, m_aPhones[phoneId]);
-
-		// Convert entity pointer to building pool index while saving
-		if (phone->m_pEntity) {
-			phone->m_pEntity = (CEntity*) (CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert((CBuilding*)phone->m_pEntity) + 1);
-		}
-#endif
-	}
-VALIDATESAVEBUF(*size)
-}
 
 void
 CPhoneInfo::Shutdown(void)
@@ -394,12 +325,12 @@ CPhoneInfo::Shutdown(void)
 void
 PhonePutDownCB(CAnimBlendAssociation *assoc, void *arg)
 {
-	assoc->flags |= ASSOC_DELETEFADEDOUT;
-	assoc->blendDelta = -1000.0f;
+	assoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+	assoc->m_BlendDelta = -1000.0f;
 	CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_PHONE);
 	CPed *ped = (CPed*)arg;
 
-	if (assoc->blendAmount > 0.5f)
+	if (assoc->m_BlendAmount > 0.5f)
 		ped->bUpdateAnimHeading = true;
 
 	if (ped->m_nPedState == PED_MAKE_PHONECALL)
@@ -434,10 +365,10 @@ PhonePickUpCB(CAnimBlendAssociation *assoc, void *arg)
 
 	CPed *ped = CPhoneInfo::pCallBackPed;
 	ped->m_nMoveState = PEDMOVE_STILL;
-	CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_IDLE, 8.0f);
+	CAnimManager::BlendAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_IDLE, 8.0f);
 
-	if (assoc->blendAmount > 0.5f && ped)
-		CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_PHONE_TALK, 8.0f);
+	if (assoc->m_BlendAmount > 0.5f && ped)
+		CAnimManager::BlendAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_PHONE_TALK, 8.0f);
 
 	CPhoneInfo::pCallBackPed = nil;
 }

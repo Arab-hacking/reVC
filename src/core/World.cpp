@@ -3,6 +3,7 @@
 #include "CarCtrl.h"
 #include "CopPed.h"
 #include "DMAudio.h"
+#include "EventGlobalGroup.h"
 #include "EventList.h"
 #include "Explosion.h"
 #include "Fire.h"
@@ -11,6 +12,8 @@
 #include "Messages.h"
 #include "ModelIndices.h"
 #include "ParticleObject.h"
+#include "PedGroups.h"
+#include "PedIntelligence.h"
 #include "Pickups.h"
 #include "Population.h"
 #include "ProjectileInfo.h"
@@ -1871,23 +1874,23 @@ CWorld::Process(void)
 {
 	if(!(CTimer::GetFrameCounter() & 63)) CReferences::PruneAllReferencesInWorld();
 
+	// SA: hand the global group's events out to every moving ped,
+	// then clear the box (the group hand-out lands with the group
+	// intelligence's event machinery).
+	for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next){
+		CEntity *ent = (CEntity*)node->item;
+		if(ent->IsPed())
+			GetEventGlobalGroup()->AddEventsToPed((CPed*)ent);
+	}
+	GetEventGlobalGroup()->Flush();
+
+	CPedGroups::Process();
+
 	{
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CEntity *movingEnt = (CEntity *)node->item;
-			// SA CEntity::UpdateAnim (0x535F00) clears this at the top of every
-			// animation update, before the early-outs, so the veto only ever
-			// covers the single frame that set it.
-			movingEnt->bDontUpdateHierarchy = false;
-			if(!movingEnt->bRemoveFromWorld && movingEnt->m_rwObject && RwObjectGetType(movingEnt->m_rwObject) == rpCLUMP &&
-			   RpAnimBlendClumpGetFirstAssociation(movingEnt->GetClump())) {
-				if (movingEnt->IsObject())
-					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepNonClippedInSeconds());
-				else {
-					if (!movingEnt->bOffscreen)
-						movingEnt->bOffscreen = !movingEnt->GetIsOnScreen();
-					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepInSeconds(), !movingEnt->bOffscreen);
-				}
-			}
+			if(!movingEnt->bRemoveFromWorld)
+				movingEnt->UpdateAnim();
 		}
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CPhysical *movingEnt = (CPhysical *)node->item;
@@ -1981,33 +1984,29 @@ CWorld::Process(void)
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CPed *movingPed = (CPed *)node->item;
 			if(movingPed->IsPed()) {
-				if(movingPed->bInVehicle && movingPed->m_nPedState != PED_EXIT_TRAIN ||
-				   movingPed->EnteringCar()) {
+				// SA runs the intelligence's post-collision step here:
+				// the simplest task may place the ped (car line-up).
+				// If it did, the legacy seat snap below must not run:
+				// it used to re-seat the ped every frame of the get-out
+				// animation, so the exit played inside the car and the
+				// ped only appeared outside when the animation ended.
+				bool bTaskPlacedPed = false;
+				if (movingPed->GetIntelligence())
+					bTaskPlacedPed = movingPed->GetIntelligence()->ProcessAfterProcCol();
+				if(!bTaskPlacedPed && (movingPed->bInVehicle || movingPed->EnteringCar())) {
 					CVehicle *movingCar = movingPed->m_pMyVehicle;
 					if(movingCar) {
 						if(movingCar->IsTrain()) {
 							movingPed->SetPedPositionInTrain();
-						} else
-						{
-							switch(movingPed->m_nPedState) {
-							case PED_ENTER_CAR:
-							case PED_CARJACK: movingPed->EnterCar(); break;
-							case PED_DRAGGED_FROM_CAR: movingPed->BeingDraggedFromCar(); break;
-							case PED_EXIT_CAR: movingPed->ExitCar(); break;
-							case PED_ARRESTED:
-								if(movingPed->m_nLastPedState == PED_DRAGGED_FROM_CAR) {
-									movingPed->BeingDraggedFromCar();
-									break;
-								}
-								// fall through
-							default: movingPed->SetPedPositionInCar(); break;
-							}
+						} else {
+							movingPed->SetPedPositionInCar();
 						}
 						movingPed->GetMatrix().UpdateRW();
 						movingPed->UpdateRwFrame();
 					} else {
 						movingPed->bInVehicle = false;
-						movingPed->QuitEnteringCar();
+						if(!movingPed->EnteringCar())
+							movingPed->QuitEnteringCar();
 					}
 				} else if (movingPed->m_attachedTo) {
 					movingPed->PositionAttachedPed();
@@ -2143,8 +2142,8 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 							pPed->SetFall(2000,
 							              (AnimationId)(direction + ANIM_ID_KO_SKID_FRONT), 0);
 						if(pCreator && pCreator->IsPed()) {
-							eEventType eventType = EVENT_SHOOT_PED;
-							if(pPed->m_nPedType == PEDTYPE_COP) eventType = EVENT_SHOOT_COP;
+							eScriptEventType eventType = SCRIPT_EVENT_SHOOT_PED;
+							if(pPed->m_nPedType == PEDTYPE_COP) eventType = SCRIPT_EVENT_SHOOT_COP;
 							CEventList::RegisterEvent(eventType, EVENT_ENTITY_PED, pEntity,
 							                          (CPed *)pCreator, 10000);
 							pPed->RegisterThreatWithGangPeds(pCreator);

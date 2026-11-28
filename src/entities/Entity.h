@@ -128,12 +128,6 @@ public:
 	const CColModel *GetColModel(void) const { return CModelInfo::GetColModel(m_modelIndex); }
 	bool GetIsStatic(void) const { return bIsStatic || bIsStaticWaitingForCollision; }
 	void SetIsStatic(bool state) { bIsStatic = state; }
-#ifdef COMPATIBLE_SAVES
-	void SaveEntityFlags(uint8*& buf);
-	void LoadEntityFlags(uint8*& buf);
-#else
-	uint32* GetAddressOfEntityProperties() { /* AWFUL */ return (uint32*)((char*)&m_rwObject + sizeof(m_rwObject)); }
-#endif
 
 	CEntity(void);
 	virtual ~CEntity(void);
@@ -193,6 +187,7 @@ public:
 	bool IsEntityOccluded(void);
 	int16 GetModelIndex(void) const { return m_modelIndex; }
 	void UpdateRwFrame(void);
+	void UpdateAnim(void);
 	void SetupBigBuilding(void);
 	bool HasPreRenderEffects(void);
 

@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "CustomModels.h"
+#include "AnimManager.h"
 
 #ifdef CUSTOM_MODELS
 
@@ -48,6 +49,7 @@
 #include "brformats.h"
 #include "brtex.h"
 #include "brreserved.h"
+#include "braudio.h"
 
 #include "FileLoader.h"
 #include "FileMgr.h"
@@ -130,6 +132,15 @@ static std::map<std::string, CustomSource> looseIdeFallbacks, looseIplFallbacks;
 static std::unique_ptr<CustomZip> customCommonZip;
 static std::map<std::string, CustomSource> commonZipIdeFiles, commonZipIplFiles;
 static std::map<std::string, CustomSource> commonZipDataFiles;
+// The one catalog of the common archive: every entry outside its audio/
+// tree, addressed by normalised path. The specialised indices (data
+// tables, IDE/IPL, models, animation banks) claim the entries their
+// subsystems route on; everything else in the archive stays readable by
+// path through ReadCommonDataFile/ReadDataFile. There is no per-name
+// whitelist anywhere in the serving layer.
+static std::map<std::string, CustomSource> commonFiles;
+static std::map<std::string, braudio::PakMeta> audioPaks;
+static bool audioIndexRead;
 static std::vector<brvehicle::Upgrade> vehicleUpgrades;
 static bool vehicleUpgradesRead;
 static std::map<RwObject*, int32> vehicleUpgradeInstances;
@@ -387,7 +398,9 @@ ScanAssetFolder(const std::string &folder, const char *kind, int depth, ScanStat
 		if(!relative.empty() && (relative[0] == '/' || relative[0] == '\\')) relative.erase(0, 1);
 		CustomSource src = MakeSource(FileTime(path.c_str()), path.c_str(), relative.c_str());
 		if(strcmp(kind, "anim") == 0) {
-			if(ext == "ifp") { AddIndex(customAnims, key, src); st.anim++; }
+			// The archive scans accept both bank extensions; a loose folder
+			// holding the same .ani banks was silently skipped before.
+			if(ext == "ifp" || ext == "ani") { AddIndex(customAnims, key, src); st.anim++; }
 		} else if(strcmp(kind, "data/maps") == 0) {
 			if(ext == "ide" || ext == "ipl") {
 				AddWorldFile(ext == "ide" ? customIdeFiles : customIplFiles, relative, src);
@@ -401,10 +414,26 @@ ScanAssetFolder(const std::string &folder, const char *kind, int depth, ScanStat
 		ScanAssetFolder(dirs[i], kind, depth+1, st);
 }
 
-// The one ZIP exception: only custom/common.zip at the custom root. Index
-// canonical data/maps/ entries and the three named root IDEs first, then
-// accept the old maps/ alias only where no canonical entry exists.
-// No other root IDE, DFF/TXD/COL/CLS/IFP/BTX is indexed.
+// The audio tree's sample data stays out of the catalog, but its small
+// index files at the audio root (pak table, per-pak sample indexes, bank
+// counts, vehicle audio settings) are data files like any other.
+static bool
+IsAudioConfigKey(const std::string &key)
+{
+	if(key.compare(0, 6, "audio/") != 0) return false;
+	if(key.find('/', 6) != std::string::npos) return false;
+	const std::string name = key.substr(6);
+	if(name == "banksnum.dat" || name == "pakfiles.dat" || name == "soundinf.dat" ||
+	   name == "vehicleaudiosettings.cfg")
+		return true;
+	return name.size() > 8 && name.compare(name.size() - 8, 8, ".bpcmeta") == 0;
+}
+
+// The one ZIP exception: only custom/common.zip at the custom root. Every
+// entry outside the audio tree goes into the unified catalog; canonical
+// data/maps/ entries and the four named root IDEs are additionally
+// claimed by the specialised indices, and the old maps/ alias is accepted
+// only where no canonical entry exists.
 static void
 ScanCommonZip(void)
 {
@@ -446,6 +475,12 @@ ScanCommonZip(void)
 				}
 				CustomSource src = MakeSource(mtime, path.c_str(), ent->name);
 				src.zipEntry = n;
+				// Same unified catalog as the .bpc scan fills: every entry
+				// outside the audio tree, by normalised path.
+				if(pass == 0 && key.compare(0, 6, "audio/") != 0)
+					commonFiles.insert(std::make_pair(key, src));
+				if(pass == 0 && IsAudioConfigKey(key))
+					commonZipDataFiles.insert(std::make_pair(key, src));
 				if(pass == 0 && (key == "data/config.dat" || key == "data/timecyc.json" ||
 			                 key == "data/water.dat" || key == "data/carcols.dat" || key == "data/carmods.dat" ||
 			                 key == "data/lods.info" ||
@@ -453,11 +488,14 @@ ScanCommonZip(void)
 					commonZipDataFiles.insert(std::make_pair(key, src));
 					continue;
 				}
-				// These three definitions live outside data/maps/. Allow only
+				// These four definitions live outside data/maps/. Allow only
 				// the named IDEs, not misc/feature files or a blanket import of
 				// root data/. Normal type checks and IMG DFF requirements apply.
+				// misc.ide is one of them: config.dat names it first, and its
+				// rows are the wheel models and other generic objects the
+				// vehicles themselves reference.
 				if(pass == 0 && (key == "data/peds.ide" || key == "data/vehicles.ide" ||
-				                 key == "data/weapons.ide")) {
+				                 key == "data/weapons.ide" || key == "data/misc.ide")) {
 					commonZipIdeFiles.insert(std::make_pair(key, src));
 					continue;
 				}
@@ -761,13 +799,22 @@ ScanBpcSystem(void)
 				src.bpcAddr = bpcpipeline::MakeBpcAddr(commonArchId, (uint32)n);
 				snprintf(src.fname, sizeof(src.fname), "%s:%s", commonPath.c_str(), ent->name);
 
-				// The three actor IDEs are also listed by CanReadData, which
-				// claims a file as a plain data table. They must be claimed as
-				// IDE definitions first: routed to the data table they are read
-				// as text and then never parsed, so no ped or vehicle row is
-				// ever registered and the engine is left without them.
+				// Index the entry in the unified catalog before the
+				// specialised routing below claims it. The audio tree is
+				// the archive's one excluded part: it is not indexed, not
+				// read and not processed anywhere.
+				if(pass == 0 && key.compare(0, 6, "audio/") != 0)
+					commonFiles.insert(std::make_pair(key, src));
+				if(pass == 0 && IsAudioConfigKey(key))
+					commonZipDataFiles[key] = src;
+
+				// The three actor IDEs also sit in the unified catalog as
+				// readable files. They must be claimed as IDE definitions
+				// here as well: without the IDE routing they are never
+				// parsed, so no ped or vehicle row is ever registered and
+				// the engine is left without them.
 				if(pass == 0 && (key == "data/peds.ide" || key == "data/vehicles.ide" ||
-				                 key == "data/weapons.ide")){
+				                 key == "data/weapons.ide" || key == "data/misc.ide")){
 					commonZipIdeFiles[key] = src;
 					continue;
 				}
@@ -775,7 +822,6 @@ ScanBpcSystem(void)
 				                 key == "data/timecyc.json" || key == "data/colorcycle.dat" ||
 				                 key == "data/water.dat" ||
 				                 key == "data/carcols.dat" || key == "data/carmods.dat" || key == "data/lods.info" ||
-				                 commoncatalog::CanReadData(key) ||
 				                 key == "models/generic/vehicle.txd" || key == "models/vehicle.txd")){
 					commonZipDataFiles[key] = src;
 					continue;
@@ -900,7 +946,7 @@ ScanBpcSystem(void)
 		uint8 archId = 0xFFu;
 		if(bpcPath.empty() || !MountBpcArchive(bpcPath, true, archId)){
 			missingTexDb++;
-			CUSTOM_LOG("bpc TEXDB %s: .astc.bpc archive not found or unreadable\n", texDbs[i].c_str());
+			CUSTOM_LOG("bpc TEXDB %s: texture archive not found or unreadable (.astc.bpc/.etc2.bpc)\n", texDbs[i].c_str());
 		}else{
 			BpcIndexCounts c;
 			IndexBpcArchiveAssets(archId, bpcPath, (uint64)(2000u + mountedTexDb), false, c);
@@ -961,7 +1007,7 @@ EnsureInitialised(void)
 	ScanCommonZip();
 	customActive = !customAnims.empty() || !customIdeFiles.empty() ||
 	               !customIplFiles.empty() || !commonZipDataFiles.empty();
-	CUSTOM_LOG("==== custom folder: %s (IMG/DIR; loose anim/maps; common.zip maps + peds/vehicles/weapons IDE + config/timecyc/water/carcols only; other ZIPs, collision/, game-root img/ and common/ disabled)\n", customFolderPath.c_str());
+	CUSTOM_LOG("==== custom folder: %s (IMG/DIR; loose anim/maps; common.zip fully catalogued except audio; other ZIPs, collision/, game-root img/ and common/ disabled)\n", customFolderPath.c_str());
 #endif
 	CUSTOM_LOG("scan: %d loose .ifp (%u names), %d loose IDE / %d loose IPL; %u total IDE / %u total IPL path(s); IMG collisions indexed at mount\n",
 		st.anim, (unsigned)customAnims.size(), st.ide, st.ipl,
@@ -1829,6 +1875,13 @@ LoadModelIntoGame(const std::string &key, int32 modelId)
 		ok ? "loaded" : "FAILED", model->rawSize, model->isMod ? "mod" : "dff", (unsigned)model->bytes.size(),
 		model->stats.versionsChanged ? ", chunk versions fixed" : "",
 		model->warn.empty() ? "" : (", " + model->warn).c_str());
+	if(!model->stats.recipes.empty()){
+		for(size_t r = 0; r < model->stats.recipes.size(); r++){
+			const br::TerrainRecipe &rec = model->stats.recipes[r];
+			CUSTOM_LOG("terrain recipe %s: mask '%s' layers '%s' '%s' '%s' '%s'\n", key.c_str(),
+				rec.tex.c_str(), rec.layers[0].c_str(), rec.layers[1].c_str(), rec.layers[2].c_str(), rec.layers[3].c_str());
+		}
+	}
 	return ok;
 }
 
@@ -1979,6 +2032,53 @@ GetDecodedBtx(const std::string &name)
 	return src ? GetDecodedBtx(*src, name) : std::shared_ptr<const brtex::Texture>();
 }
 
+// Terrain recipes name the mask; RW texture names are capped at 31 chars,
+// so compare case-insensitively on the truncated form, as the TXD lookup does.
+static bool
+SameTerrainTex(const std::string &recipeTex, const std::string &name)
+{
+	std::string a = ToLower(recipeTex), b = ToLower(name);
+	if(a.size() > 31) a.resize(31);
+	if(b.size() > 31) b.resize(31);
+	return a == b;
+}
+
+// One baked texture covers the whole terrain chunk: the bigger the chunk,
+// the more pixels it needs before the tiled layers degenerate into their
+// average colours. The BR shader tiles a layer every 5 m, so ~4 px per
+// metre of chunk extent is the point where detail stops improving.
+static uint32
+TerrainBakeSize(const br::TerrainRecipe &recipe)
+{
+	if(recipe.extent <= 1.0f)
+		return 512;
+	float s = recipe.extent * 4.0f;
+	if(s < 512.0f) s = 512.0f;
+	if(s > 2048.0f) s = 2048.0f;
+	return (uint32)s;
+}
+
+// One line per recipe per load: whether the mask and each layer actually
+// resolve to an indexed .btx. A bake whose layers are missing returns the
+// raw mask (flat red/green fields on screen), which is otherwise
+// indistinguishable from a decode failure.
+static void
+LogTerrainRecipe(const char *where, const br::TerrainRecipe &recipe)
+{
+	const std::string names[5] = { recipe.tex, recipe.layers[0], recipe.layers[1],
+	                               recipe.layers[2], recipe.layers[3] };
+	bool found[5];
+	for(int i = 0; i < 5; i++)
+		found[i] = !names[i].empty() && FindSource(customBtx, ToLower(names[i])) != nil;
+	CUSTOM_LOG("terrain %s: mask '%s'%s layers ['%s'%s '%s'%s '%s'%s '%s'%s] extent %.0f bake %u\n",
+		where, recipe.tex.c_str(), found[0] ? "" : " NOT IN INDEX",
+		recipe.layers[0].c_str(), found[1] ? "" : " NOT IN INDEX",
+		recipe.layers[1].c_str(), found[2] ? "" : " NOT IN INDEX",
+		recipe.layers[2].c_str(), found[3] ? "" : " NOT IN INDEX",
+		recipe.layers[3].c_str(), found[4] ? "" : " NOT IN INDEX",
+		recipe.extent, TerrainBakeSize(recipe));
+}
+
 // Decode and bake terrain without touching game state. The input map is a
 // snapshot of source descriptors, not live iterators into the archive index.
 static std::shared_ptr<brtex::Texture>
@@ -1993,12 +2093,14 @@ BakeTerrainBytes(const br::TerrainRecipe &recipe,
 				return false;
 			std::string error;
 			std::shared_ptr<brtex::Texture> layer = DecodeBtxBytes(src->second, name, error);
-			if(!layer)
+			if(!layer){
+				CUSTOM_LOG("terrain layer %s: %s\n", name.c_str(), error.c_str());
 				return false;
+			}
 			out = *layer;
 			return true;
 		};
-	return brtex::bakeTerrain(recipe, read, *baked, 512, 0.0f) ? baked : std::shared_ptr<brtex::Texture>();
+	return brtex::bakeTerrain(recipe, read, *baked, TerrainBakeSize(recipe), 0.0f) ? baked : std::shared_ptr<brtex::Texture>();
 }
 
 // The terrain baker's callback currently takes an output Texture by value.
@@ -2030,8 +2132,9 @@ GetPreparedTexture(const std::string &modelKey, const std::string &name,
 	}
 	if(customFailedCpuTextures.find(key) != customFailedCpuTextures.end())
 		return std::shared_ptr<const brtex::Texture>();
+	LogTerrainRecipe("bake", *recipe);
 	std::shared_ptr<brtex::Texture> tex = std::make_shared<brtex::Texture>();
-	if(!brtex::bakeTerrain(*recipe, LoadBtxTexture, *tex, 512, 0.0f))
+	if(!brtex::bakeTerrain(*recipe, LoadBtxTexture, *tex, TerrainBakeSize(*recipe), 0.0f))
 		return std::shared_ptr<const brtex::Texture>();
 	customDecodedTextures.Insert(key, tex, DecodedTextureSize(*tex));
 	return tex;
@@ -2183,7 +2286,7 @@ PrepareDesktopModelTextures(const PreparedModel &model, const std::string &key, 
 		if(RwTexDictionaryFindNamedTexture(def->texDict, name.c_str())) continue;
 		const br::TerrainRecipe *recipe = nil;
 		for(size_t r = 0; r < model.stats.recipes.size(); ++r)
-			if(ToLower(model.stats.recipes[r].tex) == name) recipe = &model.stats.recipes[r];
+			if(SameTerrainTex(model.stats.recipes[r].tex, name)) recipe = &model.stats.recipes[r];
 		if(!recipe && !FindSource(customBtx, name)) continue; // native/parent texture
 		std::shared_ptr<const brtex::Texture> decoded = GetPreparedTexture(key, name, recipe);
 		RwTexture *texture = decoded ? BuildTextureGuarded(*decoded, name.c_str()) : nil;
@@ -2916,7 +3019,7 @@ BpcDirectTexFindCB(const char *name)
 	if(!s_resolvingTerrainMask && s_activeBpcModel){
 		for(size_t r = 0; r < s_activeBpcModel->stats.recipes.size(); r++){
 			const br::TerrainRecipe &recipe = s_activeBpcModel->stats.recipes[r];
-			if(ToLower(recipe.tex) == ToLower(name)){
+			if(SameTerrainTex(recipe.tex, name)){
 				const std::string lowMask = ToLower(recipe.tex);
 				const bool hasMaskBtx = (FindSource(customBtx, lowMask) != nil || FindSource(customTmbBtx, lowMask) != nil);
 				bool hasAnyLayerBtx = false;
@@ -2962,6 +3065,9 @@ BpcDirectTexFindCB(const char *name)
 					s_resolvingTerrainMask = false;
 					if(maskTex != nil && hasSplat)
 						return maskTex;
+					if(hasMaskBtx && maskTex != nil)
+						CUSTOM_LOG("terrain %s: GPU splat unavailable (%s); falling back to baked/mask texture\n",
+							name, hasAnyLayerBtx ? "layer textures present but splat registration failed" : "no layer .btx in index");
 				}
 #else
 				(void)hasMaskBtx;
@@ -2976,6 +3082,8 @@ BpcDirectTexFindCB(const char *name)
 							? ToLower(CTxdStore::GetTxdName(s_activeBpcTxdSlot))
 							: ToLower(name));
 					std::shared_ptr<const brtex::Texture> baked = GetPreparedTexture(modelKey, name, &recipe);
+					if(!baked)
+						CUSTOM_LOG("terrain %s: bake produced nothing; the raw mask will be shown\n", name);
 					if(baked){
 						RwTexture *built = BuildTextureGuarded(*baked, name);
 						if(built){
@@ -3109,6 +3217,7 @@ QueueTerrainPreparation(const std::string &cacheKey, const br::TerrainRecipe &re
 {
 	if(HasPreparedTexture(cacheKey))
 		return true;
+	LogTerrainRecipe("queue", recipe);
 	std::map<std::string, CustomSource> inputs;
 	const std::string names[5] = { recipe.tex, recipe.layers[0], recipe.layers[1], recipe.layers[2], recipe.layers[3] };
 	for(int i = 0; i < 5; i++){
@@ -3154,13 +3263,15 @@ CCustomModels::PumpBackgroundResults(void)
 #ifdef CUSTOM_BPC_TEXDB
 				// Immediately fan out the model's .btx texture list onto the dedicated TexDB worker pool.
 				if(plan.usable){
+					bool anyTerrainMatched = false;
 					for(size_t i = 0; i < model->textureNames.size(); i++){
 						const std::string &tname = model->textureNames[i];
 						const br::TerrainRecipe *recipe = nil;
 						for(size_t r = 0; r < model->stats.recipes.size(); r++)
-							if(model->stats.recipes[r].tex == tname)
+							if(SameTerrainTex(model->stats.recipes[r].tex, tname))
 								recipe = &model->stats.recipes[r];
 						if(recipe){
+							anyTerrainMatched = true;
 #ifdef RW_GL3
 							const std::string lowMask = ToLower(recipe->tex);
 							const bool hasMaskSrc = (FindSource(customBtx, lowMask) != nil || FindSource(customTmbBtx, lowMask) != nil);
@@ -3203,6 +3314,9 @@ CCustomModels::PumpBackgroundResults(void)
 							}
 						}
 					}
+					if(!model->stats.recipes.empty())
+						CUSTOM_LOG("terrain fanout %s: %zu recipe(s), mask matched=%d, %zu texture name(s)\n",
+							key.c_str(), model->stats.recipes.size(), anyTerrainMatched ? 1 : 0, model->textureNames.size());
 					for(size_t i = 0; i < model->uv2DualNames.size(); i++){
 						const std::string &dname = model->uv2DualNames[i];
 						const CustomSource *src = FindSource(customBtx, ToLower(dname));
@@ -3426,7 +3540,7 @@ LoadTxdSlot(int32 slot, const std::string &key, TxdPlan &plan)
 			// texture the model references, the layers come from their own .btx
 			const br::TerrainRecipe *recipe = nil;
 			for(size_t r = 0; r < plan.recipes.size(); r++)
-				if(plan.recipes[r].tex == name)
+				if(SameTerrainTex(plan.recipes[r].tex, name))
 					recipe = &plan.recipes[r];
 
 			std::shared_ptr<const brtex::Texture> tex = GetPreparedTexture(plan.modelKey, name, recipe);
@@ -3627,6 +3741,7 @@ CCustomModels::Shutdown(void)
 	commonZipIdeFiles.clear();
 	commonZipIplFiles.clear();
 	commonZipDataFiles.clear();
+	commonFiles.clear();
 	commonZipConfig = commoncatalog::Catalog();
 	customCommonZip.reset();
 	customImages.clear();
@@ -4018,7 +4133,7 @@ CheckStreamPreparation(int32 streamId, bool priority)
 					const std::string &tname = prepared->textureNames[i];
 					const br::TerrainRecipe *recipe = nil;
 					for(size_t r = 0; r < prepared->stats.recipes.size(); r++)
-						if(prepared->stats.recipes[r].tex == tname)
+						if(SameTerrainTex(prepared->stats.recipes[r].tex, tname))
 							recipe = &prepared->stats.recipes[r];
 					if(recipe){
 						const std::string lowMask = ToLower(recipe->tex);
@@ -4112,7 +4227,7 @@ CheckStreamPreparation(int32 streamId, bool priority)
 					if(def && def->texDict && RwTexDictionaryFindNamedTexture(def->texDict, name.c_str())) continue;
 					const br::TerrainRecipe *recipe = nil;
 					for(size_t r = 0; r < prepared->stats.recipes.size(); ++r)
-						if(ToLower(prepared->stats.recipes[r].tex) == name) recipe = &prepared->stats.recipes[r];
+						if(SameTerrainTex(prepared->stats.recipes[r].tex, name)) recipe = &prepared->stats.recipes[r];
 					const CustomSource *src = FindSource(customBtx, name);
 					if(!recipe && !src) continue;
 					std::string cacheKey = recipe ? "terrain:" + key + ":" + name : BtxCacheKey(*src);
@@ -4195,7 +4310,7 @@ CheckStreamPreparation(int32 streamId, bool priority)
 				const std::string &name = plan.names[i];
 				const br::TerrainRecipe *recipe = nil;
 				for(size_t r = 0; r < plan.recipes.size(); r++)
-					if(plan.recipes[r].tex == name) recipe = &plan.recipes[r];
+					if(SameTerrainTex(plan.recipes[r].tex, name)) recipe = &plan.recipes[r];
 				if(recipe){
 					std::string texKey = "terrain:" + plan.modelKey + ":" + ToLower(name);
 					if(!HasPreparedTexture(texKey)){
@@ -4677,7 +4792,7 @@ BuildDictionaryFor(const std::string &key)
 			const std::string &name = names[i];
 			const br::TerrainRecipe *recipe = nil;
 			for(size_t r = 0; r < plan.recipes.size(); r++)
-				if(plan.recipes[r].tex == name)
+				if(SameTerrainTex(plan.recipes[r].tex, name))
 					recipe = &plan.recipes[r];
 			std::shared_ptr<const brtex::Texture> tex = GetPreparedTexture(plan.modelKey, name, recipe);
 			if(!tex){ missing++; continue; }
@@ -4799,7 +4914,11 @@ CCustomModels::IsReadableCommonDataFile(const char *path)
 	EnsureInitialised();
 	if(!customActive)
 		return false;
-	return commoncatalog::CanReadData(commoncatalog::Path(path));
+	const std::string key = commoncatalog::Path(path);
+	if(key.empty())
+		return false;
+	return commonZipDataFiles.find(key) != commonZipDataFiles.end() ||
+	       commonFiles.find(key) != commonFiles.end();
 }
 
 bool
@@ -4813,13 +4932,18 @@ CCustomModels::ReadCommonDataFile(const char *path, std::vector<uint8> &out)
 		return false;
 
 	const std::string key = commoncatalog::Path(path);
-	if(!commoncatalog::CanReadData(key))
+	if(key.empty())
 		return false;
 
-	std::map<std::string, CustomSource>::const_iterator it = commonZipDataFiles.find(key);
-	if(it != commonZipDataFiles.end() && ReadSource(it->second, out) && !out.empty()){
+	// One serving rule for the whole archive: the specialised data-table
+	// index first, then the unified catalog. Any entry the archive carries
+	// outside its audio tree can be read this way; there is no name list.
+	const CustomSource *srcp = FindSource(commonZipDataFiles, key);
+	if(srcp == nil)
+		srcp = FindSource(commonFiles, key);
+	if(srcp != nil && ReadSource(*srcp, out) && !out.empty()){
 		CUSTOM_LOG("common.bpc %s: read %s (%u bytes)\n",
-			key.c_str(), it->second.fname, (unsigned)out.size());
+			key.c_str(), srcp->fname, (unsigned)out.size());
 		return true;
 	}
 
@@ -4851,6 +4975,22 @@ CCustomModels::ForEachAnimBank(AnimBankCallback callback, void *context)
 	for(std::map<std::string, CustomSource>::const_iterator it = customAnims.begin();
 	    it != customAnims.end(); ++it)
 		callback(it->first.c_str(), context);
+}
+
+static void
+RegisterOneCustomAnimBank(const char *bankName, void *context)
+{
+	(void)context;
+	// Bank names are the block-name keys; banks longer than a block name
+	// cannot be addressed by the animation manager and are skipped.
+	if(bankName != nil && bankName[0] != '\0' && strlen(bankName) < MAX_ANIM_BLOCK_NAME)
+		CAnimManager::RegisterAnimBlock(bankName);
+}
+
+void
+CCustomModels::RegisterAnimBlocks()
+{
+	ForEachAnimBank(RegisterOneCustomAnimBank, nil);
 }
 
 static RwTexture*
@@ -4939,6 +5079,56 @@ CCustomModels::CreateVehicleTonerTexture(const RwRGBA &colour)
 	RwTexture *result = CreateVehiclePaletteTexture(entries, 256);
 	if(result) RwTextureSetName(result, "remaptoner");
 	return result;
+}
+
+static void
+LoadAudioIndex(void)
+{
+	audioIndexRead = true;
+	std::vector<uint8> bytes;
+	if(!CCustomModels::ReadCommonDataFile("audio/pakfiles.dat", bytes) || bytes.empty()) return;
+	std::vector<std::string> paks;
+	if(!braudio::parsePakFiles(bytes.data(), bytes.size(), paks)) return;
+	unsigned total = 0;
+	for(size_t i = 0; i < paks.size(); i++){
+		std::string lower = paks[i];
+		for(size_t c = 0; c < lower.size(); c++) lower[c] = (char)tolower((unsigned char)lower[c]);
+		std::vector<uint8> meta;
+		if(!CCustomModels::ReadCommonDataFile(("audio/" + lower + ".bpcmeta").c_str(), meta) || meta.empty())
+			continue;
+		braudio::PakMeta pm;
+		if(!braudio::parseBpcMeta(meta.data(), meta.size(), pm)) continue;
+		total += (unsigned)pm.samples.size();
+		audioPaks[lower] = pm;
+	}
+	CUSTOM_LOG("BR audio index: %u pak(s), %u sample(s)\n",
+		(unsigned)audioPaks.size(), total);
+}
+
+bool
+CCustomModels::FindAudioSample(const char *pakName, const char *samplePath, uint32 &offset, uint32 &size)
+{
+	offset = 0;
+	size = 0;
+	if(pakName == nil || samplePath == nil) return false;
+	if(!audioIndexRead) LoadAudioIndex();
+	std::string lower = pakName;
+	for(size_t c = 0; c < lower.size(); c++) lower[c] = (char)tolower((unsigned char)lower[c]);
+	std::map<std::string, braudio::PakMeta>::const_iterator it = audioPaks.find(lower);
+	if(it == audioPaks.end()) return false;
+	std::string want = samplePath;
+	for(size_t c = 0; c < want.size(); c++) want[c] = (char)tolower((unsigned char)want[c]);
+	for(size_t i = 0; i < it->second.samples.size(); i++){
+		const braudio::Sample &s = it->second.samples[i];
+		std::string have = s.name;
+		for(size_t c = 0; c < have.size(); c++) have[c] = (char)tolower((unsigned char)have[c]);
+		if(have == want){
+			offset = s.offset;
+			size = s.size;
+			return true;
+		}
+	}
+	return false;
 }
 
 bool
@@ -5354,16 +5544,14 @@ CCustomModels::ReadDataFile(const char *relpath, std::vector<uint8> &out,
 {
 	if(fromCommon) *fromCommon = false;
 	out.clear();
-	if(relpath == nil || (strcmp(relpath, "data/timecyc.json") != 0 &&
-	                       strcmp(relpath, "data/water.dat") != 0 &&
-	                       strcmp(relpath, "data/carcols.dat") != 0 &&
-	                       strcmp(relpath, "data/carmods.dat") != 0 &&
-	                       strcmp(relpath, "data/colorcycle.dat") != 0 &&
-	                       strcmp(relpath, "data/animgrp.dat") != 0 &&
-	                       strcmp(relpath, "data/lods.info") != 0))
-		return false; // no arbitrary data, other ZIPs, or game-root common/ files
+	if(relpath == nil || relpath[0] == '\0')
+		return false;
 	EnsureInitialised();
+	// Same serving rule as ReadCommonDataFile: whatever the common archive
+	// carries outside its audio tree is readable here by path.
 	const CustomSource *zip = FindSource(commonZipDataFiles, relpath);
+	if(zip == nil)
+		zip = FindSource(commonFiles, relpath);
 	if(zip != nil && ReadSource(*zip, out)) {
 		if(fromCommon) *fromCommon = true;
 		CUSTOM_LOG("data file %s: read from common.zip (%u bytes)\n", relpath, (unsigned)out.size());

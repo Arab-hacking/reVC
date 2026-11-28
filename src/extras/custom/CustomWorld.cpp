@@ -26,6 +26,7 @@
 #include "TimeModelInfo.h"
 #include "PedType.h"
 #include "Population.h"
+#include "CarCtrl.h"
 #include "AnimManager.h"
 #include "cHandlingDataMgr.h"
 #include "FileLoader.h"
@@ -307,6 +308,13 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
             if(!CCustomModels::HasModelFile(lodInfo->GetModelName()) &&
                !CStreaming::ms_aInfoForModel[lodSlot].m_size)
                 continue;
+            // An IPL in the SA layout lists its LOD entries itself (that is
+            // what LinkLods pairs up), so this exact placement may already
+            // exist - or may still arrive as a direct entry. Register the
+            // spawn the same way PlaceInstance registers its own, or the
+            // LOD ends up as two big buildings on the same spot.
+            customworld::PlacementKey lodKey(lodSlot, inst);
+            if(ctx.seen.find(lodKey) != ctx.seen.end()) { ctx.duplicates++; continue; }
             char lodVcLine[512];
             int ln = std::snprintf(lodVcLine, sizeof(lodVcLine),
                 "%d %s %d %.9g %.9g %.9g 1 1 1 %.9g %.9g %.9g %.9g",
@@ -318,6 +326,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
                !CPools::GetPtrNodePool()->EnsureFree(10010))
                 break;
             CFileLoader::LoadObjectInstance(lodVcLine);
+            ctx.seen.insert(lodKey);
             ctx.linkedLod++;
         }
     } else if(selfFarProxySlots.find(slot) != selfFarProxySlots.end()) {
@@ -378,6 +387,27 @@ ModelInfoType ModelType(customworld::Model::Kind kind)
 // this class, so a definition must not claim a class that has no native
 // implementation: trains stay excluded because the BR track/path format is not
 // the one CTrain drives on.
+// The vehicles.ide class column, mapped exactly the way
+// CFileLoader::LoadVehicleObject maps it for a stock row. SA kept the VC
+// class names, so an archive row means the same thing as a native one.
+// "ignore" (and anything unknown) stays -1: not offered to traffic.
+int VehicleClass(const std::string &s)
+{
+    const std::string c = customworld::Lower(s);
+    if(c == "normal") return CCarCtrl::NORMAL;
+    if(c == "poorfamily") return CCarCtrl::POOR;
+    if(c == "richfamily") return CCarCtrl::RICH;
+    if(c == "executive") return CCarCtrl::EXEC;
+    if(c == "worker") return CCarCtrl::WORKER;
+    if(c == "big") return CCarCtrl::BIG;
+    if(c == "taxi") return CCarCtrl::TAXI;
+    if(c == "moped") return CCarCtrl::MOPED;
+    if(c == "motorbike") return CCarCtrl::MOTORBIKE;
+    if(c == "leisureboat") return CCarCtrl::LEISUREBOAT;
+    if(c == "workerboat") return CCarCtrl::WORKERBOAT;
+    return -1;
+}
+
 eVehicleType VehicleType(const std::string &s)
 {
     const std::string type = customworld::Lower(s);
@@ -427,7 +457,7 @@ int BuiltinHandling(eVehicleType type, const std::string &name, bool &fallback)
     fallback = !HandlingMatches(type, result);
     if(!fallback) return result;
     switch(type) {
-    case VEHICLE_TYPE_BIKE: return HANDLING_BIKE;
+    case VEHICLE_TYPE_BIKE: case VEHICLE_TYPE_BMX: return HANDLING_BIKE;
     case VEHICLE_TYPE_BOAT: return HANDLING_PREDATOR;
     case VEHICLE_TYPE_HELI: return HANDLING_MAVERICK;
     case VEHICLE_TYPE_PLANE: return HANDLING_SEAPLANE;
@@ -442,16 +472,16 @@ ePedType SafePedType(const std::string &s)
     if(type == "player2") return PEDTYPE_PLAYER2;
     if(type == "player3") return PEDTYPE_PLAYER_NETWORK;
     if(type == "player4") return PEDTYPE_PLAYER_UNUSED;
-    if(type == "civfemale") return PEDTYPE_CIVFEMALE;
-    if(type == "cop") return PEDTYPE_COP;
-    if(type == "emergency" || type == "medic") return PEDTYPE_MEDIC;
-    if(type == "fireman") return PEDTYPE_FIREMAN;
-    if(type == "criminal") return PEDTYPE_CRIMINAL;
-    if(type == "prostitute") return PEDTYPE_PROSTITUTE;
-    if(type == "special") return PEDTYPE_SPECIAL;
-    if(type.size() == 5 && type.substr(0, 4) == "gang" && type[4] >= '1' && type[4] <= '9')
-        return (ePedType)(PEDTYPE_GANG1 + type[4] - '1');
-    return PEDTYPE_CIVMALE; // SA's numerous civilian/ped types have no VC counterpart
+    if(type == "emergency") return PEDTYPE_MEDIC;
+    // Every other name SA writes is in the ped type table under its own
+    // spelling (gang10, dealer, bum, the mission types), so look the row up
+    // there exactly as CFileLoader::LoadPedObject does instead of shadowing
+    // part of the table here and demoting the rest to civilians.
+    std::string upper = s;
+    for(char &c : upper) c = (char)std::toupper((unsigned char)c);
+    ePedType found = CPedType::FindPedType(upper.c_str());
+    if(found != NUM_PEDTYPES) return found;
+    return PEDTYPE_CIVMALE; // a name the table does not have stays a civilian
 }
 
 AssocGroupId SafePedAnimGroup(const std::string &s)
@@ -470,9 +500,9 @@ AssocGroupId SafePedAnimGroup(const std::string &s)
     // client tags the skater set "skater" where the table says "skate", and
     // older archives still carry VC's "unarmed", which is SA's standard set.
     struct { const char *ide; AssocGroupId group; } aliases[] = {
-        { "skater", ASSOCGRP_SKATE },
-        { "jogman", ASSOCGRP_JOGGER },
-        { "unarmed", ASSOCGRP_MAN },
+        { "skater", ANIM_GROUP_SKATE },
+        { "jogman", ANIM_GROUP_JOGGER },
+        { "unarmed", ANIM_GROUP_MAN },
     };
     for(int i = 0; i < (int)(sizeof(aliases)/sizeof(aliases[0])); i++)
         if(group == aliases[i].ide) return aliases[i].group;
@@ -482,7 +512,7 @@ AssocGroupId SafePedAnimGroup(const std::string &s)
     // filled instead of guessed at.
     CUSTOM_LOG("BR IDE: ped animation group '%s' is not in the animation table; "
                "falling back to default\n", s.c_str());
-    return ASSOCGRP_DEFAULT;
+    return ANIM_GROUP_DEFAULT;
 }
 
 bool CanAddModel(ModelInfoType type)
@@ -637,7 +667,11 @@ void CCustomWorld::LoadIde(void)
         }
         if(slot >= MODELINFOSIZE) { full++; continue; }
         if(slot >= next) next = slot + 1;
-        if(next == MODELINFOSIZE || !CanAddModel(type) ||
+        // The slot itself is already known to be usable; where the scan
+        // pointer ended up (including past the last slot, after taking it)
+        // must not reject this row - a pinned model whose own slot is free
+        // still has to install when every ordinary slot is gone.
+        if(!CanAddModel(type) ||
            (CTxdStore::FindTxdSlot(txdName) == -1 && !CTxdStore::HasFreeCustomSlot())) {
             full++;
             continue;
@@ -645,12 +679,14 @@ void CCustomWorld::LoadIde(void)
         CBaseModelInfo *mi = nil;
         if(type == MITYPE_TIME) {
             CTimeModelInfo *time = CModelInfo::AddTimeModel(slot);
+            if(time == nil) { full++; continue; }
             time->SetTimes(m.timeOn, m.timeOff);
             mi = time;
         } else if(type == MITYPE_SIMPLE) {
             mi = CModelInfo::AddSimpleModel(slot);
         } else if(type == MITYPE_PED) {
             CPedModelInfo *ped = CModelInfo::AddPedModel(slot);
+            if(ped == nil) { full++; continue; }
             ped->m_pedType = SafePedType(m.subtype);
             // SA skeletons select the separate custom animation bank when
             // their DFF is loaded; VC skeletons keep the VC bank. No raw SA
@@ -672,22 +708,28 @@ void CCustomWorld::LoadIde(void)
             mi = ped;
         } else if(type == MITYPE_VEHICLE) {
             CVehicleModelInfo *vehicle = CModelInfo::AddVehicleModel(slot);
+            if(vehicle == nil) { full++; continue; }
             bool fallback = false;
             vehicle->m_nVehicleType = (eVehicleType)vehicleType;
             vehicle->m_handlingId = BuiltinHandling((eVehicleType)vehicleType, m.handling, fallback);
             fallbackHandling += fallback;
             // Custom vehicles reuse the built-in handling line they named; the
             // engine supplies the physics from that line and the class it
-            // declares. No wheel model id, component rules or traffic spawning
-            // data is imported from the archive.
+            // declares. No wheel model id or component rules are imported
+            // from the archive, but the traffic fields are: with class -1
+            // and frequency 0 the model could never be picked for traffic,
+            // which is why archive cars never spawned. The class, frequency
+            // and level come from the IDE row, as they do for a native car.
             vehicle->m_wheelId = -1; // SA wheels are embedded in the DFF
             vehicle->m_wheelScale = 1.0f;
             vehicle->m_bikeSteerAngle =
                 vehicleType == VEHICLE_TYPE_BIKE || vehicleType == VEHICLE_TYPE_BMX ? 35.0f : 0.0f;
             vehicle->m_compRules = 0;
-            vehicle->m_vehicleClass = -1;
-            vehicle->m_level = 0;
-            vehicle->m_frequency = 0;
+            vehicle->m_vehicleClass = (int8)VehicleClass(m.vehicleClass);
+            vehicle->m_level = (int8)m.level;
+            vehicle->m_frequency = (int16)m.frequency;
+            if(vehicle->m_vehicleClass >= 0)
+                CCarCtrl::AddToCarArray(slot, vehicle->m_vehicleClass);
             // SA/BR carcols.dat has no VC 'car' assignments; give custom cars
             // a varied default colour palette instead of spawning pure black.
             static const uint8 defaultColours[NUM_VEHICLE_COLOURS][2] = {
@@ -700,10 +742,16 @@ void CCustomWorld::LoadIde(void)
                 vehicle->m_colours2[c] = defaultColours[c][1];
             }
             std::snprintf(vehicle->m_gameName, sizeof(vehicle->m_gameName), "%.9s", m.gameName.c_str());
+            // The archive row names the animation bank (SA vehicles.ide
+            // column); without it GetAnimFileIndex stays -1, the bank is
+            // never requested, and the vehicle's enter/ride animations
+            // silently never play.
+            vehicle->SetAnimFile(m.anim.c_str());
             vehicle->SetColModel(&CTempColModels::ms_colModelBBox);
             mi = vehicle;
         } else {
             CWeaponModelInfo *weapon = CModelInfo::AddWeaponModel(slot);
+            if(weapon == nil) { full++; continue; }
             weapon->SetNumAtomics(1);
             weapon->m_lodDistances[0] = m.distance;
             weapon->SetColModel(&CTempColModels::ms_colModelWeapon);

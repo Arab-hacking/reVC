@@ -70,16 +70,6 @@ add_executable(audio_entity_slots_tests AudioEntitySlotsTests.cpp)
 set_target_properties(audio_entity_slots_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
 add_test(NAME audio_entity_slots_tests COMMAND audio_entity_slots_tests)
 
-add_executable(save_block_bounds_tests SaveBlockBoundsTests.cpp)
-set_target_properties(save_block_bounds_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-add_test(NAME save_block_bounds_tests COMMAND save_block_bounds_tests)
-
-# Validate the actual VC save-pool wire framing before loading entities with
-# model IDs from an IDE configuration different from the current map.
-add_executable(saved_pool_validation_tests SavedPoolValidationTests.cpp)
-set_target_properties(saved_pool_validation_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-add_test(NAME saved_pool_validation_tests COMMAND saved_pool_validation_tests)
-
 add_executable(custom_asset_cache_tests
     CustomAssetCacheTests.cpp ../src/extras/custom/br/third_party/astc_decomp.cpp)
 target_include_directories(custom_asset_cache_tests PRIVATE ../src/extras/custom ../src/extras/custom/br)
@@ -167,7 +157,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(txd_store_capacity_tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(txd_store_capacity_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(txd_store_capacity_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -183,7 +173,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(sky_vehicle_txd_tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(sky_vehicle_txd_tests PRIVATE -Wl,--gc-sections)
     target_link_libraries(sky_vehicle_txd_tests PRIVATE librw::librw)
@@ -203,7 +193,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(escalator_init_tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(escalator_init_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(escalator_init_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -222,7 +212,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(pickup_missing_model_tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(pickup_missing_model_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(pickup_missing_model_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -240,7 +230,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(directory_growth_tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(directory_growth_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(directory_growth_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -262,7 +252,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(custom_archive_integration_tests PRIVATE
         -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
     target_link_options(custom_archive_integration_tests PRIVATE -Wl,--gc-sections)
@@ -303,7 +293,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(android_bpc_archive_integration_tests PRIVATE
         -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
     target_link_options(android_bpc_archive_integration_tests PRIVATE -Wl,--gc-sections)
@@ -311,22 +301,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(android_bpc_archive_integration_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME android_bpc_archive_integration_tests COMMAND android_bpc_archive_integration_tests)
 
-    add_executable(script_save_validation_tests
-        ScriptSaveValidationTests.cpp
-        ../src/control/Script.cpp)
-    target_compile_definitions(script_save_validation_tests PRIVATE
-        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
-    target_include_directories(script_save_validation_tests PRIVATE
-        ../vendor/librw ../vendor/librw/src/gl ../vendor/sdl2/include
-        ../src ../src/animation ../src/audio ../src/buildings ../src/collision
-        ../src/control ../src/core ../src/entities ../src/extras
-        ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
-        ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
-    target_compile_options(script_save_validation_tests PRIVATE -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
-    target_link_options(script_save_validation_tests PRIVATE -Wl,--gc-sections)
-    set_target_properties(script_save_validation_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-    add_test(NAME script_save_validation_tests COMMAND script_save_validation_tests)
 
     add_executable(ped_skeleton_classification_tests
         PedSkeletonClassificationTests.cpp
@@ -339,7 +313,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(ped_skeleton_classification_tests PRIVATE -ffunction-sections -fdata-sections -Wno-write-strings)
     target_link_options(ped_skeleton_classification_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(ped_skeleton_classification_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -349,7 +323,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         AnimAssociationNodesTests.cpp
         ../src/animation/AnimBlendAssociation.cpp
         ../src/animation/AnimBlendNode.cpp
-        ../src/animation/Bones.cpp)
+        ../src/animation/AnimBlendClumpData.cpp
+        ../src/animation/AnimBlendHierarchy.cpp
+        ../src/animation/AnimBlendSequence.cpp
+        ../src/animation/RpAnimBlend.cpp
+        ../src/core/KeyGen.cpp
+        ../src/math/Quaternion.cpp)
     target_compile_definitions(anim_association_nodes_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_include_directories(anim_association_nodes_tests PRIVATE
@@ -361,6 +340,54 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(anim_association_nodes_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME anim_association_nodes_tests COMMAND anim_association_nodes_tests)
 
+    add_executable(task_manager_tests
+        TaskManagerTests.cpp
+        ../src/peds/tasks/Task.cpp
+        ../src/peds/tasks/TaskPool.cpp
+        ../src/peds/tasks/TaskManager.cpp)
+    target_compile_definitions(task_manager_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_include_directories(task_manager_tests PRIVATE
+        ../vendor/librw ../vendor/librw/src/gl ../vendor/sdl2/include
+        ../src ../src/animation ../src/audio ../src/buildings ../src/collision
+        ../src/control ../src/core ../src/entities ../src/extras
+        ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
+        ../src/modelinfo ../src/objects ../src/peds ../src/peds/tasks
+        ../src/renderer ../src/rw ../src/skel ../src/text ../src/vehicles
+        ../src/weapons)
+    target_compile_options(task_manager_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(task_manager_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(task_manager_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME task_manager_tests COMMAND task_manager_tests)
+
+    add_executable(intelligence_tests
+        IntelligenceTests.cpp
+        ../src/peds/events/Event.cpp
+        ../src/peds/events/EventPool.cpp
+        ../src/peds/events/EventHandler.cpp
+        ../src/peds/events/EventHandlerHistory.cpp
+        ../src/peds/decisions/Decision.cpp
+        ../src/peds/decisions/DecisionMaker.cpp
+        ../src/peds/decisions/DecisionMakerTypes.cpp
+        ../src/peds/tasks/Task.cpp
+        ../src/peds/tasks/TaskPool.cpp
+        ../src/peds/tasks/TaskTimer.cpp)
+    target_compile_definitions(intelligence_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_include_directories(intelligence_tests PRIVATE
+        ../vendor/librw ../vendor/librw/src/gl ../vendor/sdl2/include
+        ../src ../src/animation ../src/audio ../src/buildings ../src/collision
+        ../src/control ../src/core ../src/entities ../src/extras
+        ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
+        ../src/modelinfo ../src/objects ../src/peds ../src/peds/tasks
+        ../src/peds/events ../src/peds/decisions
+        ../src/renderer ../src/rw ../src/skel ../src/text ../src/vehicles
+        ../src/weapons)
+    target_compile_options(intelligence_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(intelligence_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(intelligence_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME intelligence_tests COMMAND intelligence_tests)
+
     # Link the actual ANPK/ANP3 reader with a memory-stream shim. Section GC
     # keeps the unrelated game/renderer entry points out of this fixture.
     set(ANIM_FILE_READER_SOURCES
@@ -368,6 +395,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/animation/AnimManager.cpp
         ../src/animation/AnimBlendHierarchy.cpp
         ../src/animation/AnimBlendSequence.cpp
+        ../src/core/KeyGen.cpp
         ../src/math/Quaternion.cpp)
     add_executable(anim_file_read_tests ${ANIM_FILE_READER_SOURCES})
     add_executable(anim_file_read_compressed_tests ${ANIM_FILE_READER_SOURCES})
@@ -380,7 +408,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/control ../src/core ../src/entities ../src/extras
         ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
         ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/save ../src/skel ../src/text ../src/vehicles ../src/weapons)
+        ../src/skel ../src/text ../src/vehicles ../src/weapons)
     target_compile_options(${reader_test} PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(${reader_test} PRIVATE -Wl,--gc-sections)
     set_target_properties(${reader_test} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)

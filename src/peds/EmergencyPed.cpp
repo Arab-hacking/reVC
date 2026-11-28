@@ -196,7 +196,7 @@ CEmergencyPed::MedicAI(void)
 				for (int i = 0; i < m_numNearPeds; ++i) {
 					CPed *nearPed = m_nearPeds[i];
 					if (nearPed->m_nPedType == PEDTYPE_MEDIC) {
-						if ((nearPed->m_nPedState == PED_SEEK_CAR || nearPed->m_nPedState == PED_ENTER_CAR)
+						if (nearPed->EnteringCar()
 							&& nearPed->m_pMyVehicle == m_pMyVehicle) {
 							waitUntilMedicEntersCar = true;
 							break;
@@ -310,7 +310,7 @@ CEmergencyPed::MedicAI(void)
 						m_nEmergencyPedState = EMERGENCY_PED_STAND_STILL;
 					} else {
 						m_nEmergencyPedState = EMERGENCY_PED_FACE_TO_PATIENT;
-						m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_MEDIC, ANIM_ID_CPR, 4.0f);
+						m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_MEDIC, ANIM_ID_CPR, 4.0f);
 						bIsDucking = true;
 					}
 					SetLookTimer(2000);

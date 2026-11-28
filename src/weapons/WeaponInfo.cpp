@@ -60,7 +60,7 @@ int32 CWeaponInfo::ms_aMaxAmmoForWeapon[WEAPONTYPE_TOTALWEAPONS] =
 CWeaponInfo aWeaponInfo[WEAPONTYPE_TOTALWEAPONS];
 // SA CWeaponInfo::ms_WeaponAimOffsets (0xC8A8A8). Zero-initialised here and
 // filled from the '%' lines of weapon.dat by LoadWeaponData, exactly as SA does.
-CWeaponInfo::tAnimAimOffsets CWeaponInfo::ms_WeaponAimOffsets[ASSOCGRP_SPRAYCAN + 1 - ASSOCGRP_PYTHON];
+CWeaponInfo::tAnimAimOffsets CWeaponInfo::ms_WeaponAimOffsets[ANIM_GROUP_SPRAYCAN + 1 - ANIM_GROUP_PYTHON];
 
 char CWeaponInfo::ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32] =
 {
@@ -125,7 +125,7 @@ CWeaponInfo::Initialise(void)
 		aWeaponInfo[i].m_fLifespan = 0.0f;
 		aWeaponInfo[i].m_fSpread = 0.0f;
 		aWeaponInfo[i].m_vecFireOffset = CVector(0.0f, 0.0f, 0.0f);
-		aWeaponInfo[i].m_AnimToPlay = ASSOCGRP_MELEE_1;
+		aWeaponInfo[i].m_AnimToPlay = ANIM_GROUP_MELEE_1;
 		aWeaponInfo[i].m_fAnimLoopStart = 0.0f;
 		aWeaponInfo[i].m_fAnimLoopEnd = 0.0f;
 		aWeaponInfo[i].m_fAnimFrameFire = 0.0f;
@@ -177,9 +177,11 @@ CWeaponInfo::LoadWeaponData(void)
 	buflen = CFileMgr::LoadFile("WEAPON.DAT", work_buff, sizeof(work_buff), "r");
 
 	for (bp = 0; bp < buflen; ) {
-		// read file line by line
-		for (linelen = 0; work_buff[bp] != '\n' && bp < buflen; bp++) {
-			line[linelen++] = work_buff[bp];
+		// read file line by line; drop the excess of an overlong line
+		// instead of overrunning line[]
+		for (linelen = 0; bp < buflen && work_buff[bp] != '\n'; bp++) {
+			if (linelen < (int)sizeof(line) - 1)
+				line[linelen++] = work_buff[bp];
 		}
 		bp++;
 		line[linelen] = '\0';
@@ -207,7 +209,7 @@ CWeaponInfo::LoadWeaponData(void)
 		fireOffsetZ = 0.0f;
 		sscanf(
 			&line[lp],
-			"%s %s %f %d %d %d %d %f %f %f %f %f %f %f %s %f %f %f %f %f %f %f %d %d %x %d",
+			"%31s %31s %f %d %d %d %d %f %f %f %f %f %f %f %31s %f %f %f %f %f %f %f %d %d %x %d",
 			weaponName,
 			fireType,
 			&range,
@@ -242,6 +244,11 @@ CWeaponInfo::LoadWeaponData(void)
 		}
 
 		weaponType = FindWeaponType(weaponName);
+
+		// The slot indexes CPed::m_weapons[TOTAL_WEAPON_SLOTS] wherever the
+		// weapon is used; a table value outside it would index the ped.
+		if (weaponSlot < 0 || weaponSlot >= TOTAL_WEAPON_SLOTS)
+			continue;
 
 		CVector vecFireOffset(fireOffsetX, fireOffsetY, fireOffsetZ);
 

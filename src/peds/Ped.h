@@ -506,6 +506,11 @@ public:
 	uint8 m_unused15D; // these 3 can't be padding but had to actually have been members ...
 	uint8 m_unused15E;
 	uint8 m_unused15F;
+	// SA CPed holds its intelligence at this point: task manager, event
+	// machinery, scanners. Initialised lazily by SetupIntelligence; nil while
+	// the ped runs on the remaining VC behaviour during the port.
+	class CPedIntelligence *m_pIntelligence;
+	CPedIntelligence *GetIntelligence() const { return m_pIntelligence; }
 	uint8 CharCreatedBy;
 	eObjective m_objective;
 	eObjective m_prevObjective;
@@ -592,6 +597,14 @@ public:
 	CEntity *m_pSeekTarget;
 	CVehicle *m_pMyVehicle;
 	bool bInVehicle;
+	// SA task-state flags: set by car/cover code and consumed once by the
+	// go-to tasks, and by walk-around-building logic respectively.
+	bool bHasJustLeftCar;
+	bool bHasJustSoughtCover;
+	bool bIgnoreHeightCheckOnGotoPointTask;
+	// SA CPed::m_nRandomSeed: per-ped random offset so crowds do not all
+	// make the same wander/speech choices on the same frame.
+	uint16 m_nRandomSeed;
 	// SA keeps the scanners on CPedIntelligence (m_vehicleScanner, m_pedScanner,
 	// m_objectScanner). reVC has no intelligence object, so the one scanner the
 	// ped code actually uses sits here directly. It is stateful - it holds the
@@ -640,6 +653,7 @@ public:
 	float m_fLookDirection;
 	int32 m_wepModelID;
 	uint32 m_leaveCarTimer;
+	uint32 m_enterCarTaskTimer; // time of last enter-task issue (ms); retries are rate-limited
 	uint32 m_getUpTimer;
 	uint32 m_lookTimer;
 	uint32 m_chatTimer;
@@ -739,7 +753,6 @@ public:
 	void Duck(void);
 	void ClearDuck(bool = false);
 	void ClearPointGunAt(void);
-	void BeingDraggedFromCar(void);
 	void RestartNonPartialAnims(void);
 	void LineUpPedWithCar(PedLineUpPhase phase);
 	void SetPedPositionInCar(void);
@@ -838,7 +851,6 @@ public:
 	void CreateDeadPedWeaponPickups(void);
 	void CreateDeadPedPickupCoors(float *x, float *y, float *z);
 	void SetAttackTimer(uint32);
-	void SetBeingDraggedFromCar(CVehicle*, uint32, bool);
 	void SetRadioStation(void);
 	void SetBuyIceCream(void);
 	void SetChat(CEntity*, uint32);
@@ -846,10 +858,8 @@ public:
 	void MakeTyresMuddySectorList(CPtrList&);
 	bool DuckAndCover(void);
 	void EndFight(uint8);
-	void EnterCar(void);
 	uint8 GetNearestTrainPedPosition(CVehicle*, CVector&);
 	uint8 GetNearestTrainDoor(CVehicle*, CVector&);
-	void ExitCar(void);
 	void Fight(void);
 	bool FindBestCoordsFromNodes(CVector, CVector*);
 	void Wait(void);
@@ -858,12 +868,9 @@ public:
 	void Flee(void);
 	void FollowPath(void);
 	CVector GetFormationPosition(void);
-	void GetNearestDoor(CVehicle*, CVector&);
-	bool GetNearestPassengerDoor(CVehicle*, CVector&);
 	int GetNextPointOnRoute(void);
 	int GetWeaponSlot(eWeaponType);
 	bool CanWeRunAndFireWithWeapon(void);
-	void GoToNearestDoor(CVehicle*);
 	bool HaveReachedNextPointOnRoute(float);
 	void Idle(void);
 	void InTheAir(void);
@@ -871,7 +878,7 @@ public:
 	void InvestigateEvent(void);
 	bool IsPedDoingDriveByShooting(void);
 	bool IsRoomToBeCarJacked(void);
-	void SetInvestigateEvent(eEventType, CVector2D, float, uint16, float);
+	void SetInvestigateEvent(eScriptEventType, CVector2D, float, uint16, float);
 	bool LookForInterestingNodes(void);
 	void LookForSexyCars(void);
 	void LookForSexyPeds(void);
@@ -894,27 +901,20 @@ public:
 	void ApplyLaunchForce(bool highJump, bool climbJump = false);
 	void WanderPath(void);
 	void ReactToPointGun(CEntity*);
-	void SeekCar(void);
 	bool PositionPedOutOfCollision(void);
 	bool PositionAnyPedOutOfCollision(void);
 	bool RunToReportCrime(eCrimeType);
 	bool PlacePedOnDryLand(void);
-	bool PossiblyFindBetterPosToSeekCar(CVector*, CVehicle*);
 	void UpdateFromLeader(void);
 	uint32 ScanForThreats(void);
-	void SetEnterCar(CVehicle*, uint32);
 	bool WarpPedToNearEntityOffScreen(CEntity*);
-	void SetExitCar(CVehicle*, uint32);
 	void SetFormation(eFormation);
 	bool WillChat(CPed*);
-	void SetEnterCar_AllClear(CVehicle*, uint32, uint32);
 	void SetSolicit(uint32 time);
 	void ScanForInterestingStuff(void);
 	void WarpPedIntoCar(CVehicle*);
-	void SetCarJack(CVehicle*);
 	bool WarpPedToNearLeaderOffScreen(void);
 	void Solicit(void);
-	void SetExitBoat(CVehicle*);
 	void ClearFollowPath();
 	void GiveDelayedWeapon(eWeaponType weapon, uint32 ammo);
 	void RequestDelayedWeapon();
@@ -927,7 +927,6 @@ public:
 	void SetAnswerMobile(void);
 	void AttachPedToEntity(CEntity*, CVector, uint16, float, eWeaponType);
 	void DettachPedFromEntity();
-	void PedShuffle();
 	void DriveVehicle();
 	void PositionAttachedPed();
 	bool CanUseTorsoWhenLooking();
@@ -940,7 +939,6 @@ public:
 	static CVector GetPositionToOpenCarDoor(CVehicle *veh, uint32 component, float seatPosMult, CPed *ped = nil);
 	static CVector GetPositionToOpenCarDoor(CVehicle* veh, uint32 component, CPed *ped = nil);
 	static void Initialise(void);
-	static void SetAnimOffsetForEnterOrExitVehicle(void);
 	static void LoadFightData(void);
 
 	// Callbacks
@@ -951,30 +949,15 @@ public:
 	static void FinishedWaitCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishLaunchCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishHitHeadCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimGetInCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimDoorOpenCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimPullPedOutCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimDoorCloseCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetInCarCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetOutCarCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimAlignCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetDraggedOutCarCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimStepOutCarCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetInTrainCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetOutTrainCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishedAttackCB(CAnimBlendAssociation *assoc, void *arg);
+	static void PedAnimDoorCloseRollingCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishedReloadCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishFightMoveCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimDoorCloseRollingCB(CAnimBlendAssociation *assoc, void *arg);
 	static void FinishJumpCB(CAnimBlendAssociation *assoc, void *arg);
 	static void PedLandCB(CAnimBlendAssociation *assoc, void *arg);
 	static void RestoreHeadingRateCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetQuickDraggedOutCarPositionCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetDraggedOutCarPositionCB(CAnimBlendAssociation *assoc, void *arg);
 	static void DeleteSunbatheIdleAnimCB(CAnimBlendAssociation *assoc, void *arg);
 	static void PedSetPreviousStateCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedAnimShuffleCB(CAnimBlendAssociation *assoc, void *arg);
-	static void PedSetGetInCarPositionCB(CAnimBlendAssociation* assoc, void* arg);
 
 	bool IsPlayer(void) const;
 	bool IsFemale(void) { return m_nPedType == PEDTYPE_CIVFEMALE || m_nPedType == PEDTYPE_PROSTITUTE; }
@@ -998,12 +981,8 @@ public:
 	void SetPedStats(ePedStats);
 	bool IsGangMember(void) const;
 	void Die(void);
-	void EnterTrain(void);
-	void ExitTrain(void);
-	void SetExitTrain(CVehicle*);
 	void SetPedPositionInTrain(void);
 	void LineUpPedWithTrain(void);
-	void SetEnterTrain(CVehicle*, uint32);
 	void Fall(void);
 	bool IsPedShootable(void);
 	void Look(void);
@@ -1012,14 +991,10 @@ public:
 	void PointGunAt(void);
 	bool ServiceTalkingWhenDead(void);
 	void SetShootTimer(uint32);
-	void SetSeekCar(CVehicle*, uint32);
-	void SetSeekBoatPosition(CVehicle*);
 	void WanderRange(void);
 	void SetFollowRoute(int16, int16);
-	void SeekBoatPosition(void);
 	void UpdatePosition(void);
 	CObject *SpawnFlyingComponent(int, int8);
-	void SetCarJack_AllClear(CVehicle*, uint32, uint32);
 	bool CanPedJumpThis(CEntity *unused, CVector *damageNormal = nil);
 	void SetNewAttraction(CPedAttractor* pAttractor, const CVector& pos, float, float, int);
 	void ClearWaitState(void);
@@ -1052,7 +1027,9 @@ public:
 	
 	bool Driving(void) { return m_nPedState == PED_DRIVING; }
 	bool InVehicle(void) { return bInVehicle && m_pMyVehicle; } // True when ped is sitting/standing in vehicle, not in enter/exit state.
-	bool EnteringCar(void) { return m_nPedState == PED_ENTER_CAR || m_nPedState == PED_CARJACK; }
+	bool EnteringCar(void);
+	bool LeavingCar(void);
+	bool BeingDraggedOutOfCar(void);
 	bool HasAttractor(void);
 	bool IsUseAttractorObjective(eObjective obj) {
 		return obj == OBJECTIVE_GOTO_ATM_ON_FOOT || obj == OBJECTIVE_GOTO_ICE_CREAM_VAN_ON_FOOT ||
@@ -1260,7 +1237,7 @@ public:
 		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump());
 		if(hier == nil)
 			return GetPosition();
-		int32 idx = RpHAnimIDGetIndex(hier, m_pFrames[node]->nodeID);
+		int32 idx = RpHAnimIDGetIndex(hier, m_pFrames[node]->BoneTag);
 		if(idx < 0)
 			return GetPosition();
 		RwMatrix *mats = RpHAnimHierarchyGetMatrixArray(hier);
@@ -1276,7 +1253,7 @@ public:
 		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump());
 		if(hier == nil)
 			return;
-		int32 idx = RpHAnimIDGetIndex(hier, m_pFrames[node]->nodeID);
+		int32 idx = RpHAnimIDGetIndex(hier, m_pFrames[node]->BoneTag);
 		if(idx < 0)
 			return;
 		RwMatrix *mats = RpHAnimHierarchyGetMatrixArray(hier);
@@ -1315,10 +1292,6 @@ public:
 	void DebugRenderClosePedText();
 #endif
 
-#ifdef COMPATIBLE_SAVES
-	virtual void Save(uint8*& buf);
-	virtual void Load(uint8*& buf);
-#endif
 };
 
 void FinishTalkingOnMobileCB(CAnimBlendAssociation* assoc, void* arg);

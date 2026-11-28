@@ -35,7 +35,7 @@ RwReal RwV3dLength(const RwV3d * in) { return length(*in); }
 //void RwV2dPerp(RwV2d * out, const RwV2d * in);
 //void RwV2dScale(RwV2d * out, const RwV2d * in, RwReal scalar);
 //RwReal RwV2dDotProduct(const RwV2d * ina, const RwV2d * inb);
-//void RwV3dAssign(RwV3d * out, const RwV3d * ina);
+void RwV3dAssign(RwV3d * out, const RwV3d * ina) { *out = *ina; }
 void RwV3dAdd(RwV3d * out, const RwV3d * ina, const RwV3d * inb) { *out = add(*ina, *inb); }
 void RwV3dSub(RwV3d * out, const RwV3d * ina, const RwV3d * inb) { *out = sub(*ina, *inb); }
 void RwV3dScale(RwV3d * out, const RwV3d * in, RwReal scalar) { *out = scale(*in, scalar); }
@@ -107,7 +107,7 @@ RwBool RwFrameDestroy(RwFrame * frame) { frame->destroy(); return true; }
 //void _rwFrameInit(RwFrame *frame);
 //void _rwFrameDeInit(RwFrame *frame);
 //RwBool RwFrameDirty(const RwFrame * frame);
-//RwInt32 RwFrameCount(RwFrame * frame);
+RwInt32 RwFrameCount(RwFrame * frame) { return frame->count(); }
 //RwBool RwFrameSetStaticPluginsSize(RwInt32 size);
 RwInt32 RwFrameRegisterPlugin(RwInt32 size, RwUInt32 pluginID, RwPluginObjectConstructor constructCB, RwPluginObjectDestructor destructCB, RwPluginObjectCopy copyCB)
 	{ return Frame::registerPlugin(size, pluginID, constructCB, destructCB, (CopyConstructor)copyCB); }

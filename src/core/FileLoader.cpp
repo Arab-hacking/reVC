@@ -98,6 +98,12 @@ CFileLoader::InitialiseWorld(void)
 	CCustomWorld::LoadCollisions();
 #endif
 	POP_MEMID();
+#ifdef CUSTOM_MODELS
+	// Archive anim banks (bikes/bikev/truck/...) become named blocks so
+	// ConvertAnimFileIndex below can resolve vehicle anim files; the
+	// banks themselves load lazily through CStreaming::RequestAnim.
+	CCustomModels::RegisterAnimBlocks();
+#endif
 	for(int i = 0; i < MODELINFOSIZE; i++)
 		if(CModelInfo::GetModelInfo(i))
 			CModelInfo::GetModelInfo(i)->ConvertAnimFileIndex();
@@ -818,6 +824,37 @@ PrepareVehicleCollision(RwStream *stream, int32 id, uint32 body, uint32 size)
 	// external COLL was loaded before streaming; absence of a COL3 is normal.
 	return mi->GetColModel() != nil && mi->DoesOwnColModel();
 }
+
+// Some custom vehicles ship without any usable collision (no COL3 in the DFF
+// and no matching archive record). Rejecting the clump there made streaming
+// remove the model and immediately re-request it, reloading the whole DFF on
+// the game thread in a tight loop (thousands of retries in debug-11, the main
+// spawn stutter). Give such models a coarse sphere/box from their own bounds
+// instead: playable collision, loaded once.
+static void
+InstallFallbackVehicleCollision(RpClump *clump, CVehicleModelInfo *mi)
+{
+	if(mi == nil || mi->GetColModel() != nil)
+		return;
+	RwSphere sphere = { 0.0f, 0.0f, 0.0f, 0.0f };
+	if(RpClumpGetBoundingSphere(clump, &sphere, false) == nil)
+		return;
+	float radius = sphere.radius;
+	if(radius < 0.5f)
+		radius = 0.5f;
+	if(radius > 6.0f)
+		radius = 6.0f;
+	CVector centre(sphere.center.x, sphere.center.y, sphere.center.z);
+	CColModel *col = new CColModel;
+	col->boundingSphere.Set(radius, centre);
+	col->boundingBox.min = CVector(centre.x - radius, centre.y - radius, centre.z - radius);
+	col->boundingBox.max = CVector(centre.x + radius, centre.y + radius, centre.z + radius);
+	CColSphere *volume = new CColSphere;
+	volume->Set(radius, centre, SURFACE_DEFAULT, 0);
+	col->spheres = volume;
+	col->numSpheres = 1;
+	mi->SetEmbeddedColModel(col);
+}
 #endif
 
 static bool
@@ -932,9 +969,13 @@ CFileLoader::LoadClumpFile(const char *filename)
 				if(mi->GetModelType() == MITYPE_VEHICLE){
 					bool collisionReady = PrepareVehicleCollision(stream, modelIndex, clumpBody, clumpSize);
 					if(!collisionReady){
-						REVC_LOG_WARNING("SA car %s: missing/invalid embedded collision", mi->GetModelName());
-						RpClumpDestroy(clump);
-						continue;
+						InstallFallbackVehicleCollision(clump, (CVehicleModelInfo*)mi);
+						if(((CVehicleModelInfo*)mi)->GetColModel() == nil){
+							REVC_LOG_WARNING("SA car %s: missing/invalid embedded collision", mi->GetModelName());
+							RpClumpDestroy(clump);
+							continue;
+						}
+						REVC_LOG_WARNING("SA car %s: missing/invalid embedded collision; installed generated collision from model bounds", mi->GetModelName());
 					}
 				}
 #endif
@@ -1019,9 +1060,12 @@ CFileLoader::FinishLoadClumpFile(RwStream *stream, uint32 id)
 			PrepareVehicleCollision(stream, id, saClumpBodyPos, saClumpBodySize);
 		saClumpBodyKnown = false;
 		if(!collisionReady){
-			REVC_LOG_WARNING("Vehicle %s: no valid model collision after embedded/archive lookup", mi->GetModelName());
-			RpClumpDestroy(clump);
-			return false;
+			REVC_LOG_WARNING("Vehicle %s: no valid model collision after embedded/archive lookup; installing generated collision from model bounds", mi->GetModelName());
+			InstallFallbackVehicleCollision(clump, (CVehicleModelInfo*)mi);
+			if(((CVehicleModelInfo*)mi)->GetColModel() == nil){
+				RpClumpDestroy(clump);
+				return false;
+			}
 		}
 #endif
 		return PrepareAndInstallClump(clump, mi, "vehicle stream");
@@ -1407,24 +1451,33 @@ CFileLoader::LoadObject(const char *line)
 	int damaged;
 	CSimpleModelInfo *mi;
 
-	if(sscanf(line, "%d %s %s %d", &id, model, txd, &numObjs) != 4)
+	if(sscanf(line, "%d %23s %23s %d", &id, model, txd, &numObjs) != 4)
 		return 0;	// game returns return value
+
+	// A numObjs outside 1..3 leaves dist/flags unset and later indexes
+	// the three-entry lod distance and atomic tables with it.
+	if(numObjs < 1 || numObjs > 3){
+		debug("OBJS: bad numObjs %d (%s)\n", numObjs, model);
+		return 0;
+	}
+	flags = 0;
+	memset(dist, 0, sizeof(dist));
 
 	switch(numObjs){
 	case 1:
-		sscanf(line, "%d %s %s %d %f %d",
+		sscanf(line, "%d %23s %23s %d %f %d",
 			&id, model, txd, &numObjs, &dist[0], &flags);
 		damaged = 0;
 		break;
 	case 2:
-		sscanf(line, "%d %s %s %d %f %f %d",
+		sscanf(line, "%d %23s %23s %d %f %f %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &flags);
 		damaged = dist[0] < dist[1] ?	// Are distances increasing?
 			0 :	// Yes, no damage model
 			1;	// No, 1 is damaged
 		break;
 	case 3:
-		sscanf(line, "%d %s %s %d %f %f %f %d",
+		sscanf(line, "%d %23s %23s %d %f %f %f %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &dist[2], &flags);
 		damaged = dist[0] < dist[1] ?	// Are distances increasing?
 				(dist[1] < dist[2] ? 0 : 2) :	// Yes, only 2 can still be a damage model
@@ -1433,6 +1486,8 @@ CFileLoader::LoadObject(const char *line)
 	}
 
 	mi = CModelInfo::AddSimpleModel(id);
+	if(mi == nil)
+		return 0;
 	mi->SetModelName(model);
 	mi->SetNumAtomics(numObjs);
 	mi->SetLodDistances(dist);
@@ -1455,24 +1510,34 @@ CFileLoader::LoadTimeObject(const char *line)
 	int damaged;
 	CTimeModelInfo *mi, *other;
 
-	if(sscanf(line, "%d %s %s %d", &id, model, txd, &numObjs) != 4)
+	if(sscanf(line, "%d %23s %23s %d", &id, model, txd, &numObjs) != 4)
 		return 0;	// game returns return value
+
+	// As in LoadObject: an out-of-range numObjs leaves the parsed
+	// fields half-set and later indexes fixed-size tables with it.
+	if(numObjs < 1 || numObjs > 3){
+		debug("TOBJ: bad numObjs %d (%s)\n", numObjs, model);
+		return 0;
+	}
+	flags = 0;
+	timeOn = timeOff = 0;
+	memset(dist, 0, sizeof(dist));
 
 	switch(numObjs){
 	case 1:
-		sscanf(line, "%d %s %s %d %f %d %d %d",
+		sscanf(line, "%d %23s %23s %d %f %d %d %d",
 			&id, model, txd, &numObjs, &dist[0], &flags, &timeOn, &timeOff);
 		damaged = 0;
 		break;
 	case 2:
-		sscanf(line, "%d %s %s %d %f %f %d %d %d",
+		sscanf(line, "%d %23s %23s %d %f %f %d %d %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &flags, &timeOn, &timeOff);
 		damaged = dist[0] < dist[1] ?	// Are distances increasing?
 			0 :	// Yes, no damage model
 			1;	// No, 1 is damaged
 		break;
 	case 3:
-		sscanf(line, "%d %s %s %d %f %f %f %d %d %d",
+		sscanf(line, "%d %23s %23s %d %f %f %f %d %d %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &dist[2], &flags, &timeOn, &timeOff);
 		damaged = dist[0] < dist[1] ?	// Are distances increasing?
 				(dist[1] < dist[2] ? 0 : 2) :	// Yes, only 2 can still be a damage model
@@ -1481,6 +1546,8 @@ CFileLoader::LoadTimeObject(const char *line)
 	}
 
 	mi = CModelInfo::AddTimeModel(id);
+	if(mi == nil)
+		return 0;
 	mi->SetModelName(model);
 	mi->SetNumAtomics(numObjs);
 	mi->SetLodDistances(dist);
@@ -1504,9 +1571,11 @@ CFileLoader::LoadWeaponObject(const char *line)
 	float dist;
 	CWeaponModelInfo *mi;
 
-	sscanf(line, "%d %s %s %s %d %f", &id, model, txd, animFile, &numObjs, &dist);
+	sscanf(line, "%d %23s %23s %15s %d %f", &id, model, txd, animFile, &numObjs, &dist);
 
 	mi = CModelInfo::AddWeaponModel(id);
+	if(mi == nil)
+		return 0;
 	mi->SetModelName(model);
 	mi->SetNumAtomics(1);
 	mi->m_lodDistances[0] = dist;
@@ -1524,8 +1593,10 @@ CFileLoader::LoadClumpObject(const char *line)
 	char model[24], txd[24];
 	CClumpModelInfo *mi;
 
-	if(sscanf(line, "%d %s %s", &id, model, txd) == 3){
+	if(sscanf(line, "%d %23s %23s", &id, model, txd) == 3){
 		mi = CModelInfo::AddClumpModel(id);
+		if(mi == nil)
+			return;
 		mi->SetModelName(model);
 		mi->SetTexDictionary(txd);
 		mi->SetColModel(&CTempColModels::ms_colModelBBox);
@@ -1544,18 +1615,23 @@ CFileLoader::LoadVehicleObject(const char *line)
 	CVehicleModelInfo *mi;
 	char *p;
 
-	sscanf(line, "%d %s %s %s %s %s %s %s %d %d %x %d %f",
+	sscanf(line, "%d %23s %23s %7s %15s %31s %15s %11s %d %d %x %d %f",
 		&id, model, txd,
 		type, handlingId, gamename, animFile, vehclass,
 		&frequency, &level, &comprules, &misc, &wheelScale);
 
 	mi = CModelInfo::AddVehicleModel(id);
+	if(mi == nil)
+		return;
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
 	for(p = gamename; *p; p++)
 		if(*p == '_') *p = ' ';
-	strcpy(mi->m_gameName, gamename);
+	// The field holds 9 characters and the terminator; a longer name in
+	// the IDE is cut, the way the custom model path already writes it.
+	strncpy(mi->m_gameName, gamename, sizeof(mi->m_gameName) - 1);
+	mi->m_gameName[sizeof(mi->m_gameName) - 1] = '\0';
 	mi->m_level = level;
 	mi->m_compRules = comprules;
 
@@ -1675,6 +1751,8 @@ CFileLoader::LoadPedObject(const char *line)
 		return;
 
 	mi = CModelInfo::AddPedModel(id);
+	if(mi == nil)
+		return;
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
@@ -1697,7 +1775,7 @@ CFileLoader::LoadPedObject(const char *line)
 	// An IDE naming a group the tables do not define falls back to the
 	// standard set rather than pointing at an out-of-range id.
 	if(animGroupId >= NUM_ANIM_ASSOC_GROUPS)
-		animGroupId = ASSOCGRP_DEFAULT;
+		animGroupId = ANIM_GROUP_DEFAULT;
 	mi->m_animGroup = (AssocGroupId)animGroupId;
 	mi->m_carsCanDrive = (uint16)carsCanDrive;
 	mi->m_nPedFlags = (uint16)pedFlags;
@@ -1736,13 +1814,20 @@ CFileLoader::Load2dEffect(const char *line)
 	C2dEffect *effect;
 	char *p;
 
-	sscanf(line, "%d %f %f %f %d %d %d %d %d", &id, &x, &y, &z, &r, &g, &b, &a, &type);
+	if(sscanf(line, "%d %f %f %f %d %d %d %d %d", &id, &x, &y, &z, &r, &g, &b, &a, &type) != 9)
+		return;
 
 	CTxdStore::PushCurrentTxd();
 	CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
 
+	// A 2dfx row can name a model the IDE never defined, and the effect
+	// store can be full; both read as "no effect" instead of a nil write.
 	mi = CModelInfo::GetModelInfo(id);
+	if(mi == nil)
+		return;
 	effect = CModelInfo::Get2dEffectStore().Alloc();
+	if(effect == nil)
+		return;
 	mi->Add2dEffect(effect);
 	effect->pos = CVector(x, y, z);
 	effect->col = CRGBA(r, g, b, a);
@@ -1750,17 +1835,21 @@ CFileLoader::Load2dEffect(const char *line)
 
 	switch(effect->type){
 	case EFFECT_LIGHT:
-		while(*line++ != '"');
+		// The two quoted texture names: a row without both quotes, or with
+		// a name longer than the buffer, must not walk or write past either.
+		while(*line && *line++ != '"');
 		p = corona;
-		while(*line != '"') *p++ = *line++;
+		while(*line && *line != '"' && p < corona + sizeof(corona) - 1) *p++ = *line++;
 		*p = '\0';
-		line++;
+		if(*line == '"')
+			line++;
 
-		while(*line++ != '"');
+		while(*line && *line++ != '"');
 		p = shadow;
-		while(*line != '"') *p++ = *line++;
+		while(*line && *line != '"' && p < shadow + sizeof(shadow) - 1) *p++ = *line++;
 		*p = '\0';
-		line++;
+		if(*line == '"')
+			line++;
 
 		sscanf(line, "%f %f %f %f %d %d %d %d %d",
 			&effect->light.dist,
@@ -1911,12 +2000,12 @@ CFileLoader::LoadObjectInstance(const char *line)
 	CEntity *entity;
 	float area;
 
-	if(sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f %f",
+	if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f %f",
 	          &id, name, &area,
 	          &trans.x, &trans.y, &trans.z,
 	          &scale.x, &scale.y, &scale.z,
 	          &axis.x, &axis.y, &axis.z, &angle) != 13){
-		if(sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f",
+		if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f",
 		          &id, name,
 		          &trans.x, &trans.y, &trans.z,
 		          &scale.x, &scale.y, &scale.z,
@@ -2051,20 +2140,28 @@ CFileLoader::ReloadObject(const char *line)
 	uint32 flags;
 	CSimpleModelInfo *mi;
 
-	if(sscanf(line, "%d %s %s %d", &id, model, txd, &numObjs) != 4)
+	if(sscanf(line, "%d %23s %23s %d", &id, model, txd, &numObjs) != 4)
 		return;
+
+	// See LoadObject: dist/flags must start settled and numObjs in range.
+	if(numObjs < 1 || numObjs > 3){
+		printf("Can't reload %s\n", model);
+		return;
+	}
+	flags = 0;
+	memset(dist, 0, sizeof(dist));
 
 	switch(numObjs){
 	case 1:
-		sscanf(line, "%d %s %s %d %f %d",
+		sscanf(line, "%d %23s %23s %d %f %d",
 			&id, model, txd, &numObjs, &dist[0], &flags);
 		break;
 	case 2:
-		sscanf(line, "%d %s %s %d %f %f %d",
+		sscanf(line, "%d %23s %23s %d %f %f %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &flags);
 		break;
 	case 3:
-		sscanf(line, "%d %s %s %d %f %f %f %d",
+		sscanf(line, "%d %23s %23s %d %f %f %f %d",
 			&id, model, txd, &numObjs, &dist[0], &dist[1], &dist[2], &flags);
 		break;
 	}

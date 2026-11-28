@@ -28,7 +28,6 @@
 #include "Record.h"
 #include "Shadows.h"
 #include "Wanted.h"
-#include "SaveBuf.h"
 #include "ControllerConfig.h"
 
 #define INVALID_ORIENTATION (-9999.99f)
@@ -51,12 +50,6 @@ static const float BOAT_STEER_DAMP_BASE = 0.985f;
 
 CBoat *CBoat::apFrameWakeGeneratingBoats[4];
 
-const uint32 CBoat::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1216;
-#else
-	sizeof(CBoat);
-#endif
 
 CBoat::CBoat(int mi, uint8 owner) : CVehicle(owner)
 {
@@ -268,6 +261,9 @@ CBoat::ProcessControl(void)
 	}else if(m_EngineSpeed > 0.0f){
 		m_EngineSpeed *= 0.95f;
 	}
+	// The propeller targets all live in this band; never let the accumulated
+	// speed leave it, whatever the approach step did (see Plane.h).
+	m_EngineSpeed = Max(0.0f, Min(m_EngineSpeed, CPlane::PLANE_MAX_PROP_SPEED));
 
 	float collisionDamage = m_pHandlingData->m_fCollisionDamageMultiplier * m_fDamageImpulse;
 #ifdef FIX_BUGS
@@ -1111,8 +1107,12 @@ CBoat::PreRender(void)
 		uint8 ucTransparency = (uint8)((1.0f - fPropSpeed) * 255.0f);
 
 		m_PropellerAngle += m_EngineSpeed * CTimer::GetTimeStep();
-		while(m_PropellerAngle > TWOPI)
-			m_PropellerAngle -= TWOPI;
+		// fmod, not SA's subtraction loop: the loop is only well-behaved for
+		// angles a few turns past the wrap, and any large finite angle (a
+		// long hitch driving the integral, a hostile handling value) would
+		// keep it subtracting for geological time. Same result in range.
+		if(m_PropellerAngle > TWOPI || m_PropellerAngle < -TWOPI)
+			m_PropellerAngle = (float)fmod((double)m_PropellerAngle, (double)TWOPI);
 
 		ProcessBoatNodeRendering(BOAT_STATIC_PROP,   m_PropellerAngle * 2.0f,  ucTransparency);
 		ProcessBoatNodeRendering(BOAT_STATIC_PROP_2, m_PropellerAngle * -2.0f, ucTransparency);
@@ -1659,20 +1659,20 @@ CBoat::DoDriveByShootings(void)
 		if(lookingLeft){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_R);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_L);
-			if(anim == nil || anim->blendDelta < 0.0f)
-				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_DRIVEBY_L);
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
+				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_DRIVEBY_L);
 		}else if(pDriver->m_pMyVehicle->pPassengers[0] == nil || TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_1STPERSON){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_L);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_R);
-			if(anim == nil || anim->blendDelta < 0.0f)
-				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_DRIVEBY_R);
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
+				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_DRIVEBY_R);
 		}
 
-		if (!anim || !anim->IsRunning()) {
+		if (!anim || !anim->IsPlaying()) {
 			if (CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer) {
 				weapon->FireFromCar(this, lookingLeft, true);
 				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
@@ -1682,25 +1682,10 @@ CBoat::DoDriveByShootings(void)
 		weapon->Reload();
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_L);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_DRIVEBY_R);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
-void
-CBoat::Save(uint8*& buf)
-{
-	CVehicle::Save(buf);
-	ZeroSaveBuf(buf, 1216 - 672);
-}
-
-void
-CBoat::Load(uint8*& buf)
-{
-	CVehicle::Load(buf);
-	SkipSaveBuf(buf, 1216 - 672);
-}
-#endif

@@ -936,8 +936,8 @@ cSampleManager::Initialise(void)
 		for ( int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++ )
 		{	
 			if ( aStream[0] && (
-#ifdef PS2_AUDIO_PATHS
-				aStream[0]->Open(PS2StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000) || 
+#ifdef LEGACY_AUDIO_PATHS
+				aStream[0]->Open(LegacyStreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000) || 
 #endif
 				aStream[0]->Open(StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000)) )
 			{
@@ -1308,7 +1308,12 @@ cSampleManager::LoadMissionAudio(uint8 nSlot, uint32 nSample)
 {
 	ASSERT(nSlot == MISSION_AUDIO_PLAYER_COMMENT); // only MISSION_AUDIO_PLAYER_COMMENT is supported on PC
 	ASSERT(nSample < TOTAL_AUDIO_SAMPLES);
-	
+
+	// The caller ranges the sample today, but this is the last point
+	// where the claimed size can be checked against the talk buffer.
+	if (m_aSamples[nSample].nSize > gPlayerTalkDataSize)
+		return FALSE;
+
 	if (fseek(fpSampleDataHandle, m_aSamples[nSample].nOffset, SEEK_SET) != 0)
 		return FALSE;
 
@@ -1383,6 +1388,12 @@ cSampleManager::LoadPedComment(uint32 nComment)
 			}
 		}
 	}
+
+	// The comment lands in a fixed PED_BLOCKSIZE slot of the ped bank;
+	// a descriptor claiming more (a mismatched SDT/RAW pair) would
+	// overwrite the neighbouring slots and run off the end.
+	if ( m_aSamples[nComment].nSize > PED_BLOCKSIZE )
+		return FALSE;
 
 #ifdef OPUS_SFX
 	int samplesRead = 0;
@@ -1556,8 +1567,17 @@ cSampleManager::InitialiseChannel(uint32 nChannel, uint32 nSfx, uint8 nBank)
 	{
 		if ( !IsSampleBankLoaded(nBank) )
 			return FALSE;
-		
-		addr = nSampleBankMemoryStartAddress[nBank] + m_aSamples[nSfx].nOffset - m_aSamples[BankStartOffset[nBank]].nOffset;
+
+		// The channel is handed a raw pointer plus the claimed size, so
+		// the sample must fit inside the loaded bank even when the SDT
+		// disagrees with the RAW about where the bank ends.
+		uint32 bankStart = m_aSamples[BankStartOffset[nBank]].nOffset;
+		if ( m_aSamples[nSfx].nOffset < bankStart ||
+		     m_aSamples[nSfx].nOffset - bankStart > (uint32)nSampleBankSize[nBank] ||
+		     m_aSamples[nSfx].nSize > (uint32)nSampleBankSize[nBank] - (m_aSamples[nSfx].nOffset - bankStart) )
+			return FALSE;
+
+		addr = nSampleBankMemoryStartAddress[nBank] + m_aSamples[nSfx].nOffset - bankStart;
 	}
 #ifdef FIX_BUGS
 	else if ( nSfx >= PLAYER_COMMENTS_START && nSfx <= PLAYER_COMMENTS_END )
@@ -1740,8 +1760,8 @@ cSampleManager::PreloadStreamedFile(tTrack nFile, uint8 nStream)
 			return;
 
 		stream->Close();
-#ifdef PS2_AUDIO_PATHS
-		if(!stream->Open(PS2StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
+#ifdef LEGACY_AUDIO_PATHS
+		if(!stream->Open(LegacyStreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
 #endif
 			stream->Open(StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000);
 		if ( !stream->Setup() )
@@ -1810,8 +1830,8 @@ cSampleManager::StartStreamedFile(tTrack nFile, uint32 nPos, uint8 nStream)
 					nFile = 0;
 
 					CStream *stream = aStream[nStream];
-#ifdef PS2_AUDIO_PATHS
-					if(!stream->Open(PS2StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
+#ifdef LEGACY_AUDIO_PATHS
+					if(!stream->Open(LegacyStreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
 #endif
 						stream->Open(StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000);
 					if ( stream->Setup() ) {
@@ -1867,8 +1887,8 @@ cSampleManager::StartStreamedFile(tTrack nFile, uint32 nPos, uint8 nStream)
 						_bIsMp3Active = FALSE;
 
 						CStream *stream = aStream[nStream];
-#ifdef PS2_AUDIO_PATHS
-						if(!stream->Open(PS2StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
+#ifdef LEGACY_AUDIO_PATHS
+						if(!stream->Open(LegacyStreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
 #endif
 							stream->Open(StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000);
 
@@ -1917,8 +1937,8 @@ cSampleManager::StartStreamedFile(tTrack nFile, uint32 nPos, uint8 nStream)
 	
 	CStream *stream = aStream[nStream];
 
-#ifdef PS2_AUDIO_PATHS
-	if(!stream->Open(PS2StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
+#ifdef LEGACY_AUDIO_PATHS
+	if(!stream->Open(LegacyStreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
 #endif
 		stream->Open(StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000);
 	
@@ -2090,7 +2110,22 @@ cSampleManager::InitialiseSampleBanks(void)
 #endif
 	fclose(fpSampleDescHandle);
 	fpSampleDescHandle = NULL;
-	
+
+#ifndef OPUS_SFX
+	// A descriptor that runs past the data file - the usual result of
+	// pairing one mod's SDT with another's RAW - would make playback
+	// read past the loaded bank memory; mute those samples instead.
+	if (_nSampleDataEndOffset >= 0)
+	{
+		for ( uint32 i = 0; i < TOTAL_AUDIO_SAMPLES; i++ )
+		{
+			if ( m_aSamples[i].nOffset > (uint32)_nSampleDataEndOffset ||
+			     m_aSamples[i].nSize > (uint32)_nSampleDataEndOffset - m_aSamples[i].nOffset )
+				m_aSamples[i].nSize = 0;
+		}
+	}
+#endif
+
 	for ( uint32 i = 0; i < TOTAL_AUDIO_SAMPLES; i++ )
 	{
 #ifdef FIX_BUGS

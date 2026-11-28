@@ -178,11 +178,7 @@ RwObjectNameIdAssocation boatIds[] = {
 	{ "windscreen",		BOAT_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST },
 	{ "windscreen_hi_ok",		BOAT_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST },
 #else
-#ifdef GTA_PS2
-	{ "windscreen",		BOAT_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST },
-#else
 	{ "windscreen_hi_ok",		BOAT_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST },
-#endif
 #endif
 	{ "ped_frontseat",	BOAT_POS_FRONTSEAT,	VEHICLE_FLAG_POS | CLUMP_FLAG_NO_HIERID },
 	{ nil, 0, 0 }
@@ -1051,7 +1047,11 @@ CheckAtomicFrameCB(RpAtomic *atomic, void *data)
 		// the root than on a frame no traversal will ever reach.
 		RpAtomicSetFrame(atomic, check->root);
 	}else{
-		RwFrameRemoveChild(orphan);
+		// TopmostOrphan returns a frame with no parent by construction, and
+		// RwFrameRemoveChild dereferences the parent - calling it here was
+		// the swatvan crash (debug-13). RwFrameAddChild detaches safely.
+		if(RwFrameGetParent(orphan))
+			RwFrameRemoveChild(orphan);
 		RwFrameAddChild(check->root, orphan);
 		check->reparented++;
 	}
@@ -1075,8 +1075,14 @@ RepairFrameTree(RpClump *clump, const char *model)
 		static RwFrame *Reparent(RwFrame *frame, void *data){
 			RwFrame *root = (RwFrame*)data;
 			if(frame != root && RwFrameGetParent(frame) == nil){
-				RwFrameRemoveChild(frame);
-				RwFrameAddChild(root, frame);
+				// The walk reached this frame through root's child list, so
+				// it is already linked - only its parent pointer was lost.
+				// Restore the pointer directly: RwFrameRemoveChild would
+				// dereference the missing parent (the debug-13 swatvan
+				// crash), and RwFrameAddChild would link the frame a second
+				// time and cut off the siblings behind its first link.
+				((rw::Frame*)frame)->object.parent = root;
+				((rw::Frame*)frame)->root = ((rw::Frame*)root)->root;
 			}
 			RwFrameForAllChildren(frame, Reparent, data);
 			return frame;
@@ -1444,7 +1450,12 @@ CVehicleModelInfo::PreprocessSACarHierarchy(void)
 			if(!extra || m_numComps >= (int)(sizeof(m_comps)/sizeof(m_comps[0]))) continue;
 			CaptureComponentTransform(assoc.frame);
 			RpClumpRemoveAtomic(m_clump, extra);
-			RwFrameRemoveChild(assoc.frame);
+			// A broken DFF can leave this frame parentless; detaching is a
+			// no-op then, and the unguarded call would dereference the
+			// missing parent (same crash class as the frame-tree repair
+			// above).
+			if(RwFrameGetParent(assoc.frame))
+				RwFrameRemoveChild(assoc.frame);
 			SetVehicleComponentFlags(assoc.frame, desc[i].flags);
 			m_comps[m_numComps++] = extra;
 		}
@@ -1564,7 +1575,8 @@ CVehicleModelInfo::PreprocessHierarchy(bool saHierarchy)
 			}
 			CaptureComponentTransform(assoc.frame);
 			RpClumpRemoveAtomic(m_clump, atomic);
-			RwFrameRemoveChild(assoc.frame);
+			if(RwFrameGetParent(assoc.frame))
+				RwFrameRemoveChild(assoc.frame);
 			SetVehicleComponentFlags(assoc.frame, desc[i].flags);
 			m_comps[m_numComps++] = atomic;
 		}
@@ -1632,6 +1644,32 @@ CVehicleModelInfo::PreprocessHierarchy(bool saHierarchy)
 			hasOwnWheels, m_bSAWheelMesh, 0.5f*m_wheelScale, m_wheelScale);
 	}
 #endif
+	// Bikes never go through the SA car path above, so nothing ever
+	// measures their wheels: m_wheelScale stays whatever the IDE line
+	// claimed, and when that disagrees with the model's own wheel mesh
+	// the suspension lines end above the real tyre. The physics then
+	// rests on the line ends and the bike floats over the road on its
+	// rendered wheels, rider and all (debug-24). Measure the mesh the
+	// way CloneSAWheelMeshes does for cars and trust it over the IDE:
+	// every 0.5*m_wheelScale in the bike physics is the tyre radius.
+	if(m_nVehicleType == VEHICLE_TYPE_BIKE || m_nVehicleType == VEHICLE_TYPE_BMX){
+		for(int w = 0; w < 2; w++){
+			RwObjectIdAssociation wheelAssoc;
+			wheelAssoc.frame = nil;
+			wheelAssoc.id = w == 0 ? BIKE_WHEEL_FRONT : BIKE_WHEEL_REAR;
+			RwFrameForAllChildren(RpClumpGetFrame(m_clump), FindFrameFromIdCB, &wheelAssoc);
+			RwFrame *meshFrame = FindWheelMeshFrame(wheelAssoc.frame);
+			RpAtomic *wheelAtomic = meshFrame ? (RpAtomic*)GetFirstObject(meshFrame) : nil;
+			float radius = wheelAtomic ? GetWheelMeshRadius(wheelAtomic) : 0.0f;
+			if(radius > 0.001f){
+				REVC_LOG_INFO("Bike wheel: model %s radius %.3f wheelScale %.3f -> %.3f",
+					GetModelName(), radius, m_wheelScale, 2.0f*radius);
+				m_wheelScale = 2.0f*radius;
+				m_bSAWheelMesh = true;
+				break;
+			}
+		}
+	}
 	// Bikes, boats, planes and trains accept tuning parts too - a bike has a
 	// bonnet-less body but still takes rims and an exhaust - so the upgrade
 	// attach points are worked out for every vehicle type, not only for cars.
@@ -2284,11 +2322,6 @@ CVehicleModelInfo::SetDefaultEnvironmentMapCB(RpMaterial *material, void *data)
 		if(RpMatFXMaterialGetEnvMapTexture(material) == nil && gpFallbackEnvTexture)
 			RpMatFXMaterialSetEnvMapTexture(material, gpFallbackEnvTexture);
 		RpMatFXMaterialSetEffects(material, rpMATFXEFFECTENVMAP);
-#ifndef PS2_MATFX
-		float coef = RpMatFXMaterialGetEnvMapCoefficient(material);
-		coef *= 0.25f;	// Tone down a bit for PC
-		RpMatFXMaterialSetEnvMapCoefficient(material, coef);
-#endif
 	}
 	return material;
 }
@@ -2609,8 +2642,8 @@ CVehicleModelInfo::SetCurrentColours(uint8 c1, uint8 c2, uint8 c3, uint8 c4)
 // This fork reads the file through CFileMgr like the rest of its data tables
 // and logs, rather than asserts, on anything malformed: a single bad line must
 // not take the game down at startup.
-void
-CVehicleModelInfo::LoadVehicleUpgrades(void)
+static void
+ParseVehicleUpgrades(char *data)
 {
 	enum eCarModsSection
 	{
@@ -2620,25 +2653,30 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 		CAR_MODS_WHEEL
 	};
 
-	for(int32 i = 0; i < NUM_WHEELS; i++)
-		ms_numWheelUpgrades[i] = 0;
-	ms_linkedUpgrades.m_nLinksCount = 0;
-
-	CFileMgr::ChangeDir("\\DATA\\");
-	int fd = CFileMgr::OpenFile("CARMODS.DAT", "r");
-	CFileMgr::ChangeDir("\\");
-	if(fd <= 0){
-		REVC_LOG_WARNING("LoadVehicleUpgrades: DATA\\CARMODS.DAT not found, no tuning available");
-		return;
-	}
-
 	int32 section = CAR_MODS_NONE;
 	int32 numMods = 0;
 	int32 numWheels = 0;
 	int32 numLinks = 0;
 
-	char *line;
-	while((line = CFileLoader::LoadLine(fd)) != nil){
+	char *cursor = data;
+	while(*cursor != '\0'){
+		char *line = cursor;
+		while(*cursor != '\0' && *cursor != '\n')
+			cursor++;
+		if(*cursor == '\n'){
+			*cursor = '\0';
+			cursor++;
+		}
+		// The normalisation CFileLoader::LoadLine applies, with its
+		// 255-character line cap: commas and control characters become
+		// spaces and leading whitespace is skipped.
+		if(strlen(line) > 255)
+			line[255] = '\0';
+		for(int i = 0; line[i] != '\0'; i++)
+			if(line[i] < ' ' || line[i] == ',')
+				line[i] = ' ';
+		while(*line <= ' ' && *line != '\0')
+			line++;
 		if(line[0] == '\0')
 			continue;
 
@@ -2657,7 +2695,7 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 			continue;
 		}
 
-		// LoadLine already turned commas and control characters into spaces,
+		// Commas and control characters were turned into spaces above,
 		// so strtok is enough to walk the tokens of a line.
 		char *context = nil;
 		char *token = strtok_r(line, " \t", &context);
@@ -2688,7 +2726,7 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 			second->SetupVehicleUpgradeFlags(secondName);
 
 			if(id1 >= 0 && id2 >= 0 && id1 <= INT16_MAX && id2 <= INT16_MAX){
-				ms_linkedUpgrades.AddUpgradeLink((int16)id1, (int16)id2);
+				CVehicleModelInfo::ms_linkedUpgrades.AddUpgradeLink((int16)id1, (int16)id2);
 				numLinks++;
 			}
 			break;
@@ -2755,7 +2793,7 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 					continue;
 				}
 				part->SetupVehicleUpgradeFlags(wheelName);
-				AddWheelUpgrade(wheelSet, partId);
+				CVehicleModelInfo::AddWheelUpgrade(wheelSet, partId);
 				numWheels++;
 			}
 			break;
@@ -2766,9 +2804,46 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 		}
 	}
 
-	CFileMgr::CloseFile(fd);
 	REVC_LOG_INFO("LoadVehicleUpgrades: %d vehicle mod lists, %d wheel models, %d links",
 		numMods, numWheels, numLinks);
+}
+
+void
+CVehicleModelInfo::LoadVehicleUpgrades(void)
+{
+	for(int32 i = 0; i < NUM_WHEELS; i++)
+		ms_numWheelUpgrades[i] = 0;
+	ms_linkedUpgrades.m_nLinksCount = 0;
+
+#ifdef CUSTOM_MODELS
+	// The archive also carries this SA-format table as
+	// data/carmods-legacy.dat; its part names are the veh_mods IDE
+	// models. The BR numeric carmods.dat is applied later and only
+	// fills slots this table left empty, so the two complement
+	// each other rather than compete.
+	std::vector<uint8> archived;
+	if(CCustomModels::ReadCommonDataFile("data/carmods-legacy.dat", archived) && !archived.empty()){
+		archived.push_back('\0');
+		ParseVehicleUpgrades((char*)archived.data());
+		return;
+	}
+#endif
+
+	CFileMgr::ChangeDir("\\DATA\\");
+	int fd = CFileMgr::OpenFile("CARMODS.DAT", "r");
+	CFileMgr::ChangeDir("\\");
+	if(fd <= 0){
+		REVC_LOG_WARNING("LoadVehicleUpgrades: DATA\\CARMODS.DAT not found, no tuning available");
+		return;
+	}
+	std::vector<uint8> bytes;
+	char chunk[4096];
+	size_t n;
+	while((n = CFileMgr::Read(fd, chunk, (ssize_t)sizeof(chunk))) > 0)
+		bytes.insert(bytes.end(), chunk, chunk + n);
+	CFileMgr::CloseFile(fd);
+	bytes.push_back('\0');
+	ParseVehicleUpgrades((char*)bytes.data());
 }
 
 #ifdef SA_VEHICLE_MODELS

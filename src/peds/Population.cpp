@@ -4,6 +4,8 @@
 #include "General.h"
 #include "World.h"
 #include "Population.h"
+#include "PedIntelligence.h"
+#include "TaskComplexWander.h"
 #include "CopPed.h"
 #include "Wanted.h"
 #include "FileMgr.h"
@@ -187,9 +189,10 @@ static bool
 ParsePedGroupLine(char *line, int *nextPedGroup, char *modelName)
 {
 	int end;
-	// find end of line
+	// find end of line; a last line without a newline ends at its NUL, and
+	// scanning past it would walk the caller's stack buffer
 	for (end = 0; ; end++) {
-		if (line[end] == '\n')
+		if (line[end] == '\n' || line[end] == '\0')
 			break;
 		if (line[end] == ',' || line[end] == '\r')
 			line[end] = ' ';
@@ -262,6 +265,14 @@ CPopulation::LoadPedGroups()
 	int fd;
 	char line[1024];
 	int nextPedGroup = 0;
+
+	// Group slots start empty. GetModelInfo only writes the slot on a name
+	// match, so without this an unfilled or unknown name would keep the
+	// zero-initialised slot: model 0, the player, which every consumer
+	// downstream then takes for a real population member.
+	for(int g = 0; g < NUMPEDGROUPS; g++)
+		for(int s = 0; s < NUMMODELSPERPEDGROUP; s++)
+			ms_pPedGroups[g].models[s] = -1;
 	// char unused[16]; // non-existence of that in mobile kinda verifies that
 	char modelName[256];
 
@@ -281,8 +292,11 @@ CPopulation::LoadPedGroups()
 					line[len] = q[len];
 					len++;
 				}
+				// Consume the newline in the source, terminate the copy at
+				// the text: skipping a slot here left an uninitialised byte
+				// in the line and no terminator where the parser expects one.
 				if(q[len] == '\n')
-					len++;
+					q++;
 				line[len] = '\0';
 				q += len;
 				if(line[0] == '#' || line[0] == '\0')
@@ -500,6 +514,21 @@ CPopulation::PedCreationDistMultiplier()
 	return Clamp(vehSpeed - 0.1f + 1.0f, 1.0f, 1.5f);
 }
 
+// SA CPopulation::AddPed: an ambient ped's job is to wander. Cops wander
+// on the primary slot (their stand-still default stays underneath, ready
+// when the wander is displaced); everybody else wanders as their default
+// task, replacing the birth stand-still.
+static void
+SetPedWanderTask(CPed *ped, bool bCop)
+{
+	if(ped->GetIntelligence() == nil)
+		return;
+	if(bCop)
+		ped->GetIntelligence()->GetTaskManager().SetTask(CTaskComplexWander::GetWanderTaskByPedType(ped), TASK_PRIMARY_PRIMARY);
+	else
+		ped->GetIntelligence()->GetTaskManager().SetTask(CTaskComplexWander::GetWanderTaskByPedType(ped), TASK_PRIMARY_DEFAULT);
+}
+
 CPed*
 CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier)
 {
@@ -511,6 +540,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, false);
 			if (ms_bGivePedsWeapons) {
 				eWeaponType weapon;
 
@@ -543,6 +573,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, true);
 			return ped;
 		}
 		case PEDTYPE_GANG1:
@@ -559,6 +590,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, false);
 
 			eWeaponType weapon;
 			if (CGeneral::GetRandomNumberInRange(0, 100) >= 50)
@@ -576,6 +608,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 		    ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, false);
 			return ped;
 		}
 		case PEDTYPE_FIREMAN:
@@ -584,6 +617,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 		    ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, false);
 			return ped;
 		}
 		case PEDTYPE_CRIMINAL:
@@ -593,6 +627,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			SetPedWanderTask(ped, false);
 			return ped;
 		}
 		default:
@@ -967,9 +1002,11 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
 				preferredModel = ChooseCivilianOccupation(zoneInfo.pedGroup);
 				int i = 15;
 				for(; i >= 0; i--) {
-					CPedModelInfo* pedModel = (CPedModelInfo*)CModelInfo::GetModelInfo(preferredModel);
+					// Safe, not a bare cast: an empty group slot is -1 and the
+					// retry below then has to take the default model.
+					CPedModelInfo* pedModel = SafePedModelInfo(preferredModel);
 
-					if (pedModel->GetRwObject()) {
+					if (pedModel != nil && pedModel->GetRwObject()) {
 						if (!car->IsPassenger(preferredModel) && !car->IsDriver(preferredModel)) {
 							if (SafePedModelInfo(preferredModel) &&
 							   SafePedModelInfo(preferredModel)->m_carsCanDrive & (1 << carModel->m_vehicleClass))
@@ -1849,9 +1886,9 @@ CPopulation::PlaceMallPedsAsStationaryGroup(CVector const& coors, int32 group)
 						leaderPos = finalPos;
 
 					int pedModel = ChooseCivilianOccupation(group);
-					CPedModelInfo *pedModelInfo = (CPedModelInfo*)CModelInfo::GetModelInfo(pedModel);
+					CPedModelInfo *pedModelInfo = SafePedModelInfo(pedModel);
 
-					if (pedModelInfo->GetRwObject()) {
+					if (pedModelInfo != nil && pedModelInfo->GetRwObject()) {
 						CEntity* obstacles[6] = { nil, nil, nil, nil, nil, nil };
 						CPedPlacement::IsPositionClearForPed(finalPos, CModelInfo::GetColModel(pedModel)->boundingSphere.radius, ARRAY_SIZE(obstacles), obstacles);
 						bool foundObstacle = false;

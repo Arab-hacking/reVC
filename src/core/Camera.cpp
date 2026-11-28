@@ -32,7 +32,6 @@
 #include "SceneEdit.h"
 #include "Pools.h"
 #include "Debug.h"
-#include "GenericGameStorage.h"
 #include "Camera.h"
 
 enum
@@ -1315,7 +1314,7 @@ CCamera::CamControl(void)
 				   PlayerWeaponMode.Mode == CCam::MODE_CAMERA ||
 				   Cams[ActiveCam].GetWeaponFirstPersonOn()){
 					// First person weapon mode
-					if(PLAYER->GetPedState() == PED_SEEK_CAR){
+					if(PLAYER->EnteringCar()){
 						if(ReqMode == CCam::MODE_TOP_DOWN_PED || Cams[ActiveCam].GetWeaponFirstPersonOn())
 							ReqMode = PlayerWeaponMode.Mode;
 						else
@@ -1850,8 +1849,7 @@ CCamera::UpdateTargetEntity(void)
 		else{
 			pTargetEntity = FindPlayerPed();
 			// this keeps the camera on the player while entering cars
-			if(PLAYER->GetPedState() == PED_ENTER_CAR ||
-			   PLAYER->GetPedState() == PED_CARJACK ||
+			if(PLAYER->EnteringCar() ||
 			   PLAYER->GetPedState() == PED_OPEN_DOOR)
 				enteringCar = true;
 
@@ -1866,15 +1864,14 @@ CCamera::UpdateTargetEntity(void)
 				if(FindPlayerPed()->m_pMyVehicle->CanPedOpenLocks(PLAYER))
 					cantOpen = false;
 			}else if(FindPlayerPed()->m_carInObjective &&
-			         (FindPlayerPed()->GetPedState() == PED_ENTER_CAR ||
-			          FindPlayerPed()->GetPedState() == PED_CARJACK ||
+			         (FindPlayerPed()->EnteringCar() ||
 			          FindPlayerPed()->GetPedState() == PED_OPEN_DOOR)){
 				if(FindPlayerPed()->m_carInObjective->CanPedOpenLocks(FindPlayerPed()))
 					cantOpen = false;
 			}
 		}
 
-		if(PLAYER->GetPedState() == PED_ENTER_CAR && !cantOpen){
+		if(PLAYER->EnteringCar() && !cantOpen){
 			if(!enteringCar && CarZoomIndicator != CAM_ZOOM_1STPRS){
 				pTargetEntity = PLAYER->m_pMyVehicle;
 				if(PLAYER->m_pMyVehicle == nil)
@@ -1882,16 +1879,16 @@ CCamera::UpdateTargetEntity(void)
 			}
 		}
 
-		if((PLAYER->GetPedState() == PED_CARJACK || PLAYER->GetPedState() == PED_OPEN_DOOR) && !cantOpen){
+		if((PLAYER->EnteringCar() || PLAYER->GetPedState() == PED_OPEN_DOOR) && !cantOpen){
 			if(!enteringCar && CarZoomIndicator != CAM_ZOOM_1STPRS)
 				pTargetEntity = PLAYER->m_pMyVehicle;
 			if(PLAYER->m_pMyVehicle == nil)
 				pTargetEntity = PLAYER;
 		}
 
-		if(PLAYER->GetPedState() == PED_EXIT_CAR)
+		if(PLAYER->LeavingCar())
 			pTargetEntity = FindPlayerPed();
-		if(PLAYER->GetPedState() == PED_DRAGGED_FROM_CAR)
+		if(PLAYER->BeingDraggedOutOfCar())
 			pTargetEntity = FindPlayerPed();
 		if(pTargetEntity->IsVehicle() && CarZoomIndicator == CAM_ZOOM_1STPRS && FindPlayerPed()->GetPedState() == PED_ARRESTED)
 			pTargetEntity = FindPlayerPed();
@@ -1969,7 +1966,7 @@ CCamera::CamShake(float strength, float x, float y, float z)
 	}
 }
 
-// This seems to be CCamera::CamShake(float) on PS2
+// This seems to be the original CCamera::CamShake(float)
 void
 CamShakeNoPos(CCamera *cam, float strength)
 {
@@ -2210,13 +2207,12 @@ CCamera::Restore(void)
 		pTargetEntity = PLAYER;
 	}
 
-	if(PLAYER->GetPedState() == PED_ENTER_CAR ||
-	   PLAYER->GetPedState() == PED_CARJACK ||
+	if(PLAYER->EnteringCar() ||
 	   PLAYER->GetPedState() == PED_OPEN_DOOR){
 		m_iModeToGoTo = CCam::MODE_CAM_ON_A_STRING;
-		pTargetEntity = PLAYER->m_pSeekTarget;
+		pTargetEntity = PLAYER->m_carInObjective ? (CEntity*)PLAYER->m_carInObjective : (CEntity*)PLAYER;
 	}
-	if(PLAYER->GetPedState() == PED_EXIT_CAR){
+	if(PLAYER->LeavingCar()){
 		m_iModeToGoTo = CCam::MODE_FOLLOWPED;
 		pTargetEntity = PLAYER;
 	}
@@ -2259,13 +2255,12 @@ CCamera::RestoreWithJumpCut(void)
 		pTargetEntity = PLAYER;
 	}
 
-	if(PLAYER->GetPedState() == PED_ENTER_CAR ||
-	   PLAYER->GetPedState() == PED_CARJACK ||
+	if(PLAYER->EnteringCar() ||
 	   PLAYER->GetPedState() == PED_OPEN_DOOR){
 		m_iModeToGoTo = CCam::MODE_CAM_ON_A_STRING;
-		pTargetEntity = PLAYER->m_pSeekTarget;
+		pTargetEntity = PLAYER->m_carInObjective ? (CEntity*)PLAYER->m_carInObjective : (CEntity*)PLAYER;
 	}
-	if(PLAYER->GetPedState() == PED_EXIT_CAR){
+	if(PLAYER->LeavingCar()){
 		m_iModeToGoTo = CCam::MODE_FOLLOWPED;
 		pTargetEntity = PLAYER;
 	}
@@ -3487,7 +3482,11 @@ CCamera::LoadTrainCamNodes(char const *name)
 		m_arrTrainCamNode[i].m_fNearClip = 0.0f;
 	}
 
-	while(bufpos <= len){
+	// The token and node writes below trust the data file completely; a
+	// longer number than the token holds, more nodes than the array holds
+	// or a file that fills the read buffer exactly would each write or
+	// read out of bounds.
+	while(bufpos < len && m_uiNumberOfTrainCamNodes < MAX_NUM_OF_NODES){
 		c = buf[bufpos];
 		switch(c){
 		case '-':
@@ -3495,7 +3494,8 @@ CCamera::LoadTrainCamNodes(char const *name)
 		case '0': case '1': case '2': case '3': case '4':
 		case '5': case '6': case '7': case '8': case '9':
 //		case '10': case '11': case '12': case '13':	// ahem...
-			token[tokpos++] = c;
+			if(tokpos < (int)sizeof(token) - 1)
+				token[tokpos++] = c;
 			bufpos++;
 			break;
 
@@ -4115,17 +4115,12 @@ CCamera::CalculateDerivedValues(void)
 bool
 CCamera::IsPointVisible(const CVector &center, const CMatrix *mat)
 {
-#ifdef GTA_PS2
-	CVuVector c;
-	TransformPoint(c, *mat, center);
-#else
 	CVector c = center;
 	#ifdef FIX_BUGS
 		c = *mat * center;
 	#else
 		RwV3dTransformPoints(&c, &c, 1, (RwMatrix*)mat);
 	#endif
-#endif
 	if(c.y < CDraw::GetNearClipZ()) return false;
 	if(c.y > CDraw::GetFarClipZ()) return false;
 	if(c.x*m_vecFrustumNormals[0].x + c.y*m_vecFrustumNormals[0].y > 0.0f) return false;
@@ -4138,17 +4133,12 @@ CCamera::IsPointVisible(const CVector &center, const CMatrix *mat)
 bool
 CCamera::IsSphereVisible(const CVector &center, float radius, const CMatrix *mat)
 {
-#ifdef GTA_PS2
-	CVuVector c;
-	TransformPoint(c, *mat, center);
-#else
 	CVector c = center;
 	#ifdef FIX_BUGS
 		c = *mat * center;
 	#else
 		RwV3dTransformPoints(&c, &c, 1, (RwMatrix*)mat);
 	#endif
-#endif
 	if(c.y + radius < CDraw::GetNearClipZ()) return false;
 	if(c.y - radius > CDraw::GetFarClipZ()) return false;
 	if(c.x*m_vecFrustumNormals[0].x + c.y*m_vecFrustumNormals[0].y > radius) return false;
@@ -4169,16 +4159,12 @@ CCamera::IsBoxVisible(CVUVECTOR *box, const CMatrix *mat)
 {
 	int i;
 	int frustumTests[6] = { 0 };
-#ifdef GTA_PS2
-	TransformPoints(box, 8, *mat, box);
-#else
 	#ifdef FIX_BUGS
 		for (i = 0; i < 8; i++)
 			box[i] = *mat * box[i];
 	#else
 		RwV3dTransformPoints(box, box, 8, (RwMatrix*)mat);
 	#endif
-#endif
 
 	for(i = 0; i < 8; i++){
 		if(box[i].y < CDraw::GetNearClipZ()) frustumTests[0]++;

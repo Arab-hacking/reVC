@@ -38,7 +38,6 @@
 #include "Shadows.h"
 #include "Weather.h"
 #include "Coronas.h"
-#include "SaveBuf.h"
 #include "TxdStore.h"
 #include "RwHelper.h"
 
@@ -301,7 +300,10 @@ CVehicle::SetModelIndex(uint32 id)
 	CEntity::SetModelIndex(id);
 	m_aExtras[0] = CVehicleModelInfo::ms_compsUsed[0];
 	m_aExtras[1] = CVehicleModelInfo::ms_compsUsed[1];
-	m_nNumMaxPassengers = CVehicleModelInfo::GetMaximumNumberOfPassengersFromNumberOfDoors(id);
+	// The count comes from the model's door frames; pPassengers[] has 8
+	// slots and several seat loops trust the count, so cap it here.
+	m_nNumMaxPassengers = (uint8)Min((int32)CVehicleModelInfo::GetMaximumNumberOfPassengersFromNumberOfDoors(id),
+	                                 (int32)ARRAY_SIZE(pPassengers));
 
 	// The plate is per vehicle, the texture it is generated into belongs to the
 	// model, so a vehicle that is given a new model has to drop its own plate
@@ -1598,6 +1600,31 @@ CVehicle::CanPedJumpOutCar(void)
 	return CanPedJumpOutCar(nil);
 }
 
+// SA CVehicle::CanPedStepOutCar (0x6D1F30): the vehicle is slow and
+// steady enough for a ped to step out of it (rather than jump). A
+// vehicle on its side counts as steppable-out-of when it is not moving;
+// boats always do.
+bool
+CVehicle::CanPedStepOutCar(bool bIgnoreSpeedUpright) const
+{
+	const float fUpZ = GetMatrix().GetUp().z;
+	if (Abs(fUpZ) <= 0.1f) {
+		if (Abs(m_vecMoveSpeed.z) > 0.05f || m_vecMoveSpeed.Magnitude2D() > 0.01f || m_vecTurnSpeed.MagnitudeSqr() > 0.0004f)
+			return false;
+		return true;
+	}
+
+	if (IsBoat())
+		return true;
+
+	if (bIgnoreSpeedUpright)
+		return m_vecTurnSpeed.MagnitudeSqr() > 0.0004f;
+
+	return m_vecMoveSpeed.Magnitude2D() <= 0.01f
+		&& Abs(m_vecMoveSpeed.z) <= 0.05f
+		&& m_vecTurnSpeed.MagnitudeSqr() <= 0.0004f;
+}
+
 bool
 CVehicle::CanPedJumpOffBike(void)
 {
@@ -2197,133 +2224,6 @@ DestroyVehicleAndDriverAndPassengers(CVehicle* pVehicle)
 	delete pVehicle;
 }
 
-#ifdef COMPATIBLE_SAVES
-void
-CVehicle::Save(uint8*& buf)
-{
-	ZeroSaveBuf(buf, 4);
-	WriteSaveBuf(buf, GetRight().x);
-	WriteSaveBuf(buf, GetRight().y);
-	WriteSaveBuf(buf, GetRight().z);
-	ZeroSaveBuf(buf, 4);
-	WriteSaveBuf(buf, GetForward().x);
-	WriteSaveBuf(buf, GetForward().y);
-	WriteSaveBuf(buf, GetForward().z);
-	ZeroSaveBuf(buf, 4);
-	WriteSaveBuf(buf, GetUp().x);
-	WriteSaveBuf(buf, GetUp().y);
-	WriteSaveBuf(buf, GetUp().z);
-	ZeroSaveBuf(buf, 4);
-	WriteSaveBuf(buf, GetPosition().x);
-	WriteSaveBuf(buf, GetPosition().y);
-	WriteSaveBuf(buf, GetPosition().z);
-	ZeroSaveBuf(buf, 16);
-	SaveEntityFlags(buf);
-	ZeroSaveBuf(buf, 208);
-	AutoPilot.Save(buf);
-	WriteSaveBuf(buf, m_currentColour1);
-	WriteSaveBuf(buf, m_currentColour2);
-	ZeroSaveBuf(buf, 2);
-	WriteSaveBuf(buf, m_nAlarmState);
-	ZeroSaveBuf(buf, 42);
-	WriteSaveBuf(buf, m_nNumMaxPassengers);
-	ZeroSaveBuf(buf, 3);
-	WriteSaveBuf(buf, field_1D0[0]);
-	WriteSaveBuf(buf, field_1D0[1]);
-	WriteSaveBuf(buf, field_1D0[2]);
-	WriteSaveBuf(buf, field_1D0[3]);
-	ZeroSaveBuf(buf, 8);
-	WriteSaveBuf(buf, m_fSteerAngle);
-	WriteSaveBuf(buf, m_fGasPedal);
-	WriteSaveBuf(buf, m_fBrakePedal);
-	WriteSaveBuf(buf, VehicleCreatedBy);
-	uint8 flags = 0;
-	if (bIsLawEnforcer) flags |= BIT(0);
-	if (bIsLocked) flags |= BIT(3);
-	if (bEngineOn) flags |= BIT(4);
-	if (bIsHandbrakeOn) flags |= BIT(5);
-	if (bLightsOn) flags |= BIT(6);
-	if (bFreebies) flags |= BIT(7);
-	WriteSaveBuf(buf, flags);
-	ZeroSaveBuf(buf, 10);
-	WriteSaveBuf(buf, m_fHealth);
-	WriteSaveBuf(buf, m_nCurrentGear);
-	ZeroSaveBuf(buf, 3);
-	WriteSaveBuf(buf, m_fChangeGearTime);
-	ZeroSaveBuf(buf, 12);
-	WriteSaveBuf(buf, m_nTimeOfDeath);
-	ZeroSaveBuf(buf, 2);
-	WriteSaveBuf(buf, m_nBombTimer);
-	ZeroSaveBuf(buf, 12);
-	WriteSaveBuf(buf, m_nDoorLock);
-	ZeroSaveBuf(buf, 108);
-}
-
-void
-CVehicle::Load(uint8*& buf)
-{
-	CMatrix tmp;
-	SkipSaveBuf(buf, 4);
-	ReadSaveBuf(&tmp.GetRight().x, buf);
-	ReadSaveBuf(&tmp.GetRight().y, buf);
-	ReadSaveBuf(&tmp.GetRight().z, buf);
-	SkipSaveBuf(buf, 4);
-	ReadSaveBuf(&tmp.GetForward().x, buf);
-	ReadSaveBuf(&tmp.GetForward().y, buf);
-	ReadSaveBuf(&tmp.GetForward().z, buf);
-	SkipSaveBuf(buf, 4);
-	ReadSaveBuf(&tmp.GetUp().x, buf);
-	ReadSaveBuf(&tmp.GetUp().y, buf);
-	ReadSaveBuf(&tmp.GetUp().z, buf);
-	SkipSaveBuf(buf, 4);
-	ReadSaveBuf(&tmp.GetPosition().x, buf);
-	ReadSaveBuf(&tmp.GetPosition().y, buf);
-	ReadSaveBuf(&tmp.GetPosition().z, buf);
-	m_matrix = tmp;
-	SkipSaveBuf(buf, 16);
-	LoadEntityFlags(buf);
-	SkipSaveBuf(buf, 208);
-	AutoPilot.Load(buf);
-	ReadSaveBuf(&m_currentColour1, buf);
-	ReadSaveBuf(&m_currentColour2, buf);
-	SkipSaveBuf(buf, 2);
-	ReadSaveBuf(&m_nAlarmState, buf);
-	SkipSaveBuf(buf, 42);
-	ReadSaveBuf(&m_nNumMaxPassengers, buf);
-	SkipSaveBuf(buf, 3);
-	ReadSaveBuf(&field_1D0[0], buf);
-	ReadSaveBuf(&field_1D0[1], buf);
-	ReadSaveBuf(&field_1D0[2], buf);
-	ReadSaveBuf(&field_1D0[3], buf);
-	SkipSaveBuf(buf, 8);
-	ReadSaveBuf(&m_fSteerAngle, buf);
-	ReadSaveBuf(&m_fGasPedal, buf);
-	ReadSaveBuf(&m_fBrakePedal, buf);
-	ReadSaveBuf(&VehicleCreatedBy, buf);
-	uint8 flags;
-	ReadSaveBuf(&flags, buf);
-	bIsLawEnforcer = !!(flags & BIT(0));
-	bIsLocked = !!(flags & BIT(3));
-	bEngineOn = !!(flags & BIT(4));
-	bIsHandbrakeOn = !!(flags & BIT(5));
-	bLightsOn = !!(flags & BIT(6));
-	bFreebies = !!(flags & BIT(7));
-	SkipSaveBuf(buf, 10);
-	ReadSaveBuf(&m_fHealth, buf);
-	ReadSaveBuf(&m_nCurrentGear, buf);
-	SkipSaveBuf(buf, 3);
-	ReadSaveBuf(&m_fChangeGearTime, buf);
-	m_fTransmissionInertiaRatio = 0.0f;
-	m_fTransmissionInertiaSmoothing = 0.0f;
-	SkipSaveBuf(buf, 12);
-	ReadSaveBuf(&m_nTimeOfDeath, buf);
-	SkipSaveBuf(buf, 2);
-	ReadSaveBuf(&m_nBombTimer, buf);
-	SkipSaveBuf(buf, 12);
-	ReadSaveBuf(&m_nDoorLock, buf);
-	SkipSaveBuf(buf, 108);
-}
-#endif
 
 // SA CVehicle::GetDummyPositionObjSpace (0x6E1970), verbatim: the dummy
 // position in model space, straight out of the model's dummy table.

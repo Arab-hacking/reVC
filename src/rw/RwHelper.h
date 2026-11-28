@@ -2,7 +2,7 @@
 #define __GTA_RWHELPER_H__
 
 extern bool bDebugRenderGroups;
-extern bool gPS2alphaTest;
+extern bool gAlphaTestEmu;
 extern bool gBackfaceCulling;
 
 void OpenCharsetSafe();
@@ -22,7 +22,6 @@ bool IsClumpSkinned(RpClump *clump);
 RpHAnimHierarchy *GetAnimHierarchyFromSkinClump(RpClump *clump);	// get from atomic
 RpHAnimHierarchy *GetAnimHierarchyFromClump(RpClump *clump);	// get from frame
 void SkinGetBonePositionsToTable(RpClump *clump, RwV3d *boneTable);
-RpHAnimAnimation *HAnimAnimationCreateForHierarchy(RpHAnimHierarchy *hier);
 RpAtomic *AtomicRemoveAnimFromSkinCB(RpAtomic *atomic, void *data);
 void RenderSkeleton(RpHAnimHierarchy *hier);
 

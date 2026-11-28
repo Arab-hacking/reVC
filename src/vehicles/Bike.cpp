@@ -1,4 +1,5 @@
 #include "common.h"
+#include "Quaternion.h"
 #include "General.h"
 #include "Pad.h"
 #include "DMAudio.h"
@@ -30,20 +31,15 @@
 #include "RpAnimBlend.h"
 #include "AnimBlendAssociation.h"
 #include "Ped.h"
+#include "PedIntelligence.h"
+#include "TaskSimpleCarSetPedOut.h"
 #include "PlayerPed.h"
 #include "DamageManager.h"
 #include "Vehicle.h"
 #include "Automobile.h"
 #include "Bike.h"
 #include "Debug.h"
-#include "SaveBuf.h"
 
-const uint32 CBike::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1260;
-#else
-	sizeof(CBoat);
-#endif
 
 
 // TODO: maybe put this somewhere else
@@ -67,22 +63,54 @@ CBike::CBike(int32 id, uint8 CreatedBy)
 {
 	int i;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(id);
-	switch(id){
-	case MI_ANGEL:
-	case MI_FREEWAY:
-		m_bikeAnimType = ASSOCGRP_HARLEYBIKEANIMS;
-		break;
-	case MI_PIZZABOY:
-	case MI_FAGGIO:
-		m_bikeAnimType = ASSOCGRP_VESPABIKEANIMS;
-		break;
-	case MI_PCJ600:
-		m_bikeAnimType = ASSOCGRP_STDBIKEANIMS;
-		break;
-	case MI_SANCHEZ:
-		m_bikeAnimType = ASSOCGRP_DIRTBIKEANIMS;
-		break;
-	default: assert(0 && "invalid bike model ID");
+	// The rider animation group comes from the anim file the model was loaded
+	// with (as in SA CBike), not from a fixed list of stock model ids: custom
+	// and archive bikes carry ids the stock game never knew, and asserting on
+	// them made traffic spawning them abort the game (debug-11).
+	m_bikeAnimType = ANIM_GROUP_BIKES;
+	if(mi){
+		int32 animFileIndex = mi->GetAnimFileIndex();
+		REVC_LOG_INFO("Bike anim: model=%d animFileIndex=%d block=%s group=%d", id, animFileIndex,
+			animFileIndex >= 0 ? CAnimManager::GetAnimBlocks()[animFileIndex].Name : "<none>",
+			animFileIndex >= 0 ? (int32)CAnimManager::GetAnimBlocks()[animFileIndex].GroupId : -1);
+		// Where the rider ends up is read from the model's ped_frontseat
+		// node; an archive model whose clump does not name one leaves
+		// this at the vehicle pivot, and the rider sits inside the
+		// engine instead of on the saddle (debug-23).
+		REVC_LOG_INFO("Bike seat: model=%d front=(%.3f, %.3f, %.3f) back=(%.3f, %.3f, %.3f)", id,
+			mi->GetFrontSeatPosn().x, mi->GetFrontSeatPosn().y, mi->GetFrontSeatPosn().z,
+			mi->m_positions[CAR_POS_BACKSEAT].x, mi->m_positions[CAR_POS_BACKSEAT].y, mi->m_positions[CAR_POS_BACKSEAT].z);
+		if(animFileIndex >= 0){
+			// SA CBike (0x6BF430): the ride anim group is the group of the
+			// model's own anim file, clamped to BIKES..WAYFARER; anything
+			// outside that range falls back to BIKES. (The BMX range is
+			// claimed by CBmx the same way.)
+			AssocGroupId animGroup = CAnimManager::GetAnimBlocks()[animFileIndex].GroupId;
+			if(animGroup >= ANIM_GROUP_BIKES && animGroup <= ANIM_GROUP_WAYFARER)
+				m_bikeAnimType = animGroup;
+		}
+		if(m_bikeAnimType == ANIM_GROUP_BIKES){
+			// stock ids whose IDE anim file does not name a bike block keep the
+			// group the original game chose for them
+			switch(id){
+			case MI_ANGEL:
+			case MI_FREEWAY:
+				m_bikeAnimType = ANIM_GROUP_HARLEYBIKEANIMS;
+				break;
+			case MI_PIZZABOY:
+			case MI_FAGGIO:
+				m_bikeAnimType = ANIM_GROUP_VESPABIKEANIMS;
+				break;
+			case MI_PCJ600:
+				m_bikeAnimType = ANIM_GROUP_STDBIKEANIMS;
+				break;
+			case MI_SANCHEZ:
+				m_bikeAnimType = ANIM_GROUP_DIRTBIKEANIMS;
+				break;
+			default:
+				break;
+			}
+		}
 	}
 	m_nVehicleType = VEHICLE_TYPE_BIKE;
 m_nVehicleSubType = VEHICLE_TYPE_BIKE;
@@ -171,6 +199,10 @@ m_nVehicleSubType = VEHICLE_TYPE_BIKE;
 	colModel->lines[0].p0.z = FAKESUSPENSION;
 
 	SetupSuspensionLines();
+	REVC_LOG_INFO("Bike suspension: model=%d wheelScale=%.3f ownMesh=%d baseZ=(%.3f, %.3f) heightAboveRoad=%.3f colMinZ=%.3f",
+		id, mi->m_wheelScale, (int)mi->HasOwnWheelMeshes(),
+		m_aWheelBasePosition[BIKEWHEEL_FRONT], m_aWheelBasePosition[BIKEWHEEL_REAR],
+		m_fHeightAboveRoad, colModel->boundingBox.min.z);
 
 	AutoPilot.m_nCarMission = MISSION_NONE;
 	AutoPilot.m_nTempAction = TEMPACT_NONE;
@@ -241,7 +273,7 @@ CBike::ProcessControl(void)
 	case STATUS_PLAYER:
 		bBalancedByRider = true;
 		bIsBeingPickedUp = false;
-		if(FindPlayerPed()->GetPedState() != PED_EXIT_CAR && FindPlayerPed()->GetPedState() != PED_DRAGGED_FROM_CAR){
+		if(!FindPlayerPed()->LeavingCar() && !FindPlayerPed()->BeingDraggedOutOfCar()){
 			ProcessControlInputs(0);
 
 			if(m_fLeanInput < 0.0f){
@@ -574,8 +606,8 @@ CBike::ProcessControl(void)
 		float savedAirResistance = m_fAirResistance;
 		if(GetStatus() == STATUS_PLAYER && pDriver){
 			CAnimBlendAssociation *assoc = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_FWD);
-			if(assoc && assoc->blendAmount > 0.5f &&
-			   assoc->currentTime > 0.06f && assoc->currentTime < 0.14f){
+			if(assoc && assoc->m_BlendAmount > 0.5f &&
+			   assoc->m_CurrentTime > 0.06f && assoc->m_CurrentTime < 0.14f){
 				m_fAirResistance *= 0.6f;
 				if(m_fGasPedal > 0.5f && DotProduct(m_vecMoveSpeed, GetForward()) > 0.25f){
 					ApplyMoveForce(0.2f*m_fMass*GRAVITY*CTimer::GetTimeStep()*GetForward());
@@ -1031,7 +1063,7 @@ CBike::ProcessControl(void)
 		if(pDriver){
 			CAnimBlendAssociation *assoc = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_STILL);
 			if(assoc)
-				idleAngle = DEGTORAD(10.0f) * assoc->blendAmount;
+				idleAngle = DEGTORAD(10.0f) * assoc->m_BlendAmount;
 		}
 		if(bBalancedByRider || bIsBeingPickedUp){
 			m_vecAvgSurfaceRight = CrossProduct(GetForward(), m_vecAvgSurfaceNormal);
@@ -1877,36 +1909,36 @@ CBike::DoDriveByShootings(void)
 		if(lookingLeft){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYRHS);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYFT);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYLHS);
-			if(anim == nil || anim->blendDelta < 0.0f)
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
 				anim = CAnimManager::AddAnimation(pDriver->GetClump(), m_bikeAnimType, ANIM_ID_BIKE_DRIVEBYLHS);
 		}else if(lookingRight){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYLHS);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYFT);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYRHS);
-			if(anim == nil || anim->blendDelta < 0.0f)
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
 				anim = CAnimManager::AddAnimation(pDriver->GetClump(), m_bikeAnimType, ANIM_ID_BIKE_DRIVEBYRHS);
 		}else{
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYRHS);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYLHS);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYFT);
-			if(anim == nil || anim->blendDelta < 0.0f)
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
 				anim = CAnimManager::AddAnimation(pDriver->GetClump(), m_bikeAnimType, ANIM_ID_BIKE_DRIVEBYFT);
 		}
 
-		if (!anim || !anim->IsRunning()) {
+		if (!anim || !anim->IsPlaying()) {
 			if (CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer) {
 				weapon->FireFromCar(this, lookingLeft, lookingRight);
 				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
@@ -1916,13 +1948,13 @@ CBike::DoDriveByShootings(void)
 		weapon->Reload();
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYLHS);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYRHS);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_ID_BIKE_DRIVEBYFT);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 	}
 }
 
@@ -2445,16 +2477,21 @@ CBike::KnockOffRider(eWeaponType weapon, uint8 direction, CPed *ped, bool bGetBa
 
 	if(ped->IsPed()){
 		CAnimBlendAssociation *assoc;
-		for(assoc = RpAnimBlendClumpGetFirstAssociation(ped->GetClump(), ASSOC_DRIVING);
+		for(assoc = RpAnimBlendClumpGetFirstAssociation(ped->GetClump(), ANIMATION_IS_SYNCRONISED);
 		    assoc;
 		    assoc = RpAnimBlendGetNextAssociation(assoc))
-			assoc->flags |= ASSOC_DELETEFADEDOUT;
+			assoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 	}
 
 	ped->SetPedState(PED_IDLE);
 	CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_ID_IDLE, 100.0f);
 	ped->m_vehDoor = CAR_DOOR_LF;
-	CPed::PedSetOutCarCB(nil, ped);
+	// The set-out task frees the seat; it has to know the ped was
+	// thrown off, or it would stand him up out of the fall SetFall
+	// is about to put him in.
+	CTaskSimpleCarSetPedOut *setPedOut = new CTaskSimpleCarSetPedOut(this, ped->m_vehDoor, true);
+	setPedOut->m_bKnockedOffBike = true;
+	ped->GetIntelligence()->AddTaskPrimaryMaybeInGroup(setPedOut, true);
 	ped->SetMoveState(PEDMOVE_STILL);
 	if(GetUp().z < 0.0f)
 		ped->SetHeading(CGeneral::LimitRadianAngle(GetForward().Heading() + PI));
@@ -2573,7 +2610,7 @@ CBike::KnockOffRider(eWeaponType weapon, uint8 direction, CPed *ped, bool bGetBa
 		ped->bIsInTheAir = true;
 		ped->bIsInWater = true;
 		ped->bTouchingWater = true;
-		CAnimManager::BlendAnimation(ped->GetClump(), ASSOCGRP_DEFAULT, ANIM_ID_FALL_FALL, 4.0f);
+		CAnimManager::BlendAnimation(ped->GetClump(), ANIM_GROUP_DEFAULT, ANIM_ID_FALL_FALL, 4.0f);
 	}else if(weapon != WEAPONTYPE_UNARMED){
 		if(ped->m_fHealth > 0.0f)
 			ped->SetFall(1000, anim, 0);
@@ -2608,7 +2645,13 @@ CBike::KnockOffRider(eWeaponType weapon, uint8 direction, CPed *ped, bool bGetBa
 		if(CWorld::TestSphereAgainstWorld(ped->GetPosition()+CVector(0.0f, 0.0, 1.3f), 0.6f, nil, true, false, false, false, false, false) == nil)
 			ped->GetMatrix().Translate(CVector(0.0f, 0.0f, 0.5f));
 	}
-	ped->m_pMyVehicle = nil;
+	// m_pMyVehicle is deliberately left pointing at the bike: the
+	// set-out task queued above clears it (and the seat) when it
+	// runs. Stock VC unlinked the ped synchronously through
+	// PedSetOutCarCB and only then dropped the pointer; dropping it
+	// here, with the unlink deferred to the task, made the task see
+	// a ped who was "not in a vehicle" and leave him registered as
+	// this bike's driver for good.
 }
 
 void
@@ -2802,18 +2845,3 @@ CBike::ReduceHornCounter(void)
 		m_nCarHornTimer--;
 }
 
-#ifdef COMPATIBLE_SAVES
-void
-CBike::Save(uint8*& buf)
-{
-	CVehicle::Save(buf);
-	ZeroSaveBuf(buf, 1260 - 672);
-}
-
-void
-CBike::Load(uint8*& buf)
-{
-	CVehicle::Load(buf);
-	SkipSaveBuf(buf, 1260 - 672);
-}
-#endif

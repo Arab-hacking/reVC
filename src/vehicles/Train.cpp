@@ -419,7 +419,9 @@ CTrain::ReadAndInterpretTrackFile(const char *filename, int32 trackId)
 			cursor++;
 	}
 
-	if(numNodes <= 0)
+	// The count is the file's first line; the buffer holds at most a few
+	// thousand node lines, so anything larger is not a track file.
+	if(numNodes <= 0 || numNodes > 65536)
 		return;
 
 	pTrackNodes[trackId] = new CTrainNode[numNodes];
@@ -481,6 +483,13 @@ CTrain::FindCoorsFromPositionOnTrack(float railDistance, int32 trackId, CVector 
 	const CTrainNode *nodes = pTrackNodes[trackId];
 	const int32 numNodes = NumTrackNodes[trackId];
 	const float totalLength = TotalTrackLength[trackId];
+
+	// A track whose nodes all sit on one spot (a truncated or degenerate
+	// file) has no length to wrap into; the loops below would never move.
+	if(!(totalLength > 0.0f)){
+		*outCoors = nodes[0].GetPosn();
+		return;
+	}
 
 	// Wrap into [0, totalLength).
 	while(railDistance < 0.0f)

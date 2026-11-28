@@ -966,7 +966,9 @@ CPlane::LoadPath(char const *filename, int32 &numNodes, float &totalLength, bool
 		bp++;
 	gString[lp] = '\0';
 	numNodes = 0;
-	if(sscanf(gString, "%d", &numNodes) != 1 || numNodes <= 0){
+	// The count is the file's first line; the buffer holds at most a few
+	// thousand node lines, so anything larger is not a path file.
+	if(sscanf(gString, "%d", &numNodes) != 1 || numNodes <= 0 || numNodes > 65536){
 		numNodes = 0;
 		totalLength = 0.0f;
 		return nil;
@@ -992,6 +994,17 @@ CPlane::LoadPath(char const *filename, int32 &numNodes, float &totalLength, bool
 		if(!loop && i == numNodes-1)
 			l = 0.0f;
 		totalLength += l;
+	}
+
+	// A path whose points all coincide has no length: every follower
+	// divides by a segment length or searches segments by distance, so
+	// it would spin or go NaN. Answer as if the file were missing, which
+	// the callers already handle.
+	if(!(totalLength > 0.0f)){
+		delete[] nodes;
+		numNodes = 0;
+		totalLength = 0.0f;
+		return nil;
 	}
 
 	return nodes;
@@ -1201,14 +1214,4 @@ bool CPlane::HasCesnaLanded(void) { return CesnaMissionStatus == CESNA_STATUS_LA
 bool CPlane::HasCesnaBeenDestroyed(void) { return CesnaMissionStatus == CESNA_STATUS_DESTROYED; }
 bool CPlane::HasDropOffCesnaBeenShotDown(void) { return DropOffCesnaMissionStatus == CESNA_STATUS_DESTROYED; }
 
-void
-CPlane::Load(void)
-{
-	RemoveTemporaryPlanes();
-}
 
-void
-CPlane::Save(void)
-{
-	RemoveTemporaryPlanes();
-}

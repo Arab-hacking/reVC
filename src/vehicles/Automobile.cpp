@@ -46,6 +46,8 @@
 #include "RpAnimBlend.h"
 #include "AnimBlendAssociation.h"
 #include "Ped.h"
+#include "PedIntelligence.h"
+#include "TaskSimpleCarSetPedOut.h"
 #include "PlayerPed.h"
 #include "Object.h"
 #include "Automobile.h"
@@ -53,7 +55,6 @@
 #include "VehicleNodeAtomic.h"
 #include "Bike.h"
 #include "Wanted.h"
-#include "SaveBuf.h"
 
 #if defined ANDROID
 int16 g_usLastProcessedModelIndexAutomobile = 0;
@@ -73,12 +74,6 @@ RwObject *GetCurrentAtomicObjectCB(RwObject *object, void *data);
 
 bool CAutomobile::m_sAllTaxiLights;
 
-const uint32 CAutomobile::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1500;
-#else
-	sizeof(CAutomobile);
-#endif
 
 CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
  : CVehicle(CreatedBy)
@@ -134,15 +129,15 @@ m_nVehicleSubType = VEHICLE_TYPE_AUTOMOBILE;
 	// a big car reaches further. Everything else is the standard saloon.
 	if(mi){
 		if(bIsBus)
-			mi->m_animGroup = ASSOCGRP_BUSCARANIMS;
+			mi->m_animGroup = ANIM_GROUP_BUSCARANIMS;
 		else if(bIsVan)
-			mi->m_animGroup = ASSOCGRP_VANCARANIMS;
+			mi->m_animGroup = ANIM_GROUP_VANCARANIMS;
 		else if(bLowVehicle)
-			mi->m_animGroup = ASSOCGRP_LOWCARAMIMS;
+			mi->m_animGroup = ANIM_GROUP_LOWCARAMIMS;
 		else if(bIsBig)
-			mi->m_animGroup = ASSOCGRP_TRKCARANIMS;
+			mi->m_animGroup = ANIM_GROUP_TRKCARANIMS;
 		else
-			mi->m_animGroup = ASSOCGRP_STDCARAMIMS;
+			mi->m_animGroup = ANIM_GROUP_STDCARAMIMS;
 	}
 
 	// SA CAutomobile::SetupModelNodes (0x6B0C70..0x6B0E4B), verbatim. Every door
@@ -471,7 +466,7 @@ CAutomobile::ProcessControl(void)
 		// fall through
 	case STATUS_PLAYER:
 		if(playerRemote ||
-		   pDriver && pDriver->GetPedState() != PED_EXIT_CAR && pDriver->GetPedState() != PED_DRAGGED_FROM_CAR && pDriver->GetPedState() != PED_ARRESTED){
+		   pDriver && !pDriver->LeavingCar() && !pDriver->BeingDraggedOutOfCar() && pDriver->GetPedState() != PED_ARRESTED){
 			// process control input if controlled by player
 			if(playerRemote || pDriver->m_nPedType == PEDTYPE_PLAYER1)
 				ProcessControlInputs(0);
@@ -525,8 +520,8 @@ CAutomobile::ProcessControl(void)
 			}
 		}else if(pDriver && pDriver->IsPlayer() &&
 		         (pDriver->GetPedState() == PED_ARRESTED ||
-		          pDriver->GetPedState() == PED_DRAGGED_FROM_CAR ||
-		          (pDriver->GetPedState() == PED_EXIT_CAR || pDriver->m_objective == OBJECTIVE_LEAVE_CAR) && !CanPedJumpOutCar())){
+		          pDriver->BeingDraggedOutOfCar() ||
+		          (pDriver->LeavingCar() || pDriver->m_objective == OBJECTIVE_LEAVE_CAR) && !CanPedJumpOutCar())){
 			bIsHandbrakeOn = true;
 			m_fBrakePedal = 1.0f;
 			m_fGasPedal = 0.0f;
@@ -615,8 +610,8 @@ CAutomobile::ProcessControl(void)
 		if(m_vecMoveSpeed.MagnitudeSqr() < SQR(0.1f) ||
 		   (pDriver && pDriver->IsPlayer() &&
 		    (pDriver->GetPedState() == PED_ARRESTED ||
-		     pDriver->GetPedState() == PED_DRAGGED_FROM_CAR ||
-		     (pDriver->GetPedState() == PED_EXIT_CAR || pDriver->m_objective == OBJECTIVE_LEAVE_CAR) && !CanPedJumpOutCar()))){
+		     pDriver->BeingDraggedOutOfCar() ||
+		     (pDriver->LeavingCar() || pDriver->m_objective == OBJECTIVE_LEAVE_CAR) && !CanPedJumpOutCar()))){
 			bIsHandbrakeOn = true;
 			m_fBrakePedal = 1.0f;
 			m_fGasPedal = 0.0f;
@@ -2799,8 +2794,8 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 	float speed = DotProduct(m_vecMoveSpeed, GetForward());
 
 	if(!CPad::GetPad(pad)->GetExitVehicle() ||
-	   pDriver && pDriver->m_pVehicleAnim && (pDriver->m_pVehicleAnim->animId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS ||
-	                                          pDriver->m_pVehicleAnim->animId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS))
+	   pDriver && pDriver->m_pVehicleAnim && (pDriver->m_pVehicleAnim->m_AnimId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS ||
+	                                          pDriver->m_pVehicleAnim->m_AnimId == ANIM_ID_DEFAULT_CAR_ROLLOUT_LHS))
 		bIsHandbrakeOn = !!CPad::GetPad(pad)->GetHandBrake();
 	else
 		bIsHandbrakeOn = true;
@@ -3592,20 +3587,20 @@ CAutomobile::DoDriveByShootings(void)
 		if(lookingLeft){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), rightAnim);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), leftAnim);
-			if(anim == nil || anim->blendDelta < 0.0f)
-				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ASSOCGRP_DEFAULT, leftAnim);
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
+				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ANIM_GROUP_DEFAULT, leftAnim);
 		}else if(pDriver->m_pMyVehicle->pPassengers[0] == nil || TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_1STPERSON){
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), leftAnim);
 			if(anim)
-				anim->blendDelta = -1000.0f;
+				anim->m_BlendDelta = -1000.0f;
 			anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), rightAnim);
-			if(anim == nil || anim->blendDelta < 0.0f)
-				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ASSOCGRP_DEFAULT, rightAnim);
+			if(anim == nil || anim->m_BlendDelta < 0.0f)
+				anim = CAnimManager::AddAnimation(pDriver->GetClump(), ANIM_GROUP_DEFAULT, rightAnim);
 		}
 
-		if (!anim || !anim->IsRunning()) {
+		if (!anim || !anim->IsPlaying()) {
 			if (CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer) {
 				weapon->FireFromCar(this, lookingLeft, true);
 				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
@@ -3615,10 +3610,10 @@ CAutomobile::DoDriveByShootings(void)
 		weapon->Reload();
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), leftAnim);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), rightAnim);
 		if(anim)
-			anim->blendDelta = -1000.0f;
+			anim->m_BlendDelta = -1000.0f;
 	}
 
 	// TODO: what is this?
@@ -4309,45 +4304,16 @@ CAutomobile::OpenDoor(int32 component, eDoors door, float openRatio)
 	mat.UpdateRW();
 }
 
-inline void ProcessDoorOpenAnimation(CAutomobile *car, uint32 component, eDoors door, float time, float start, float end)
-{
-	if(time > start && time < end){
-		float ratio = (time - start)/(end - start);
-		if(car->Doors[door].GetAngleOpenRatio() < ratio)
-			car->OpenDoor(component, door, ratio);
-	}else if(time > end){
-		car->OpenDoor(component, door, 1.0f);
-	}
-}
-
-inline void ProcessDoorCloseAnimation(CAutomobile *car, uint32 component, eDoors door, float time, float start, float end)
-{
-	if(time > start && time < end){
-		float ratio = 1.0f - (time - start)/(end - start);
-		if(car->Doors[door].GetAngleOpenRatio() > ratio)
-			car->OpenDoor(component, door, ratio);
-	}else if(time > end){
-		car->OpenDoor(component, door, 0.0f);
-	}
-}
-
-inline void ProcessDoorOpenCloseAnimation(CAutomobile *car, uint32 component, eDoors door, float time, float start, float mid, float end)
-{
-	if(time > start && time < mid){
-		// open
-		float ratio = (time - start)/(mid - start);
-		if(car->Doors[door].GetAngleOpenRatio() < ratio)
-			car->OpenDoor(component, door, ratio);
-	}else if(time > mid && time < end){
-		// close
-		float ratio = 1.0f - (time - mid)/(end - mid);
-		if(car->Doors[door].GetAngleOpenRatio() > ratio)
-			car->OpenDoor(component, door, ratio);
-	}else if(time > end){
-		car->OpenDoor(component, door, 0.0f);
-	}
-}
-
+// The door swing system, ported from SA CVehicle::ProcessOpenDoor
+// (0x6D56C0). The ped-side caller hands over the door node, the animation
+// being played and how far into it the ped is; the door's open ratio is a
+// pure function of that, driven by the vehicle animation group's in/out
+// timings (the handling.cfg `^` line). Opening only ever opens further and
+// closing only ever closes further within a clip, so a clip that is
+// re-entered or blended does not snap the door backwards. The jacked,
+// fall-out, pull-out, roll-out and roll-door clips have no timings in the
+// table: SA drives them from fixed windows and, for the last three, only
+// on the vehicle groups that have a door worth rolling.
 void
 CAutomobile::ProcessOpenDoor(uint32 component, uint32 anim, float time)
 {
@@ -4359,67 +4325,181 @@ CAutomobile::ProcessOpenDoor(uint32 component, uint32 anim, float time)
 	case CAR_DOOR_LF: door = DOOR_FRONT_LEFT; break;
 	case CAR_DOOR_LR: door = DOOR_REAR_LEFT; break;
 	default:
-		// Not a car door node: the assert only fires in a debug build, and the
-		// release build would carry an uninitialised `door` into Doors[] below.
-		assert(0);
+		// Not a car door node. The assert this used to hit killed the
+		// game when a task arrived with a door it had computed for a
+		// vehicle the ped was not sitting in (debug-24); a bad door
+		// is a data problem, not a fatal one, so say so and skip the
+		// swing instead of carrying an uninitialised `door` onwards.
+		REVC_LOG_WARNING("ProcessOpenDoor: component %u is not a door node (anim=%u, model=%d)",
+			component, anim, GetModelIndex());
 		return;
 	}
 
 	if(IsDoorMissing(door))
 		return;
 
-	// Where in the clip the door actually starts and stops swinging is data, not
-	// code: it comes from the vehicle's `^` line in handling.cfg, the same line
-	// that names its animation groups. SA CCarEnterExit reads it through
-	// CVehicleAnimGroupData::GetInOutTimings (0x645630) exactly like this, which
-	// is why a bus door and a saloon door swing at different points of what look
-	// like the same animations.
-	const AssocGroupId group = (AssocGroupId)GetAnimGroupId();
+	const AssocGroupId vehAnimGroup = (AssocGroupId)GetAnimGroupId();
 	float animStart = 0.0f, animEnd = 0.0f;
 
 	switch(anim){
 	case ANIM_ID_CAR_OPEN_LHS:
 	case ANIM_ID_CAR_OPEN_RHS:
-		CVehicleAnimGroupData::GetInOutTimings(group, OPEN_START, &animStart, &animEnd);
-		ProcessDoorOpenAnimation(this, component, door, time, animStart, animEnd);
-		break;
-	case ANIM_ID_CAR_CLOSEDOOR_LHS_0:
-	case ANIM_ID_CAR_CLOSEDOOR_RHS_0:
-		CVehicleAnimGroupData::GetInOutTimings(group, OPEN_STOP, &animStart, &animEnd);
-		ProcessDoorCloseAnimation(this, component, door, time, animStart, animEnd);
-		break;
-	case ANIM_ID_CAR_ROLLDOOR:
-		ProcessDoorOpenCloseAnimation(this, component, door, time, 0.1f, 0.6f, 0.95f);
-		break;
-	case ANIM_ID_CAR_GETOUT_LHS_0:
-	case ANIM_ID_CAR_GETOUT_RHS_0:
-		CVehicleAnimGroupData::GetInOutTimings(group, CLOST_START, &animStart, &animEnd);
-		ProcessDoorOpenAnimation(this, component, door, time, animStart, animEnd);
-		break;
-	case ANIM_ID_CAR_CLOSE_LHS_0:
-	case ANIM_ID_CAR_CLOSE_RHS_0:
-		CVehicleAnimGroupData::GetInOutTimings(group, CLOSE_STOP, &animStart, &animEnd);
-		ProcessDoorCloseAnimation(this, component, door, time, animStart, animEnd);
-		break;
-	case ANIM_ID_CAR_PULLOUT_RHS:
-		OpenDoor(component, door, 1.0f);
-		break;
 	case ANIM_ID_CAR_OPEN_LHS_1:
 	case ANIM_ID_CAR_OPEN_RHS_1:
-		CVehicleAnimGroupData::GetInOutTimings(group, OPEN_START, &animStart, &animEnd);
-		ProcessDoorOpenAnimation(this, component, door, time, animStart, animEnd);
+		CVehicleAnimGroupData::GetInOutTimings(vehAnimGroup, OPEN_START, &animStart, &animEnd);
+		if(time < animStart)
+			OpenDoor(component, door, 0.0f);
+		else if(time > animEnd)
+			OpenDoor(component, door, 1.0f);
+		else if(time > animStart && time < animEnd){
+			const float newRatio = (time - animStart) / (animEnd - animStart);
+			if(Doors[door].GetAngleOpenRatio() < newRatio)
+				OpenDoor(component, door, newRatio);
+		}
 		break;
+
+	case ANIM_ID_CAR_CLOSE_LHS_0:
+	case ANIM_ID_CAR_CLOSE_RHS_0:
+	case ANIM_ID_CAR_CLOSE_LHS_1:
+	case ANIM_ID_CAR_CLOSE_RHS_1:
+		// Closing a door the ped is standing outside of.
+		CVehicleAnimGroupData::GetInOutTimings(vehAnimGroup, CLOSE_STOP, &animStart, &animEnd);
+		if(time < animStart)
+			OpenDoor(component, door, 1.0f);
+		else if(time > animEnd)
+			OpenDoor(component, door, 0.0f);
+		else if(time > animStart && time < animEnd){
+			const float newRatio = 1.0f - (time - animStart) / (animEnd - animStart);
+			if(Doors[door].GetAngleOpenRatio() > newRatio)
+				OpenDoor(component, door, newRatio);
+		}
+		break;
+
+	case ANIM_ID_CAR_CLOSEDOOR_LHS_0:
+	case ANIM_ID_CAR_CLOSEDOOR_RHS_0:
 	case ANIM_ID_CAR_CLOSEDOOR_LHS_1:
 	case ANIM_ID_CAR_CLOSEDOOR_RHS_1:
-		CVehicleAnimGroupData::GetInOutTimings(group, OPEN_STOP, &animStart, &animEnd);
-		ProcessDoorCloseAnimation(this, component, door, time, animStart, animEnd);
+		// Closing the door from the seat: SA reads the OPEN_STOP pair here.
+		CVehicleAnimGroupData::GetInOutTimings(vehAnimGroup, OPEN_STOP, &animStart, &animEnd);
+		if(time < animStart)
+			OpenDoor(component, door, 1.0f);
+		else if(time > animEnd)
+			OpenDoor(component, door, 0.0f);
+		else if(time > animStart && time < animEnd)
+			OpenDoor(component, door, 1.0f - (time - animStart) / (animEnd - animStart));
 		break;
+
+	case ANIM_ID_CAR_GETOUT_LHS_0:
+	case ANIM_ID_CAR_GETOUT_RHS_0:
 	case ANIM_ID_CAR_GETOUT_LHS_1:
 	case ANIM_ID_CAR_GETOUT_RHS_1:
-		CVehicleAnimGroupData::GetInOutTimings(group, CLOST_START, &animStart, &animEnd);
-		ProcessDoorOpenAnimation(this, component, door, time, animStart, animEnd);
+		CVehicleAnimGroupData::GetInOutTimings(vehAnimGroup, CLOST_START, &animStart, &animEnd);
+		if(time < animStart)
+			OpenDoor(component, door, 0.0f);
+		else if(time > animEnd)
+			OpenDoor(component, door, 1.0f);
+		else if(time > animStart && time < animEnd){
+			const float newRatio = (time - animStart) / (animEnd - animStart);
+			if(Doors[door].GetAngleOpenRatio() < newRatio)
+				OpenDoor(component, door, newRatio);
+		}
 		break;
+
+	case ANIM_ID_CAR_JACKEDLHS:
+	case ANIM_ID_CAR_JACKEDRHS:
+	case ANIM_ID_CAR_FALLOUT_LHS:
+	case ANIM_ID_CAR_FALLOUT_RHS:
+		if(time < 0.1f)
+			OpenDoor(component, door, 0.0f);
+		else if(time > 0.4f)
+			OpenDoor(component, door, 1.0f);
+		else
+			OpenDoor(component, door, (time - 0.1f) * (10.0f / 3.0f));
+		break;
+
+	case ANIM_ID_CAR_PULLOUT_LHS:
+	case ANIM_ID_CAR_PULLOUT_RHS:
+	case ANIM_ID_UNKNOWN_15:
+		switch(CVehicleAnimGroupData::GetGroupForAnim(vehAnimGroup, (AnimationId)anim)){
+		case ANIM_GROUP_STDCARAMIMS:
+		case ANIM_GROUP_LOWCARAMIMS:
+		case ANIM_GROUP_TRKCARANIMS:
+		case ANIM_GROUP_COACHCARANIMS:
+		case ANIM_GROUP_BUSCARANIMS:
+		case ANIM_GROUP_CONVCARANIMS:
+		case ANIM_GROUP_MTRKCARANIMS:
+		case ANIM_GROUP_STDTALLCARAMIMS:
+		case ANIM_GROUP_BFINJCARAMIMS:
+			OpenDoor(component, door, 1.0f);
+			break;
+		default:
+			break;
+		}
+		break;
+
+	case ANIM_ID_CAR_ROLLOUT_LHS:
+	case ANIM_ID_CAR_ROLLOUT_RHS:
+		switch(CVehicleAnimGroupData::GetGroupForAnim(vehAnimGroup, (AnimationId)anim)){
+		case ANIM_GROUP_STDCARAMIMS:
+		case ANIM_GROUP_LOWCARAMIMS:
+		case ANIM_GROUP_TRKCARANIMS:
+		case ANIM_GROUP_RUSTPLANEANIMS:
+		case ANIM_GROUP_COACHCARANIMS:
+		case ANIM_GROUP_CONVCARANIMS:
+		case ANIM_GROUP_MTRKCARANIMS:
+		case ANIM_GROUP_STDTALLCARAMIMS:
+		case ANIM_GROUP_BFINJCARAMIMS:
+			if(time < 0.01f)
+				OpenDoor(component, door, 0.0f);
+			else if(time > 0.1f)
+				OpenDoor(component, door, 1.0f);
+			else{
+				const float newRatio = (time - 0.01f) / (0.1f - 0.01f);
+				if(Doors[door].GetAngleOpenRatio() < newRatio)
+					OpenDoor(component, door, newRatio);
+			}
+			break;
+		default:
+			break;
+		}
+		break;
+
+	case ANIM_ID_CAR_ROLLDOOR: {
+		// Opens, holds, closes again inside the one clip.
+		switch(CVehicleAnimGroupData::GetGroupForAnim(vehAnimGroup, (AnimationId)anim)){
+		case ANIM_GROUP_STDCARAMIMS:
+		case ANIM_GROUP_LOWCARAMIMS:
+		case ANIM_GROUP_TRKCARANIMS:
+		case ANIM_GROUP_RUSTPLANEANIMS:
+		case ANIM_GROUP_COACHCARANIMS:
+		case ANIM_GROUP_CONVCARANIMS:
+		case ANIM_GROUP_MTRKCARANIMS:
+		case ANIM_GROUP_STDTALLCARAMIMS:
+		case ANIM_GROUP_BFINJCARAMIMS:
+			if(time > 0.475f)
+				OpenDoor(component, door, 0.0f);
+			else if(time > 0.05f && time < 0.3f){
+				// SA really does scale against 0.2 here, not against the
+				// 0.3 end of the window.
+				const float newRatio = (time - 0.05f) / (0.2f - 0.05f);
+				if(Doors[door].GetAngleOpenRatio() < newRatio)
+					OpenDoor(component, door, newRatio);
+			}else if(time > 0.3f && time < 0.475f){
+				const float newRatio = 1.0f - (time - 0.3f) / (0.475f - 0.3f);
+				if(Doors[door].GetAngleOpenRatio() > newRatio)
+					OpenDoor(component, door, newRatio);
+			}
+			break;
+		default:
+			break;
+		}
+		break;
+	}
+
 	default:
+		// Callers that drive a door directly by ratio (the drive-by weapon
+		// door timers) come through here with no animation to read timings
+		// from; `time` already is the ratio for them.
 		OpenDoor(component, door, time);
 		break;
 	}
@@ -5141,7 +5221,7 @@ CAutomobile::BlowUpCarsInPath(void)
 			   m_aCollisionRecords[i]->GetModelIndex() != MI_RHINO &&
 			   !m_aCollisionRecords[i]->bRenderScorched){
 				if(this == FindPlayerVehicle())
-					CEventList::RegisterEvent(EVENT_EXPLOSION, EVENT_ENTITY_VEHICLE, m_aCollisionRecords[i], FindPlayerPed(), 2000);
+					CEventList::RegisterEvent(SCRIPT_EVENT_EXPLOSION, EVENT_ENTITY_VEHICLE, m_aCollisionRecords[i], FindPlayerPed(), 2000);
 				((CVehicle*)m_aCollisionRecords[i])->BlowUpCar(this);
 			}
 }
@@ -5973,7 +6053,11 @@ CAutomobile::KnockPedOutCar(eWeaponType weapon, uint16 door, CPed *ped)
 	ped->m_vehDoor = door;
 	ped->SetPedState(PED_IDLE);
 	CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_ID_IDLE, 100.0f);
-	CPed::PedSetOutCarCB(nil, ped);
+	// As in KnockOffRider: the set-out task must know the ped was
+	// thrown out, so it frees the seat without cancelling his fall.
+	CTaskSimpleCarSetPedOut *setPedOut = new CTaskSimpleCarSetPedOut(this, ped->m_vehDoor, true);
+	setPedOut->m_bFallingOutOfCar = true;
+	ped->GetIntelligence()->AddTaskPrimaryMaybeInGroup(setPedOut, true);
 	ped->SetMoveState(PEDMOVE_STILL);
 	if(GetUp().z < 0.0f)
 		ped->SetHeading(CGeneral::LimitRadianAngle(GetForward().Heading() + PI));
@@ -6002,28 +6086,12 @@ CAutomobile::KnockPedOutCar(eWeaponType weapon, uint16 door, CPed *ped)
 		ped->bIsStanding = false;
 		ped->m_headingRate = 0.0f;
 	}
-	ped->m_pMyVehicle = nil;
+	// m_pMyVehicle stays with the ped until the set-out task queued
+	// above runs and frees the seat (see KnockOffRider); dropping it
+	// here made the task bail out and left him this car's driver.
 	return ped;
 }
 
-#ifdef COMPATIBLE_SAVES
-void
-CAutomobile::Save(uint8*& buf)
-{
-	CVehicle::Save(buf);
-	WriteSaveBuf(buf, Damage);
-	ZeroSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
-}
-
-void
-CAutomobile::Load(uint8*& buf)
-{
-	CVehicle::Load(buf);
-	ReadSaveBuf(&Damage, buf);
-	SkipSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
-	SetupDamageAfterLoad();
-}
-#endif
 
 // ---------------------------------------------------------------------------
 // SA nitrous (CAutomobile::NitrousControl / DoNitroEffect / StopNitroEffect)
