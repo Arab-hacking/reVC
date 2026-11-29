@@ -165,6 +165,7 @@ static std::map<std::string, ColBlockRef> customColBlocks;
 static std::vector<std::string> customSkinNames;	// "name.bmp" style, for the frontend
 
 static std::string customFolderPath;	// custom root (or REVC_CUSTOM_DIR)
+static std::string gameRootPath;		// game root ("."): BR archives/data may live here directly
 static bool customInitialised = false;
 static bool customActive = false;
 static int32 nativeModelOverride = -1;
@@ -629,6 +630,15 @@ ResolveFirstCandidatePath(const std::vector<std::string> &candidates)
 	return std::string();
 }
 
+// Appends candidates that are not already present (keeps priority order).
+static void
+MergeCandidates(std::vector<std::string> &dst, const std::vector<std::string> &src)
+{
+	for(size_t i = 0; i < src.size(); i++)
+		if(std::find(dst.begin(), dst.end(), src[i]) == dst.end())
+			dst.push_back(src[i]);
+}
+
 static bool
 MountBpcArchive(const std::string &path, bool allowXor, uint8 &outArchId)
 {
@@ -766,6 +776,8 @@ ScanBpcSystem(void)
 {
 	RaiseOpenFileDescriptorLimit();
 	std::vector<std::string> commonCands;
+	commonCands.push_back(gameRootPath + "/common.bpc");
+	commonCands.push_back(gameRootPath + "/zip/common.bpc");
 	commonCands.push_back(customFolderPath + "/zip/common.bpc");
 	commonCands.push_back(customFolderPath + "/common.bpc");
 	std::string commonPath = ResolveFirstCandidatePath(commonCands);
@@ -877,6 +889,7 @@ ScanBpcSystem(void)
 		ReadSource(cfgIt->second, configBytes);
 	if(configBytes.empty()){
 		std::vector<std::string> cfgCands;
+		cfgCands.push_back(gameRootPath + "/data/config.dat");
 		cfgCands.push_back(customFolderPath + "/zip/data/config.dat");
 		cfgCands.push_back(customFolderPath + "/data/config.dat");
 		std::string cfgPath = ResolveFirstCandidatePath(cfgCands);
@@ -895,7 +908,8 @@ ScanBpcSystem(void)
 	// Mount strictly the CDIMAGE mesh/*.bpc archives listed in data/config.dat
 	unsigned mountedMesh = 0, missingMesh = 0;
 	for(size_t i = 0; i < cdImages.size(); i++){
-		std::vector<std::string> cands = bpcpipeline::BuildCdImageCandidates(customFolderPath, cdImages[i]);
+		std::vector<std::string> cands = bpcpipeline::BuildCdImageCandidates(gameRootPath, cdImages[i]);
+		MergeCandidates(cands, bpcpipeline::BuildCdImageCandidates(customFolderPath, cdImages[i]));
 		std::string bpcPath = ResolveFirstCandidatePath(cands);
 		uint8 archId = 0xFFu;
 		if(bpcPath.empty() || !MountBpcArchive(bpcPath, true, archId)){
@@ -925,6 +939,7 @@ ScanBpcSystem(void)
 		ReadSource(texIt->second, texDbBytes);
 	if(texDbBytes.empty()){
 		std::vector<std::string> texCands;
+		texCands.push_back(gameRootPath + "/data/texdb.dat");
 		texCands.push_back(customFolderPath + "/zip/data/texdb.dat");
 		texCands.push_back(customFolderPath + "/data/texdb.dat");
 		std::string texPath = ResolveFirstCandidatePath(texCands);
@@ -941,7 +956,8 @@ ScanBpcSystem(void)
 	// Mount strictly the TEXDB <base>.astc.bpc (+ companion .tmb) archives from data/texdb.dat
 	unsigned mountedTexDb = 0, missingTexDb = 0, mountedTmb = 0, presentBinaryTmb = 0;
 	for(size_t i = 0; i < texDbs.size(); i++){
-		std::vector<std::string> bpcCands = bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]);
+		std::vector<std::string> bpcCands = bpcpipeline::BuildTexDbBpcCandidates(gameRootPath, texDbs[i]);
+		MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]));
 		std::string bpcPath = ResolveFirstCandidatePath(bpcCands);
 		uint8 archId = 0xFFu;
 		if(bpcPath.empty() || !MountBpcArchive(bpcPath, true, archId)){
@@ -957,7 +973,8 @@ ScanBpcSystem(void)
 				(unsigned)archId, bpcPath.c_str(), customBpcArchives[archId]->GetNumEntries(), c.btxs);
 		}
 
-		std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]);
+		std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(gameRootPath, texDbs[i]);
+		MergeCandidates(tmbCands, bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]));
 		std::string tmbPath = ResolveFirstCandidatePath(tmbCands);
 		if(!tmbPath.empty()){
 			uint8 tmbArchId = 0xFFu;
@@ -989,6 +1006,10 @@ EnsureInitialised(void)
 	const char *env = getenv("REVC_CUSTOM_DIR");
 	if(env && env[0]) folder = env;
 	customFolderPath = folder;
+	// The BR packs used to sit under custom/zip; they now ship in the game
+	// root itself. Game-root candidates are always tried first, the custom
+	// folder remains a fallback for older installs.
+	gameRootPath = ".";
 	ScanStats st = {};
 	const std::string anim = Subfolder(customFolderPath, "anim");
 	const std::string data = Subfolder(customFolderPath, "data");
@@ -1002,7 +1023,7 @@ EnsureInitialised(void)
 	               !customBpcColEntries.empty() || !customAnims.empty() ||
 	               !customIdeFiles.empty() || !customIplFiles.empty() ||
 	               !commonZipDataFiles.empty();
-	CUSTOM_LOG("==== custom folder (BPC + IMG): %s ====\n", customFolderPath.c_str());
+	CUSTOM_LOG("==== custom folder (BPC + IMG): %s (game root '%s' searched first) ====\n", customFolderPath.c_str(), gameRootPath.c_str());
 #else
 	ScanCommonZip();
 	customActive = !customAnims.empty() || !customIdeFiles.empty() ||
@@ -4950,6 +4971,7 @@ CCustomModels::ReadCommonDataFile(const char *path, std::vector<uint8> &out)
 	// The loose custom/ tree is a development convenience, not a second data
 	// set: it only stands in when the archive does not carry the file.
 	std::vector<std::string> cands;
+	cands.push_back(gameRootPath + "/" + key);
 	cands.push_back(customFolderPath + "/zip/" + key);
 	cands.push_back(customFolderPath + "/" + key);
 	const std::string loosePath = ResolveFirstCandidatePath(cands);
