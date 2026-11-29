@@ -545,6 +545,8 @@ project "reVC"
 		linkoptions "/SAFESEH:NO"
 		characterset ("MBCS")
 		targetextension ".exe"
+		-- the debug.log crash handler symbolises stacks with dbghelp
+		links { "dbghelp" }
 		if(_OPTIONS["no-full-paths"]) then
 			usefullpaths "off"
 			linkoptions "/PDBALTPATH:%_PDB%"

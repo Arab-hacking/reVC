@@ -1,4 +1,5 @@
 #include <csignal>
+#include <ctime>
 #define WITHWINDOWS
 #include "common.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
@@ -1321,6 +1322,7 @@ void re3_debug(const char *format, ...)
 #endif
 	printf("%s", re3_buff);
 	CDebug::DebugAddText(re3_buff);
+	re3_log_message(re3_buff);
 #endif
 }
 
@@ -1345,6 +1347,7 @@ void re3_trace(const char *filename, unsigned int lineno, const char *func, cons
     __android_log_print(ANDROID_LOG_DEBUG, "reVC-TRACE", buff);
 #endif
 	OutputDebugString(buff);
+	re3_log_message(buff);
 }
 #endif
 
@@ -1356,7 +1359,16 @@ void re3_usererror(const char *format, ...)
 #ifdef _WIN32
 	vsprintf_s(re3_buff, re3_buffsize, format, va);
 	va_end(va);
-	
+
+	// Record it in debug.log before the message box appears; the process is
+	// about to be aborted and the log is the only trace that survives.
+	{
+		static char fatalBuff[re3_buffsize + 8];
+		sprintf_s(fatalBuff, sizeof(fatalBuff), "FATAL: %s", re3_buff);
+		re3_log_message(fatalBuff);
+		re3_log_flush();
+	}
+
 	::MessageBoxA(nil, re3_buff, "reVC Error!",
 		MB_OK|MB_ICONHAND|MB_SETFOREGROUND|MB_TASKMODAL);
 
@@ -1377,3 +1389,265 @@ void re3_usererror(const char *format, ...)
 #ifdef VALIDATE_SAVE_SIZE
 int32 _saveBufCount;
 #endif
+
+// ---------------------------------------------------------------------------
+// Crash diagnostics
+//
+// The game only ever printed debug output to the console and to the on-screen
+// debug overlay, so a crash left nothing behind to look at. Everything that
+// goes through re3_debug/re3_trace is now also appended to debug.log, and on
+// Windows an unhandled exception filter dumps the faulting address plus a
+// symbolised call stack into the same file.
+// ---------------------------------------------------------------------------
+
+// Zero-initialised on purpose: re3_debug/re3_trace can run before the log is
+// opened, and those calls must simply do nothing rather than touch garbage.
+static FILE *gLogFile = NULL;
+static bool  gLogInstalled = false;
+
+#define RE3_LOG_NAME "debug.log"
+
+static void
+re3_log_stamp(char *out, size_t outSize)
+{
+#ifdef _WIN32
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+	sprintf_s(out, outSize, "[%02d:%02d:%02d.%03d] ",
+		st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+#else
+	// clock() is monotonic enough for ordering lines inside one run.
+	clock_t ticks = clock();
+	unsigned int ms = (unsigned int)(ticks * 1000 / CLOCKS_PER_SEC);
+	snprintf(out, outSize, "[%02u:%02u:%02u.%03u] ",
+		ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60, ms % 1000);
+#endif
+}
+
+void
+re3_log_init(void)
+{
+	if (gLogFile != NULL)
+		return;
+
+	// "w" truncates: one run per file, so the tail is always the last run.
+	gLogFile = fopen(RE3_LOG_NAME, "w");
+	if (gLogFile == NULL)
+		return;
+
+	setvbuf(gLogFile, NULL, _IOLBF, 0);	// line buffered, survives a hard crash
+	fflush(gLogFile);
+}
+
+void
+re3_log_flush(void)
+{
+	if (gLogFile != NULL)
+		fflush(gLogFile);
+}
+
+void
+re3_log_shutdown(void)
+{
+	if (gLogFile != NULL) {
+		re3_log_message("reVC debug log closed\n");
+		fclose(gLogFile);
+		gLogFile = NULL;
+	}
+}
+
+void
+re3_log_message(const char *msg)
+{
+	if (gLogFile == NULL || msg == NULL)
+		return;
+
+	char stamp[32];
+	re3_log_stamp(stamp, sizeof(stamp));
+	fputs(stamp, gLogFile);
+	fputs(msg, gLogFile);
+}
+
+// Writes a line straight to the log, bypassing re3_debug, and flush it
+// immediately. Used from the crash handler where nothing can be trusted.
+static void
+re3_log_raw(const char *msg)
+{
+	if (gLogFile == NULL)
+		return;
+
+	char stamp[32];
+	re3_log_stamp(stamp, sizeof(stamp));
+	fputs(stamp, gLogFile);
+	fputs(msg, gLogFile);
+	fputs("\n", gLogFile);
+	fflush(gLogFile);
+}
+
+#ifdef _WIN32
+
+#include <dbghelp.h>
+
+// dbghelp is also linked from premake5.lua / CMake; the pragma keeps the
+// single-file build working when those are not used.
+#pragma comment(lib, "dbghelp.lib")
+
+static LONG WINAPI
+re3_crash_handler(EXCEPTION_POINTERS *info)
+{
+	static bool handling = false;	// a crash inside the handler must not recurse
+
+	if (handling)
+		return EXCEPTION_EXECUTE_HANDLER;
+	handling = true;
+
+	char buff[1024];
+
+	EXCEPTION_RECORD *rec = info->ExceptionRecord;
+	CONTEXT *ctx = info->ContextRecord;
+
+	const char *name;
+	switch (rec->ExceptionCode) {
+	case EXCEPTION_ACCESS_VIOLATION:      name = "ACCESS_VIOLATION"; break;
+	case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: name = "ARRAY_BOUNDS_EXCEEDED"; break;
+	case EXCEPTION_DATATYPE_MISALIGNMENT: name = "DATATYPE_MISALIGNMENT"; break;
+	case EXCEPTION_FLT_DIVIDE_BY_ZERO:    name = "FLT_DIVIDE_BY_ZERO"; break;
+	case EXCEPTION_INT_DIVIDE_BY_ZERO:    name = "INT_DIVIDE_BY_ZERO"; break;
+	case EXCEPTION_ILLEGAL_INSTRUCTION:   name = "ILLEGAL_INSTRUCTION"; break;
+	case EXCEPTION_IN_PAGE_ERROR:         name = "IN_PAGE_ERROR"; break;
+	case EXCEPTION_PRIV_INSTRUCTION:      name = "PRIV_INSTRUCTION"; break;
+	case EXCEPTION_STACK_OVERFLOW:        name = "STACK_OVERFLOW"; break;
+	default:                              name = "UNKNOWN"; break;
+	}
+
+	re3_log_raw("");
+	re3_log_raw("==================== CRASH ====================");
+
+	sprintf_s(buff, sizeof(buff), "Exception: %s (0x%08lX)", name,
+		(unsigned long)rec->ExceptionCode);
+	re3_log_raw(buff);
+
+	if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
+		const char *what = rec->ExceptionInformation[0] == 0 ? "read"
+		                 : rec->ExceptionInformation[0] == 1 ? "write"
+		                 : "execute";
+		sprintf_s(buff, sizeof(buff), "Access violation while trying to %s address 0x%p",
+			what, (void *)rec->ExceptionInformation[1]);
+		re3_log_raw(buff);
+	}
+
+	sprintf_s(buff, sizeof(buff), "Exception address: 0x%p", rec->ExceptionAddress);
+	re3_log_raw(buff);
+
+	// Which module owns the faulting address? This alone often identifies a
+	// missing or mismatched DLL.
+	HMODULE mod = NULL;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)rec->ExceptionAddress, &mod) && mod != NULL) {
+		char path[MAX_PATH];
+		if (GetModuleFileNameA(mod, path, sizeof(path)) != 0) {
+			sprintf_s(buff, sizeof(buff), "Faulting module: %s (base 0x%p)",
+				path, (void *)mod);
+			re3_log_raw(buff);
+		}
+	}
+
+	sprintf_s(buff, sizeof(buff), "Exception flags: 0x%08lX", (unsigned long)rec->ExceptionFlags);
+	re3_log_raw(buff);
+
+	// Walking the stack needs dbghelp; if it is unavailable we still log what
+	// we have above, which is usually enough.
+	HANDLE process = GetCurrentProcess();
+	static char symBuf[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
+	PSYMBOL_INFO sym = (PSYMBOL_INFO)symBuf;
+	sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+	sym->MaxNameLen = MAX_SYM_NAME;
+
+	// Best-effort symbol handling: undecorated names, load lazily, report lines.
+	SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+	BOOL haveSymbols = SymInitialize(process, NULL, TRUE);
+
+	if (haveSymbols) {
+		re3_log_raw("");
+		re3_log_raw("Call stack:");
+
+		STACKFRAME64 frame;
+		ZeroMemory(&frame, sizeof(frame));
+
+		DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+		frame.AddrPC.Offset = ctx->Rip;
+		frame.AddrPC.Mode = AddrModeFlat;
+		frame.AddrFrame.Offset = ctx->Rbp;
+		frame.AddrFrame.Mode = AddrModeFlat;
+		frame.AddrStack.Offset = ctx->Rsp;
+		frame.AddrStack.Mode = AddrModeFlat;
+#if defined(_M_IX86) || defined(__i386__)
+		machine = IMAGE_FILE_MACHINE_I386;
+		frame.AddrPC.Offset = ctx->Eip;
+		frame.AddrFrame.Offset = ctx->Ebp;
+		frame.AddrStack.Offset = ctx->Esp;
+#endif
+
+		for (int i = 0; i < 64; i++) {
+			if (!StackWalk64(machine, process, GetCurrentThread(), &frame, ctx,
+					NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL))
+				break;
+
+			if (frame.AddrPC.Offset == 0)
+				break;
+
+			DWORD64 disp = 0;
+			if (SymFromAddr(process, frame.AddrPC.Offset, &disp, sym)) {
+				IMAGEHLP_MODULE64 mi;
+				ZeroMemory(&mi, sizeof(mi));
+				mi.SizeOfStruct = sizeof(mi);
+				if (SymGetModuleInfo64(process, frame.AddrPC.Offset, &mi))
+					sprintf_s(buff, sizeof(buff), "  #%02d %s!%s + 0x%llX",
+						i, mi.ModuleName, sym->Name, (unsigned long long)disp);
+				else
+					sprintf_s(buff, sizeof(buff), "  #%02d %s + 0x%llX",
+						i, sym->Name, (unsigned long long)disp);
+			} else {
+				sprintf_s(buff, sizeof(buff), "  #%02d 0x%p",
+					i, (void *)frame.AddrPC.Offset);
+			}
+			re3_log_raw(buff);
+		}
+
+		SymCleanup(process);
+	} else {
+		re3_log_raw("Call stack: unavailable (dbghelp could not be initialised)");
+	}
+
+	re3_log_raw("===============================================");
+	re3_log_raw("");
+
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void
+re3_log_install_crash_handler(void)
+{
+	if (gLogInstalled)
+		return;
+
+	re3_log_init();
+	SetUnhandledExceptionFilter(re3_crash_handler);
+	gLogInstalled = true;
+
+	re3_log_message("Crash handler installed (debug.log)\n");
+	re3_log_flush();
+}
+
+#else	// !_WIN32
+
+void
+re3_log_install_crash_handler(void)
+{
+	re3_log_init();
+	gLogInstalled = true;
+	re3_log_message("Crash handler is Windows-only; debug.log records messages only\n");
+	re3_log_flush();
+}
+
+#endif	// _WIN32

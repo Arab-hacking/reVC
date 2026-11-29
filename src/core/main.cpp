@@ -664,6 +664,16 @@ LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 		return;
 #endif
 
+	// Every loading step goes to debug.log, so the last line before a crash
+	// shows exactly which stage of startup was running.
+	if (str1 || str2) {
+		char progress[256];
+		sprintf(progress, "Loading: %s - %s\n",
+			str1 ? str1 : "(none)", str2 ? str2 : "(none)");
+		re3_log_message(progress);
+		re3_log_flush();
+	}
+
 #ifndef RANDOMSPLASH
 	splashscreen = "LOADSC0";
 #endif
@@ -1786,6 +1796,10 @@ AppEventHandler(RsEvent event, void *param)
 		{
 			CGame::FinalShutdown();
 
+			// Close the log only once the shutdown path has finished, so a crash
+			// during teardown is still recorded.
+			re3_log_shutdown();
+
 			return rsEVENTPROCESSED;
 		}
 
@@ -2038,6 +2052,9 @@ void TheGame(void)
 
 void SystemInit()
 {
+	// Start logging before anything else so an early crash still leaves a trace.
+	re3_log_install_crash_handler();
+
 #ifdef USE_CUSTOM_ALLOCATOR
 	InitMemoryMgr();
 #endif

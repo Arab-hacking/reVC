@@ -342,6 +342,17 @@ void re3_trace(const char *filename, unsigned int lineno, const char *func, cons
 void re3_assert(const char *expr, const char *filename, unsigned int lineno, const char *func);
 void re3_usererror(const char *format, ...);
 
+// Crash diagnostics.
+// Every re3_debug/re3_trace message is mirrored into debug.log, so the tail of
+// that file always shows what the game was doing right before it died. On
+// Windows an unhandled-exception filter also appends the faulting module, the
+// faulting address and a symbolised call stack to the same file.
+void re3_log_init(void);
+void re3_log_shutdown(void);
+void re3_log_install_crash_handler(void);
+void re3_log_flush(void);
+void re3_log_message(const char *msg);
+
 #define DEBUGBREAK() __debugbreak();
 
 // Switch to enable development messages.

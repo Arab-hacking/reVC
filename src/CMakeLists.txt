@@ -141,6 +141,11 @@ endif()
 
 target_compile_definitions(${EXECUTABLE} PRIVATE )
 
+# The debug.log crash handler symbolises call stacks with dbghelp.
+if(WIN32)
+    target_link_libraries(${EXECUTABLE} PRIVATE dbghelp)
+endif()
+
 option(${PROJECT}_WITH_SANITIZERS "Use UB sanitizers (better crash log)" OFF)
 option(${PROJECT}_WITH_ASAN "Use Address sanitizer (better crash log)" OFF)
 option(${PROJECT}_DISABLE_WARNINGS "Disable build warnings" ON)
