@@ -2,6 +2,7 @@
 #include "common.h"
 
 #ifdef RW_D3D9
+#include <vector>
 #include "main.h"
 #include "RwHelper.h"
 #include "Lights.h"
@@ -628,10 +629,25 @@ struct BuildingInst
 	uint8 fadeAlpha;
 	bool lighting;
 };
-BuildingInst blendInsts[3][2000];
+static std::vector<BuildingInst> blendInsts[3];
 int numBlendInsts[3];
 
 static RwRGBAReal black;
+
+static BuildingInst *
+AllocBlendInstSlot(int pass)
+{
+	if(pass < 0 || pass >= 3)
+		return nil;
+	size_t idx = (size_t)numBlendInsts[pass];
+	if(idx >= blendInsts[pass].size()){
+		size_t newCap = blendInsts[pass].empty() ? 2048u : blendInsts[pass].size() * 2u;
+		if(newCap <= idx)
+			newCap = idx + 1u;
+		blendInsts[pass].resize(newCap);
+	}
+	return &blendInsts[pass][idx];
+}
 
 static void
 SetMatrix(BuildingInst *building, rw::Matrix *worldMat)
@@ -661,7 +677,9 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 	using namespace rw::d3d;
 	using namespace rw::d3d9;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst *building = AllocBlendInstSlot(pass);
+	if(building == nil)
+		return;
 
 	atomic->getPipeline()->instance(atomic);
 	building->instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;
@@ -720,7 +738,9 @@ AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha)
 	using namespace rw::d3d;
 	using namespace rw::d3d9;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst *building = AllocBlendInstSlot(pass);
+	if(building == nil)
+		return;
 
 	atomic->getPipeline()->instance(atomic);
 	building->instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;

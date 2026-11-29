@@ -2448,7 +2448,7 @@ struct CpuWorkResult
 	unsigned milliseconds;
 };
 #ifdef CUSTOM_BPC_TEXDB
-static customcache::BackgroundAssetQueue<CpuWorkResult> customCpuWorker(128, 32, 3);
+static customcache::BackgroundAssetQueue<CpuWorkResult> customCpuWorker(256, 64, 3);
 #else
 static customcache::BackgroundAssetQueue<CpuWorkResult> customCpuWorker(16, 1);
 #endif
@@ -2456,7 +2456,12 @@ static std::map<int32, std::set<std::string> > customJobInterests;
 // If a prepared asset is evicted before the rest of a TXD fits in the LRU,
 // don't keep decoding it forever. Fall back to the ordinary load of that TXD.
 static std::map<int32, std::set<std::string> > customCompletedCpuJobs;
-static std::map<int32, std::chrono::steady_clock::time_point> customPreparationWaits;
+struct PreparationWaitState
+{
+	std::chrono::steady_clock::time_point first;
+	std::chrono::steady_clock::time_point last;
+};
+static std::map<int32, PreparationWaitState> customPreparationWaits;
 static std::set<int32> customSyncFallbackStreams;
 static size_t customWorkerModels = 0, customWorkerTextures = 0, customWorkerFailures = 0;
 static size_t customWorkerSyncFallbacks = 0;
@@ -2510,7 +2515,7 @@ struct BpcTexDbLiveEntry
 };
 
 static customcache::DecodedAssetCache<PreparedRawBtx> customRawBtxCache(CUSTOM_TEXTURE_CACHE_BYTES);
-static customcache::BackgroundAssetQueue<TexDbWorkResult> customTexDbWorker(256, 64, 2);
+static customcache::BackgroundAssetQueue<TexDbWorkResult> customTexDbWorker(1024, 128, 2);
 static std::set<std::string> customFailedRawBtx;
 static std::string customTransientRawBtxKey;
 static std::shared_ptr<const PreparedRawBtx> customTransientRawBtx;
@@ -3001,7 +3006,7 @@ PumpPendingBtxUpgrades(void)
 			customTransientRawBtxKey.clear();
 		}
 		if(!full){
-			QueueRawBtxPreparation(u.cacheKey, u.name, u.fullSrc, -1, false);
+			QueueRawBtxPreparation(u.cacheKey, u.name, u.fullSrc, -1, true);
 			i++;
 			continue;
 		}
@@ -4585,6 +4590,41 @@ UpgradeAtomicTexturesCB(RpAtomic *atomic, void *)
 		RpGeometryForAllMaterials(atomic->geometry, UpgradeMaterialTextureCB, nil);
 	return atomic;
 }
+static RwTexture *
+UpgradeTxdTextureCB(RwTexture *tex, void *)
+{
+	if(tex == nil || tex->name[0] == '\0')
+		return tex;
+	ResolveBpcTexDbOnly(tex->name);
+	// Also upgrade standalone non-TexDB single-texture preview slots if queued.
+	for(size_t qi = 0; qi < s_pendingBtxUpgrades.size(); ){
+		if(s_pendingBtxUpgrades[qi].tex == tex){
+			PendingBtxUpgrade u = s_pendingBtxUpgrades[qi];
+			std::shared_ptr<const PreparedRawBtx> full = GetOrLoadPreparedRawBtx(u.fullSrc, u.name);
+			if(full && full->useDirectGl && UploadPreparedRawBtxToGlRaster(tex->raster, *full)){
+				RwTextureSetFilterMode(tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+			}else if(full && full->cpuFallback){
+				RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, u.name.c_str());
+				if(cpuTex && cpuTex->raster){
+					RwRaster *oldRas = tex->raster;
+					tex->raster = cpuTex->raster;
+					cpuTex->raster = nil;
+					RwTextureSetFilterMode(tex, full->cpuFallback->mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+					RwTextureDestroy(cpuTex);
+					if(oldRas)
+						RwRasterDestroy(oldRas);
+				}else if(cpuTex){
+					RwTextureDestroy(cpuTex);
+				}
+			}
+			RwTextureDestroy(u.tex);
+			s_pendingBtxUpgrades.erase(s_pendingBtxUpgrades.begin() + (ptrdiff_t)qi);
+		}else{
+			qi++;
+		}
+	}
+	return tex;
+}
 #endif
 
 void
@@ -4605,27 +4645,8 @@ CCustomModels::UpgradeModelTexturesImmediate(int32 modelId)
 	int32 txdSlot = info->GetTxdSlot();
 	if(txdSlot >= 0){
 		TxdDef *def = CTxdStore::GetSlot(txdSlot);
-		if(def && def->texDict){
-			FORLIST(lnk, def->texDict->textures){
-				RwTexture *tex = rw::Texture::fromDict(lnk);
-				if(tex == nil || tex->name[0] == '\0')
-					continue;
-				ResolveBpcTexDbOnly(tex->name);
-				// Also upgrade standalone non-TexDB single-texture preview slots if queued.
-				for(size_t qi = 0; qi < s_pendingBtxUpgrades.size(); ){
-					if(s_pendingBtxUpgrades[qi].tex == tex){
-						PendingBtxUpgrade u = s_pendingBtxUpgrades[qi];
-						std::shared_ptr<const PreparedRawBtx> full = GetOrLoadPreparedRawBtx(u.fullSrc, u.name);
-						if(full && full->useDirectGl && UploadPreparedRawBtxToGlRaster(tex->raster, *full))
-							RwTextureSetFilterMode(tex, full->gpu.mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
-						RwTextureDestroy(u.tex);
-						s_pendingBtxUpgrades.erase(s_pendingBtxUpgrades.begin() + (ptrdiff_t)qi);
-					}else{
-						qi++;
-					}
-				}
-			}
-		}
+		if(def && def->texDict)
+			RwTexDictionaryForAllTextures(def->texDict, UpgradeTxdTextureCB, nil);
 	}
 #else
 	(void)modelId;
@@ -4663,10 +4684,28 @@ CCustomModels::IsStreamPrepared(int32 streamId, bool wait)
 		}
 		if(!effectiveWait){
 			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-			std::map<int32, std::chrono::steady_clock::time_point>::iterator first = customPreparationWaits.find(streamId);
-			if(first == customPreparationWaits.end())
-				first = customPreparationWaits.insert(std::make_pair(streamId, now)).first;
-			std::chrono::steady_clock::duration elapsed = now - first->second;
+			if(customPreparationWaits.size() > 512){
+				for(std::map<int32, PreparationWaitState>::iterator wit = customPreparationWaits.begin();
+				    wit != customPreparationWaits.end(); ){
+					if(now - wit->second.last > std::chrono::seconds(60))
+						wit = customPreparationWaits.erase(wit);
+					else
+						++wit;
+				}
+			}
+			std::map<int32, PreparationWaitState>::iterator waitIt = customPreparationWaits.find(streamId);
+			if(waitIt == customPreparationWaits.end()){
+				PreparationWaitState st = { now, now };
+				waitIt = customPreparationWaits.insert(std::make_pair(streamId, st)).first;
+			}else if(now - waitIt->second.last > std::chrono::seconds(2)){
+				// Reset wait window when a model was not requested for >2s (e.g. player moved away).
+				waitIt->second.first = now;
+				waitIt->second.last = now;
+				customCompletedCpuJobs.erase(streamId);
+			}else{
+				waitIt->second.last = now;
+			}
+			std::chrono::steady_clock::duration elapsed = now - waitIt->second.first;
 #ifdef CUSTOM_BPC_TEXDB
 			size_t activePending = customCpuWorker.PendingCount() + customTexDbWorker.PendingCount();
 #else
@@ -4772,7 +4811,7 @@ LoadAndroidBpcTxdSlot(int32 slot, const std::string &key)
 				}
 			}else{
 				std::shared_ptr<const PreparedRawBtx> preview = GetOrLoadPreparedRawBtx(*tmbSrc, key);
-				RwTexture *tex = preview ? BuildDirectGlTextureFromRawBtx(*preview, key.c_str()) : nil;
+				RwTexture *tex = preview ? BuildDirectGlTextureFromRawBtx(*preview, key.c_str(), true) : nil;
 				if(tex){
 					RwTexDictionaryAddTexture(def->texDict, tex);
 					RwTextureAddRef(tex);

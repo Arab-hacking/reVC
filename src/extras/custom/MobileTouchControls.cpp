@@ -433,13 +433,13 @@ ApplyPlayerSkinModel(int32 modelId)
 
 	const uint8 previousFlags = CStreaming::ms_aInfoForModel[modelId].m_flags;
 	{
-#ifdef ANDROID
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
 		CCustomModels::ScopedBlockingLoad blockingScope;
 		CCustomModels::ScopedImmediateTextures immTexScope;
 #endif
 		CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
 		CStreaming::LoadAllRequestedModels(false);
-#ifdef ANDROID
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
 		CCustomModels::UpgradeModelTexturesImmediate(modelId);
 #endif
 	}
@@ -505,13 +505,13 @@ SpawnVehicleByModel(int32 modelId)
 
 	const uint8 previousFlags = CStreaming::ms_aInfoForModel[modelId].m_flags;
 	{
-#ifdef ANDROID
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
 		CCustomModels::ScopedBlockingLoad blockingScope;
 		CCustomModels::ScopedImmediateTextures immTexScope;
 #endif
 		CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
 		CStreaming::LoadAllRequestedModels(false);
-#ifdef ANDROID
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
 		CCustomModels::UpgradeModelTexturesImmediate(modelId);
 #endif
 	}

@@ -456,6 +456,8 @@ setMipLevels(Raster *raster, int32 numLevels)
 #endif
 }
 
+void evictRaster(Raster *raster);
+
 bool32
 uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
                 int32 bpp, bool32 isCompressed, bool32 hasAlpha,
@@ -485,6 +487,10 @@ uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
 		natras->maxAnisotropy = 1;
 		natras->fbo = 0;
 		natras->fboMate = nil;
+	}else{
+		// Drop any stale rwStateCache binding for this raster before mutating
+		// its GL texture levels, hasAlpha, filterMode, or unflippedKtx flags.
+		evictRaster(raster);
 	}
 
 	raster->width = levels[0].width;

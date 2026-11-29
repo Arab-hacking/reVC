@@ -132,7 +132,7 @@ EffectiveSimpleLodMultiplier(const CSimpleModelInfo *smi, float minMult)
 float
 CSimpleModelInfo::GetLodDistance(int i)
 {
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 	float mult = EffectiveSimpleLodMultiplier(this, DRAWDIST_MIN);
 #else
 	float mult = EffectiveSimpleLodMultiplier(this, 0.0f);
@@ -144,7 +144,7 @@ float
 CSimpleModelInfo::GetNearDistance(void)
 {
 	float mult = TheCamera.LODDistMultiplier;
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 	if(mult < DRAWDIST_MIN) mult = DRAWDIST_MIN;
 #endif
 	return m_lodDistances[2] * mult;
@@ -158,7 +158,7 @@ CSimpleModelInfo::GetLargestLodDistance(void)
 		d = m_lodDistances[m_numAtomics-1];
 	else
 		d = m_lodDistances[m_firstDamaged-1];
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 	float mult = EffectiveSimpleLodMultiplier(this, DRAWDIST_MIN);
 #else
 	float mult = EffectiveSimpleLodMultiplier(this, 0.0f);
@@ -173,7 +173,7 @@ CSimpleModelInfo::GetAtomicFromDistance(float dist)
 	i = 0;
 	if(m_isDamaged)
 		i = m_firstDamaged;
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 	float mult = EffectiveSimpleLodMultiplier(this, 1.0f);
 #else
 	float mult = EffectiveSimpleLodMultiplier(this, 0.0f);

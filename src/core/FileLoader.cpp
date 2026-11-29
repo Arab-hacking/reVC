@@ -47,10 +47,8 @@
 #include "CustomSky.h"
 #include "Coronas.h"
 #include "Shadows.h"
-#ifdef ANDROID
 #include "Pools.h"
 #include "Camera.h"
-#endif
 
 char CFileLoader::ms_line[256];
 
@@ -1130,10 +1128,8 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 	   mi->m_firstDamaged == 0 && CStreaming::ms_aInfoForModel[id].m_size)
 		saStatic = CCustomModels::IsAutoMountedImage(
 			_GET_INDEX(CStreaming::ms_aInfoForModel[id].m_position));
-#ifdef ANDROID
 	if(!saStatic && CCustomModels::CanServe(id))
 		saStatic = true;
-#endif
 	if(saStatic){
 		// The streamer normally does this already. The model's own TXD is
 		// selected for matched IMG pairs; otherwise the IDE assignment stays.
@@ -1173,7 +1169,6 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 			RpAtomic *atomic = SAStaticModel::TakeAtomic(clump, &error);
 			if(atomic){
 				CVisibilityPlugins::SetAtomicRenderCallback(atomic, nil);
-#ifdef ANDROID
 				if(!CCustomWorld::OwnsModelSlot(id) &&
 				   (mi->m_numAtomics > 1 || mi->m_firstDamaged != 0)){
 					float maxDist = mi->m_lodDistances[0];
@@ -1184,10 +1179,8 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 					mi->m_numAtomics = 1;
 					mi->m_firstDamaged = 0;
 				}
-#endif
 				mi->SetAtomic(0, atomic); // one draw-distance slot, all clump parts
 				CVisibilityPlugins::SetAtomicModelInfo(atomic, mi);
-#ifdef ANDROID
 				if(mi->GetColModel() == &CTempColModels::ms_colModelBBox){
 					RpGeometry *geom = RpAtomicGetGeometry(atomic);
 					if(geom){
@@ -1256,7 +1249,6 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 						}
 					}
 				}
-#endif
 				if(mi->GetNum2dEffects() == 0){
 					if(dffLights.empty() && SAStaticModel::IsOutdoorStreetLampName(mi->GetModelName()))
 						SAStaticModel::EstimateStreetLampLights(atomic, dffLights);

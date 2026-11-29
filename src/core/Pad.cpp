@@ -378,8 +378,17 @@ void ChangePlayerCheat()
 
 		uint8 flags = CStreaming::ms_aInfoForModel[anotherModelId].m_flags;
 		ped->DeleteRwObject();
-		CStreaming::RequestModel(anotherModelId, STREAMFLAGS_DEPENDENCY| STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::ScopedBlockingLoad blockingScope;
+			CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+			CStreaming::RequestModel(anotherModelId, STREAMFLAGS_DEPENDENCY| STREAMFLAGS_DONT_REMOVE);
+			CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::UpgradeModelTexturesImmediate(anotherModelId);
+#endif
+		}
 		ped->m_modelIndex = -1;
 		ped->SetModelIndex(anotherModelId);
 		ped->m_animGroup = AnimGrp;
@@ -392,8 +401,17 @@ void ChangePlayerCheat()
 
 void ChangePlayerModel(const char* name) {
 	if (!FindPlayerVehicle()) {
-		FindPlayerPed()->Undress(name);
-		CStreaming::LoadAllRequestedModels(0);
+		{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::ScopedBlockingLoad blockingScope;
+			CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+			FindPlayerPed()->Undress(name);
+			CStreaming::LoadAllRequestedModels(0);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::UpgradeModelTexturesImmediate(MI_PLAYER);
+#endif
+		}
 		FindPlayerPed()->Dress();
 	}
 }
@@ -440,8 +458,17 @@ CPad::ProcessPlayerModelKeys(void)
 		// A bad/missing asset must not destroy the player's current clump;
 		// try the next registered ped instead of blocking the whole cycle.
 		uint8 previousFlags = CStreaming::ms_aInfoForModel[modelId].m_flags;
-		CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::ScopedBlockingLoad blockingScope;
+			CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
+			CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::UpgradeModelTexturesImmediate(modelId);
+#endif
+		}
 		CPedModelInfo *info = (CPedModelInfo*)CModelInfo::GetModelInfo(modelId);
 		if(!CStreaming::HasModelLoaded(modelId) || !info->GetRwObject()){
 			REVC_LOG_WARNING("Player model %d (%s) did not load; trying next skin",
@@ -578,8 +605,17 @@ CPad::ProcessVehicleSpawnKeys(void)
 			firstTried = modelId;
 
 		uint8 previousFlags = CStreaming::ms_aInfoForModel[modelId].m_flags;
-		CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::ScopedBlockingLoad blockingScope;
+			CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_DONT_REMOVE);
+			CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::UpgradeModelTexturesImmediate(modelId);
+#endif
+		}
 		CVehicleModelInfo *info = (CVehicleModelInfo*)CModelInfo::GetModelInfo(modelId);
 		if(!CStreaming::HasModelLoaded(modelId) || !info->GetRwObject()){
 			REVC_LOG_WARNING("Vehicle model %d did not load; trying the next one", modelId);

@@ -49,6 +49,39 @@ static std::vector<uint8> TexturedMod(const char *name)
 	std::vector<uint8> dff = br::buildDummyDff();
 	return EncryptDffToMod(TexturedTree(dff.data(), dff.size(), name));
 }
+static std::vector<uint8> MakeAstcBtxSized(uint32 w, uint32 h)
+{
+	static const uint8 kKtxMagic[12] = {
+		0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
+	};
+	static const uint8 kVoidBlock[16] = {
+		0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+		0x80, 0x80, 0x40, 0x40, 0x20, 0x20, 0xFF, 0xFF
+	};
+	const uint32 bx = (w + 3u) / 4u;
+	const uint32 by = (h + 3u) / 4u;
+	const uint32 imgBytes = bx * by * 16u;
+	std::vector<uint8> b;
+	PutU32(b, 1u);
+	b.insert(b.end(), kKtxMagic, kKtxMagic + 12);
+	PutU32(b, 0x04030201u);
+	PutU32(b, 0u);
+	PutU32(b, 1u);
+	PutU32(b, 0u);
+	PutU32(b, 0x93D0u);
+	PutU32(b, 0x1908u);
+	PutU32(b, w);
+	PutU32(b, h);
+	PutU32(b, 0u);
+	PutU32(b, 0u);
+	PutU32(b, 1u);
+	PutU32(b, 1u);
+	PutU32(b, 0u);
+	PutU32(b, imgBytes);
+	for(uint32 i = 0; i < bx * by; ++i)
+		b.insert(b.end(), kVoidBlock, kVoidBlock + 16);
+	return b;
+}
 int main(int argc, char **)
 {
 #ifdef CUSTOM_BPC_TEXDB
@@ -69,17 +102,24 @@ int main(int argc, char **)
 	}, true));
 	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
 		{ "road_br_01.mod", TexturedMod("road_asphalt_br") },
-		{ "road_br_02.mod", TexturedMod("other_btx") }
+		{ "road_br_02.mod", TexturedMod("other_btx") },
+		{ "tree_br_01.mod", TexturedMod("tree_leaf_br") }
 	}, false));
 	WriteFileBytes("custom/zip/textures/roads.astc.bpc", MakeZip({
-		{ "road_asphalt_br.btx", MakeAstcBtx() }, { "other_btx.btx", MakeAstcBtx() }
+		{ "road_asphalt_br.btx", MakeAstcBtx() },
+		{ "other_btx.btx", MakeAstcBtx() },
+		{ "tree_leaf_br.btx", MakeAstcBtxSized(8, 8) }
+	}, false));
+	WriteFileBytes("custom/zip/textures/roads.astc.bpc.tmb", MakeZip({
+		{ "tree_leaf_br.btx", MakeAstcBtxSized(4, 4) }
 	}, false));
 	CTxdStore::Initialise();
 	int slot = CTxdStore::AddTxdSlot("shared_native");
 	CTxdStore::Create(slot);
-	for(int id = 100; id <= 101; ++id){
+	for(int id = 100; id <= 102; ++id){
 		CBaseModelInfo *mi = CModelInfo::AddSimpleModel(id);
-		mi->SetModelName(id == 100 ? "road_br_01" : "road_br_02");
+		const char *mname = id == 100 ? "road_br_01" : (id == 101 ? "road_br_02" : "tree_br_01");
+		mi->SetModelName(mname);
 		mi->SetTexDictionary("shared_native");
 	}
 	CCustomModels::Initialise();
@@ -114,6 +154,22 @@ int main(int argc, char **)
 #ifdef CUSTOM_BPC_TEXDB
 	RwTextureDestroy(g_lastResolvedTex);
 	Check(g_directGpuUploads == (argc == 1 ? 2 : 0), "ASTC hardware upload or CPU fallback chosen from capabilities");
+	// Model 102 has a 4x4 .astc.bpc.tmb preview and 8x8 full .astc.bpc.
+	// PumpBackgroundResults() alone (matching per-frame CStreaming::Update) must
+	// promote it to 8x8 in both ASTC hardware and CPU-fallback modes.
+	g_lastResolvedTex = nullptr;
+	Check(CCustomModels::Load(102), "tree_br_01 loaded with .tmb preview");
+	RwTexture *treeTex = g_lastResolvedTex;
+	Check(treeTex && treeTex->raster && treeTex->raster->width == 4 && treeTex->raster->height == 4,
+		"initial .tmb preview raster is 4x4");
+	for(int spin = 0; spin < 200 && treeTex->raster->width != 8; ++spin){
+		usleep(2000);
+		CCustomModels::PumpBackgroundResults();
+	}
+	Check(treeTex->raster && treeTex->raster->width == 8 && treeTex->raster->height == 8,
+		"PumpBackgroundResults upgrades .tmb preview to full 8x8 in both ASTC and cpu-fallback modes");
+	RwTextureDestroy(treeTex);
+	Check(g_liveRwTextures == 3, "upgraded preview texture kept in TexDB cache without extra copies");
 #endif
 	int absent = CTxdStore::AddTxdSlot("no_custom_model");
 	for(int i = 0; i < 8; ++i)

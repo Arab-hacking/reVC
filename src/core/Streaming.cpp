@@ -566,8 +566,14 @@ CStreaming::Update(void)
 	if(CTimer::GetIsPaused())
 		return;
 
+#ifdef CUSTOM_MODELS
+	// Drain CPU/TexDB background queues and live .tmb -> .btx upgrades every
+	// active frame, even when no model is currently sitting in ms_startRequestedList.
+	CCustomModels::PumpBackgroundResults();
+#endif
+
 	LoadBigBuildingsWhenNeeded();
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 	if(!ms_disableStreaming)
 #else
 	if(!ms_disableStreaming && TheCamera.GetPosition().z < 55.0f)
@@ -602,8 +608,21 @@ CStreaming::Update(void)
 
 	for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
 		prev = si->m_prev;
-		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
-			RemoveModel(si - ms_aInfoForModel);
+		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0){
+			int32 id = si - ms_aInfoForModel;
+#ifdef CUSTOM_MODELS
+			// Do not cancel in-flight worker decodes at the end of the frame for
+			// non-priority requests that missed the per-frame budget or are still
+			// decoding on background threads; only clear the request list slot.
+			if(si->m_loadState == STREAMSTATE_INQUEUE && CCustomModels::CanServe(id)){
+				DecrementRef(id);
+				si->RemoveFromList();
+				si->m_loadState = STREAMSTATE_NOTLOADED;
+				continue;
+			}
+#endif
+			RemoveModel(id);
+		}
 	}
 }
 

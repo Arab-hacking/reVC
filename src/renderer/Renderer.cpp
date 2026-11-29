@@ -1297,7 +1297,7 @@ CRenderer::ScanWorld(void)
 		}else
 		{
 			if(f > scanLodDist){
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 				{
 					int camSX = CWorld::GetSectorIndexX(vectors[CORNER_CAM].x);
 					int camSY = CWorld::GetSectorIndexY(vectors[CORNER_CAM].y);
@@ -1324,7 +1324,7 @@ CRenderer::ScanWorld(void)
 				poly[2].y = CWorld::GetSectorY(vectors[CORNER_LOD_RIGHT].y);
 				ScanSectorPoly(poly, 3, ScanSectorList);
 			}else{
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 				{
 					int camSX = CWorld::GetSectorIndexX(vectors[CORNER_CAM].x);
 					int camSY = CWorld::GetSectorIndexY(vectors[CORNER_CAM].y);
@@ -1433,7 +1433,7 @@ CRenderer::RequestObjectsInFrustum(void)
 			for(int y = y1; y <= y2; y++)
 				ScanSectorList_RequestModels(CWorld::GetSector(x1, y)->m_lists);
 	}else{
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 		{
 			int camSX = CWorld::GetSectorIndexX(vectors[CORNER_CAM].x);
 			int camSY = CWorld::GetSectorIndexY(vectors[CORNER_CAM].y);

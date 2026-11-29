@@ -162,6 +162,39 @@ MakeSkinTextureFromBmp(const char *texName, const std::vector<uint8> &bmp)
 }
 #endif
 
+struct SkinCacheScan {
+	int count;
+	RwTexture *evictCandidate;
+};
+
+static RwTexture *
+ScanSkinCacheCB(RwTexture *tex, void *data)
+{
+	SkinCacheScan *scan = (SkinCacheScan*)data;
+	scan->count++;
+	if(scan->evictCandidate == nil && tex && tex->refCount <= 1)
+		scan->evictCandidate = tex;
+	return tex;
+}
+
+static void
+CacheSkinTexture(RwTexDictionary *dict, RwTexture *tex)
+{
+	if(dict == nil || tex == nil)
+		return;
+	for(;;){
+		SkinCacheScan scan = { 0, nil };
+		RwTexDictionaryForAllTextures(dict, ScanSkinCacheCB, &scan);
+		if(scan.count < 32 || scan.evictCandidate == nil)
+			break;
+		RwTextureDestroy(scan.evictCandidate);
+	}
+	RwTexDictionaryAddTexture(dict, tex);
+	// Retain one reference in m_txdSlot across DeletePlayerSkin() so repeated
+	// skin previews/switches resolve immediately from the dictionary cache.
+	RwTextureAddRef(tex);
+}
+
 RwTexture *
 CPlayerSkin::GetSkinTexture(const char *texName)
 {
@@ -193,7 +226,7 @@ CPlayerSkin::GetSkinTexture(const char *texName)
 		tex = RwTextureCreate(raster);
 		RwTextureSetName(tex, texName);
 		RwTextureSetFilterMode(tex, rwFILTERLINEAR);
-		RwTexDictionaryAddTexture(CTxdStore::GetSlot(m_txdSlot)->texDict, tex);
+		CacheSkinTexture(CTxdStore::GetSlot(m_txdSlot)->texDict, tex);
 
 		RwImageDestroy(image);
 #ifdef CUSTOM_MODELS
@@ -218,7 +251,7 @@ CPlayerSkin::GetSkinTexture(const char *texName)
 		}
 	}
 	if (customTex) {
-		RwTexDictionaryAddTexture(CTxdStore::GetSlot(m_txdSlot)->texDict, customTex);
+		CacheSkinTexture(CTxdStore::GetSlot(m_txdSlot)->texDict, customTex);
 		CUSTOM_LOG("skin %s: applied from the custom folder\n", texName);
 		return customTex;
 	}

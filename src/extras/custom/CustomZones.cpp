@@ -201,10 +201,15 @@ Load(void)
 	if(s_loaded) return;
 	s_loaded = true;
 	std::vector<uint8> bytes;
+#if 0
+	// Temporarily disabled: do not read data/mapzones.json from the common
+	// archive. The game's map.zon fallback below is still used.
 	if(CCustomModels::ReadCommonDataFile("data/mapzones.json", bytes) && !bytes.empty()){
 		bytes.push_back('\0');
 		ParseMapZonesJson(bytes.data(), bytes.size());
-	}else if(CCustomModels::ReadCommonDataFile("data/map.zon", bytes) && !bytes.empty()){
+	}else
+#endif
+	if(CCustomModels::ReadCommonDataFile("data/map.zon", bytes) && !bytes.empty()){
 		bytes.push_back('\0');
 		ParseMapZon(bytes.data(), bytes.size());
 	}

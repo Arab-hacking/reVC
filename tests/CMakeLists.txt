@@ -262,6 +262,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
 
     add_executable(desktop_bpc_textures_tests
         DesktopBpcTexturesTests.cpp
+        ../src/core/KeyGen.cpp
         ../src/extras/custom/CustomModels.cpp ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
@@ -277,8 +278,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_test(NAME desktop_bpc_textures_tests COMMAND desktop_bpc_textures_tests)
     add_test(NAME desktop_bpc_textures_cpu_fallback_tests COMMAND desktop_bpc_textures_tests cpu-fallback)
 
+    add_executable(regression_fixes_tests
+        RegressionFixesTests.cpp
+        ../src/core/SurfaceTable.cpp
+        ../src/extras/custom/CustomZones.cpp
+        ../src/renderer/PlayerSkin.cpp
+        ../src/core/KeyGen.cpp
+        ../src/extras/custom/CustomModels.cpp
+        ../src/extras/custom/CustomZip.cpp
+        ../src/extras/custom/CustomCol.cpp
+        ../src/rw/TxdStore.cpp
+        ../src/extras/custom/br/third_party/astc_decomp.cpp)
+    target_include_directories(regression_fixes_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(regression_fixes_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(regression_fixes_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(regression_fixes_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(regression_fixes_tests PRIVATE Threads::Threads)
+    set_target_properties(regression_fixes_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME regression_fixes_tests COMMAND regression_fixes_tests)
+
     add_executable(android_bpc_archive_integration_tests
         AndroidBpcArchiveIntegrationTests.cpp
+        ../src/core/KeyGen.cpp
         ../src/extras/custom/CustomModels.cpp
         ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp
@@ -431,6 +455,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     # Same BPC fixture on PC: catches platform-only loss of mixed CLS/COL3 blocks.
     add_executable(desktop_bpc_collision_tests
         AndroidBpcArchiveIntegrationTests.cpp
+        ../src/core/KeyGen.cpp
         ../src/extras/custom/CustomModels.cpp ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)

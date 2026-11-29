@@ -56,7 +56,9 @@ CSurfaceTable::ParseSurfaceData(const char *data)
 void
 CSurfaceTable::Initialise(Const char *filename)
 {
-#ifdef CUSTOM_MODELS
+#if 0 && defined(CUSTOM_MODELS)
+	// Temporarily disabled: do not read data/surface.dat from the common
+	// archive. The game's own file (filename) is used below instead.
 	// The common archive carries its own data/surface.dat in exactly the
 	// triangular layout this parser has always read; only the source
 	// changes. Without an archive copy the game's file is used as before.
@@ -68,8 +70,8 @@ CSurfaceTable::Initialise(Const char *filename)
 	}
 #endif
 	CFileMgr::SetDir("");
-	CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
-	ParseSurfaceData((const char*)work_buff);
+	if(CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r") > 0)
+		ParseSurfaceData((const char*)work_buff);
 }
 
 int

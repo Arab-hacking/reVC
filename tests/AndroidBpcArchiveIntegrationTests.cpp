@@ -15,6 +15,7 @@
 #include "Streaming.h"
 #include "Timer.h"
 #include "TxdStore.h"
+#include "VehicleModelInfo.h"
 #include "VehicleUpgradeRwStubs.h"
 
 #include <cassert>
@@ -61,6 +62,8 @@ bool CColStore::LoadCol(int32 slot, uint8 *bytes, int32 size) {
 
 uint32 CTimer::m_FrameCounter = 1;
 CStreamingInfo CStreaming::ms_aInfoForModel[NUMSTREAMINFO];
+RwTexture *CVehicleModelInfo::ms_pLightsTexture = nullptr;
+RwTexture *CVehicleModelInfo::ms_pLightsOnTexture = nullptr;
 
 CBaseModelInfo::CBaseModelInfo(ModelInfoType t)
 	: m_type((uint8)t), m_num2dEffects(0), m_bOwnsColModel(false),
@@ -254,6 +257,7 @@ bool CFileLoader::LoadAtomicFile(RwStream *, uint32 modelId) {
 		const char *texName = (modelId == 105) ? "ter_gpu_01_mask" : "road_asphalt_br";
 #ifdef REVC_DESKTOP_BPC_TEST
 		if(modelId == 101) texName = "other_btx";
+		else if(modelId == 102) texName = "tree_leaf_br";
 #endif
 		RwTexture *t = rw::Texture::findCB(texName);
 		if(t){
