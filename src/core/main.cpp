@@ -104,6 +104,10 @@ bool gbNoMovies;
 int32 gStartScript = 0;
 #ifdef USE_SCRIPTLESS_MODE
 bool gUseScriptFile = true;
+float gSpawnX = SCRIPTLESS_SPAWN_X;
+float gSpawnY = SCRIPTLESS_SPAWN_Y;
+float gSpawnZ = SCRIPTLESS_SPAWN_Z;
+float gSpawnHeading = SCRIPTLESS_SPAWN_HEADING;
 #endif
 
 volatile int32 frameCount;

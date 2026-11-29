@@ -601,6 +601,10 @@ bool LoadINISettings()
 	}
 #ifdef USE_SCRIPTLESS_MODE
 	ReadIniIfExists("Script", "UseScriptFile", &gUseScriptFile);
+	ReadIniIfExists("Spawn", "X", &gSpawnX);
+	ReadIniIfExists("Spawn", "Y", &gSpawnY);
+	ReadIniIfExists("Spawn", "Z", &gSpawnZ);
+	ReadIniIfExists("Spawn", "Heading", &gSpawnHeading);
 #ifdef USE_SCRIPTLESS_FORCE
 	// Multiplayer build: the ini cannot bring the story back.
 	gUseScriptFile = false;
@@ -719,6 +723,10 @@ void SaveINISettings()
 	StoreIni("Script", "StartScript", gStartScript);
 #ifdef USE_SCRIPTLESS_MODE
 	StoreIni("Script", "UseScriptFile", gUseScriptFile);
+	StoreIni("Spawn", "X", gSpawnX);
+	StoreIni("Spawn", "Y", gSpawnY);
+	StoreIni("Spawn", "Z", gSpawnZ);
+	StoreIni("Spawn", "Heading", gSpawnHeading);
 #endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {

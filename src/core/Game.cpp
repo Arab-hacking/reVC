@@ -384,14 +384,16 @@ void CGame::SpawnPlayerWithoutScript()
 	CWorld::Players[index].m_pPed->CharCreatedBy = MISSION_CHAR;
 	CPlayerPed::DeactivatePlayerPed(index);
 
-	CVector pos(SCRIPTLESS_SPAWN_X, SCRIPTLESS_SPAWN_Y, SCRIPTLESS_SPAWN_Z);
-	// z <= MAP_Z_LOW_LIMIT means "use the ground height at this x/y".
-	pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	CVector pos(gSpawnX, gSpawnY, gSpawnZ);
+	// z <= MAP_Z_LOW_LIMIT means "use the ground height at this x/y", which is
+	// the same rule the SET PLAYER COORDINATES script command follows.
+	if (pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
 	pos.z += CWorld::Players[index].m_pPed->GetDistanceFromCentreOfMassToBaseOfModel();
 	CWorld::Players[index].m_pPed->SetPosition(pos);
 	CPlayerPed::ReactivatePlayerPed(index);
 
-	float heading = DEGTORAD(SCRIPTLESS_SPAWN_HEADING);
+	float heading = DEGTORAD(gSpawnHeading);
 	CWorld::Players[index].m_pPed->m_fRotationCur = heading;
 	CWorld::Players[index].m_pPed->m_fRotationDest = heading;
 	CWorld::Players[index].m_pPed->SetHeading(heading);
@@ -946,9 +948,18 @@ void CGame::Process(void)
 		CClock::Update();
 		CWeather::Update();
 
+#ifdef USE_SCRIPTLESS_MODE
+		// No script ever runs in this build, so there is nothing to process.
+		if (gUseScriptFile) {
+			PUSH_MEMID(MEMID_SCRIPT);
+			CTheScripts::Process();
+			POP_MEMID();
+		}
+#else
 		PUSH_MEMID(MEMID_SCRIPT);
 		CTheScripts::Process();
 		POP_MEMID();
+#endif
 
 		CCollision::Update();
 		CScriptPaths::Update();

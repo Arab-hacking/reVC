@@ -84,6 +84,12 @@ extern int32 gStartScript;
 // ReVC.ini: [Script] UseScriptFile=0 runs no script at all and spawns the
 // player natively (freeroam / multiplayer base).
 extern bool gUseScriptFile;
+// ReVC.ini: [Spawn] X/Y/Z/Heading - native spawn point, defaults come from
+// SCRIPTLESS_SPAWN_* in config.h.
+extern float gSpawnX;
+extern float gSpawnY;
+extern float gSpawnZ;
+extern float gSpawnHeading;
 #endif
 
 #endif // __GTA_MAIN_H__

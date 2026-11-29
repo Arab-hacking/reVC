@@ -410,8 +410,9 @@ enum Config {
 #define USE_SCRIPTLESS_NO_SAVES
 #endif
 #ifdef USE_SCRIPTLESS_MODE
-// Native spawn point used when no script is running: Starfish Island mansion.
-// The ground Z is resolved from the loaded map at spawn time.
+// Default native spawn point used when no script is running: Starfish Island
+// mansion. Overridable with [Spawn] X/Y/Z/Heading in reVC.ini.
+// Z <= -100 asks the game to use the ground height at X/Y.
 #define SCRIPTLESS_SPAWN_X	79.7f
 #define SCRIPTLESS_SPAWN_Y	(-867.3f)
 #define SCRIPTLESS_SPAWN_Z	10.5f
