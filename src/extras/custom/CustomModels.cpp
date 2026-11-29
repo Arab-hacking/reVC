@@ -210,6 +210,26 @@ Extension(const std::string &path)
 	return dot == std::string::npos ? std::string() : ToLower(base.substr(dot+1));
 }
 
+// path with every extension stripped (cut at the first '.' of the file-name
+// component, directory part kept) -- the original client's entry-name rule
+static std::string
+StripAllExtPath(const std::string &path)
+{
+	size_t slash = path.find_last_of("/\\");
+	size_t begin = slash == std::string::npos ? 0 : slash + 1;
+	size_t dot = path.find('.', begin);
+	return dot == std::string::npos ? path : path.substr(0, dot);
+}
+
+static std::string
+ZipNameKey(const std::string &name)
+{
+	std::string r = name;
+	for(size_t i = 0; i < r.size(); i++)
+		if(r[i] == '\\') r[i] = '/';
+	return ToLower(r);
+}
+
 // File timestamps only compare loose files within this installation.
 static uint64
 FileTime(const char *path)
@@ -713,7 +733,7 @@ IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
 
 		if(isThumbnailArchive){
 			if(ext == "btx"){
-				IndexBpcBtxEntry(customTmbBtx, stem, src, true);
+				IndexBpcBtxEntry(customTmbBtx, stem, src, false);   // first database wins (client priority)
 				counts.btxs++;
 			}
 			continue;
@@ -750,6 +770,76 @@ IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
 		}else if(ext == "ani" || ext == "ifp"){
 			AddIndex(customAnims, stem, src);
 			counts.anims++;
+		}
+	}
+}
+
+// Pairs the textures a TEXDB database defines through its .tmb archive
+// with their full .btx data, the way the original client's streaming
+// thread fetches it: by the name "<entry name>.btx" inside the database's
+// full archive, where the entry name is the lower-case .tmb entry path
+// with every extension stripped. The first database in texdb.dat order
+// wins a name -- that is the client's override priority (textures/BugFix
+// shadows the rest). One deliberate superset of the client: full-archive
+// entries without a .tmb counterpart are registered as full-only
+// textures (the client would not know them at all); real packs ship
+// partial .tmb archives, and dropping those textures loses content.
+static void
+PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 mtime,
+                     uint8 tmbArchId, std::set<std::string> &registeredKeys)
+{
+	const CustomZip *fullZip = customBpcArchives[fullArchId].get();
+	const CustomZip *tmbZip = customBpcArchives[tmbArchId].get();
+	if(!fullZip || !tmbZip)
+		return;
+
+	std::map<std::string, CustomSource> fullByName;
+	const int fnum = fullZip->GetNumEntries();
+	for(int n = 0; n < fnum && (uint32)n <= 0x00FFFFFFu; n++){
+		const CustomZipEntry *ent = fullZip->GetEntry(n);
+		if(!ent || ent->name[0] == '\0')
+			continue;
+		CustomSource src = MakeSource(mtime, fullArchPath.c_str(), ent->name);
+		src.bpcAddr = bpcpipeline::MakeBpcAddr(fullArchId, (uint32)n);
+		snprintf(src.fname, sizeof(src.fname), "%s:%s", fullArchPath.c_str(), ent->name);
+		fullByName[ZipNameKey(ent->name)] = src;
+	}
+
+	const int tnum = tmbZip->GetNumEntries();
+	for(int n = 0; n < tnum && (uint32)n <= 0x00FFFFFFu; n++){
+		const CustomZipEntry *ent = tmbZip->GetEntry(n);
+		if(!ent || ent->name[0] == '\0' || Extension(ent->name) != "btx")
+			continue;
+		std::string entryName = ZipNameKey(StripAllExtPath(ent->name));
+		std::map<std::string, CustomSource>::const_iterator fit = fullByName.find(entryName + ".btx");
+		if(fit == fullByName.end())
+			continue;
+		std::string key = ToLower(Stem(ent->name));
+		if(key.empty())
+			continue;
+		if(registeredKeys.insert(key).second)
+			customBtx[key] = fit->second;
+		if(key.size() > 31){
+			std::string alias = key.substr(0, 31);
+			if(registeredKeys.insert(alias).second)
+				customBtx[alias] = fit->second;
+		}
+	}
+
+	// Full-only textures: .btx entries of the full archive that no .tmb
+	// entry claimed. They load at full size on first use (no preview).
+	for(std::map<std::string, CustomSource>::const_iterator it = fullByName.begin(); it != fullByName.end(); ++it){
+		if(Extension(it->first) != "btx")
+			continue;
+		std::string key = ToLower(Stem(it->first));
+		if(key.empty())
+			continue;
+		if(registeredKeys.insert(key).second)
+			customBtx[key] = it->second;
+		if(key.size() > 31){
+			std::string alias = key.substr(0, 31);
+			if(registeredKeys.insert(alias).second)
+				customBtx[alias] = it->second;
 		}
 	}
 }
@@ -953,38 +1043,53 @@ ScanBpcSystem(void)
 	if(!texDbBytes.empty())
 		texDbs = bpcpipeline::ParseTexDbManifest((const char*)texDbBytes.data(), texDbBytes.size());
 
-	// Mount strictly the TEXDB <base>.astc.bpc (+ companion .tmb) archives from data/texdb.dat
+	// Mount the TEXDB <base>.<fmt>.bpc (+ companion .tmb) archives listed
+	// in data/texdb.dat. Following the original TextureDatabase, a
+	// database's texture list is defined ONLY by its .tmb archive: every
+	// .tmb entry is a texture (its tiny preview is read by ZIP index) and
+	// the full .btx is fetched from the full archive by entry name. If a
+	// database has no readable .tmb, fall back to indexing its full
+	// archive directly so such packs keep working.
 	unsigned mountedTexDb = 0, missingTexDb = 0, mountedTmb = 0, presentBinaryTmb = 0;
+	std::set<std::string> texDbFullKeys;
 	for(size_t i = 0; i < texDbs.size(); i++){
 		std::vector<std::string> bpcCands = bpcpipeline::BuildTexDbBpcCandidates(gameRootPath, texDbs[i]);
 		MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]));
 		std::string bpcPath = ResolveFirstCandidatePath(bpcCands);
 		uint8 archId = 0xFFu;
-		if(bpcPath.empty() || !MountBpcArchive(bpcPath, true, archId)){
-			missingTexDb++;
-			CUSTOM_LOG("bpc TEXDB %s: texture archive not found or unreadable (.astc.bpc/.etc2.bpc)\n", texDbs[i].c_str());
-		}else{
-			BpcIndexCounts c;
-			IndexBpcArchiveAssets(archId, bpcPath, (uint64)(2000u + mountedTexDb), false, c);
-			totalCounts.btxs += c.btxs;
-			totalCounts.txds += c.txds;
-			mountedTexDb++;
-			CUSTOM_LOG("bpc TEXDB [%u] %s: %d entries (%u .btx)\n",
-				(unsigned)archId, bpcPath.c_str(), customBpcArchives[archId]->GetNumEntries(), c.btxs);
-		}
+		const bool fullMounted = !bpcPath.empty() && MountBpcArchive(bpcPath, true, archId);
 
 		std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(gameRootPath, texDbs[i]);
 		MergeCandidates(tmbCands, bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]));
 		std::string tmbPath = ResolveFirstCandidatePath(tmbCands);
-		if(!tmbPath.empty()){
-			uint8 tmbArchId = 0xFFu;
-			if(MountBpcArchive(tmbPath, true, tmbArchId)){
-				BpcIndexCounts tc;
-				IndexBpcArchiveAssets(tmbArchId, tmbPath, (uint64)(3000u + mountedTmb), true, tc);
-				mountedTmb++;
-			}else{
-				presentBinaryTmb++;
+		uint8 tmbArchId = 0xFFu;
+		const bool tmbMounted = !tmbPath.empty() && MountBpcArchive(tmbPath, true, tmbArchId);
+		if(!tmbPath.empty() && !tmbMounted)
+			presentBinaryTmb++;
+
+		if(tmbMounted){
+			BpcIndexCounts tc;
+			IndexBpcArchiveAssets(tmbArchId, tmbPath, (uint64)(3000u + mountedTmb), true, tc);
+			totalCounts.btxs += tc.btxs;
+			mountedTmb++;
+			if(fullMounted)
+				PairTexDbFullEntries(archId, bpcPath, (uint64)(2000u + i), tmbArchId, texDbFullKeys);
+		}
+
+		if(!fullMounted){
+			missingTexDb++;
+			CUSTOM_LOG("bpc TEXDB %s: texture archive not found or unreadable (.astc.bpc/.etc2.bpc)\n", texDbs[i].c_str());
+		}else{
+			mountedTexDb++;
+			if(!tmbMounted){
+				BpcIndexCounts c;
+				IndexBpcArchiveAssets(archId, bpcPath, (uint64)(2000u + mountedTexDb), false, c);
+				totalCounts.btxs += c.btxs;
+				totalCounts.txds += c.txds;
 			}
+			CUSTOM_LOG("bpc TEXDB [%u] %s: %d entries (.tmb %s)\n",
+				(unsigned)archId, bpcPath.c_str(), customBpcArchives[archId]->GetNumEntries(),
+				tmbMounted ? "paired by name" : "absent, full archive indexed");
 		}
 	}
 
@@ -2358,7 +2463,9 @@ TrackCpuJob(int32 streamId, const std::string &job)
 
 #ifdef CUSTOM_BPC_TEXDB
 // ---------------------------------------------------------------------------
-// Shared Android/desktop GL3 TexDB direct-GPU .btx (rfmt + KTX1/ASTC) streaming & live .tmb upgrade
+// Shared Android/desktop GL3 TexDB direct-GPU .btx (btxFlags + KTX 1.1) streaming & live .tmb upgrade,
+// mirroring the original TextureDatabase: .tmb preview first, full .btx applied
+// later onto the same raster (ProcessUpdate analog in PumpPendingBtxUpgrades).
 // ---------------------------------------------------------------------------
 
 struct PreparedRawBtx
@@ -2609,14 +2716,44 @@ TrimBpcTexDbCache(void)
 	}
 }
 
-static bool
-CanHardwareAcceptAstc(void)
+// Compressed families the GL can sample directly. The original client
+// picks ONE archive family by GL capability (ASTC > S3TC > PVRTC > ETC2)
+// and then uploads that family's blocks verbatim; our packs may provide
+// any family, so support is decided per texture instead: a supported
+// compressed format uploads exactly like the client does, anything else
+// falls back to the CPU decoder (brtex) on the worker thread.
+struct BtxGlSupport {
+	bool astc;
+	bool etc2;
+	bool s3tc;
+};
+
+static BtxGlSupport
+GetBtxGlSupport(void)
 {
+	BtxGlSupport support = { false, false, false };
 #if defined(LIBRW) && defined(RW_GL3)
-	return rw::platform == rw::PLATFORM_GL3 && rw::gl3::gl3Caps.astcSupported;
-#else
-	return false;
+	if(rw::platform == rw::PLATFORM_GL3){
+		support.astc = rw::gl3::gl3Caps.astcSupported;
+		support.etc2 = rw::gl3::gl3Caps.gles && rw::gl3::gl3Caps.glversion >= 30;
+		support.s3tc = rw::gl3::gl3Caps.dxtSupported;
+	}
 #endif
+	return support;
+}
+
+static bool
+BtxDirectGlSupported(const bpcpipeline::BtxKtxGpuInfo &gpu, const BtxGlSupport &support)
+{
+	if(!gpu.isCompressed)
+		return true;
+	if(gpu.isAstc)
+		return support.astc;
+	if(bpcpipeline::BtxIsEtc2InternalFormat(gpu.glInternalFormat))
+		return support.etc2;
+	if(bpcpipeline::BtxIsS3tcInternalFormat(gpu.glInternalFormat))
+		return support.s3tc;
+	return false;   // PVRTC and exotic formats: no verbatim upload
 }
 
 static size_t
@@ -2637,7 +2774,7 @@ HasPreparedRawBtx(const std::string &cacheKey)
 }
 
 static std::shared_ptr<PreparedRawBtx>
-PrepareRawBtxOnWorker(const CustomSource &src, const std::string &name, bool allowGpuAstc, std::string &err)
+PrepareRawBtxOnWorker(const CustomSource &src, const std::string &name, const BtxGlSupport &support, std::string &err)
 {
 	std::shared_ptr<PreparedRawBtx> out = std::make_shared<PreparedRawBtx>();
 	out->useDirectGl = false;
@@ -2646,12 +2783,13 @@ PrepareRawBtxOnWorker(const CustomSource &src, const std::string &name, bool all
 		return std::shared_ptr<PreparedRawBtx>();
 	}
 	if(bpcpipeline::ParseBtxKtxGpu(out->bytes.data(), out->bytes.size(), out->gpu, &err) &&
-	   (!out->gpu.isAstc || allowGpuAstc)){
+	   BtxDirectGlSupported(out->gpu, support)){
 		out->useDirectGl = true;
 		return out;
 	}
-	// Hardware lacks GL_KHR_texture_compression_astc_ldr or exotic uncompressed KTX type:
-	// fall back to CPU decode on the worker thread (still without creating any .txd).
+	// The GL cannot sample this compressed family (or the KTX type is
+	// exotic): fall back to CPU decode on the worker thread (still
+	// without creating any .txd).
 	std::shared_ptr<brtex::Texture> cpu = std::make_shared<brtex::Texture>();
 	cpu->name = name;
 	if(!brtex::parseBtx(out->bytes.data(), out->bytes.size(), *cpu, &err))
@@ -2669,12 +2807,12 @@ QueueRawBtxPreparation(const std::string &cacheKey, const std::string &name,
 	if(HasPreparedRawBtx(cacheKey))
 		return true;
 	const CustomSource copy = source;
-	const bool allowAstc = CanHardwareAcceptAstc();
+	const BtxGlSupport support = GetBtxGlSupport();
 	std::string jobKey = RawBtxJobKey(cacheKey);
-	bool queued = customTexDbWorker.Schedule(jobKey, [copy, name, allowAstc]{
+	bool queued = customTexDbWorker.Schedule(jobKey, [copy, name, support]{
 		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		std::shared_ptr<TexDbWorkResult> res = std::make_shared<TexDbWorkResult>();
-		res->raw = PrepareRawBtxOnWorker(copy, name, allowAstc, res->error);
+		res->raw = PrepareRawBtxOnWorker(copy, name, support, res->error);
 		res->milliseconds = (unsigned)std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now() - start).count();
 		return res;
@@ -2701,7 +2839,7 @@ GetOrLoadPreparedRawBtx(const CustomSource &src, const std::string &name)
 		return std::shared_ptr<const PreparedRawBtx>();
 
 	std::string err;
-	std::shared_ptr<PreparedRawBtx> raw = PrepareRawBtxOnWorker(src, name, CanHardwareAcceptAstc(), err);
+	std::shared_ptr<PreparedRawBtx> raw = PrepareRawBtxOnWorker(src, name, GetBtxGlSupport(), err);
 	if(!raw){
 		customFailedRawBtx.insert(key);
 		CUSTOM_LOG("btx %s: %s\n", name.c_str(), err.c_str());
@@ -2747,7 +2885,7 @@ UploadPreparedRawBtxToGlRaster(RwRaster *ras, const PreparedRawBtx &raw)
 }
 
 static RwTexture *
-BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name)
+BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name, bool preview = false)
 {
 	if(raw.cpuFallback)
 		return BuildTextureGuarded(*raw.cpuFallback, name);
@@ -2755,8 +2893,11 @@ BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name)
 	if(!raw.useDirectGl || raw.gpu.mips.empty() || rw::platform != rw::PLATFORM_GL3)
 		return nil;
 
+	// Raster format follows the client's CreateRaster (this librw still
+	// needs a C-format class to create the raster; the compressed upload
+	// then overwrites the native fields, exactly like setupCompressedRaster).
 	uint32 fmt = rw::Raster::TEXTURE | rw::Raster::DONTALLOCATE;
-	if(raw.gpu.mips.size() > 1)
+	if(raw.gpu.hasMips)
 		fmt |= rw::Raster::MIPMAP;
 	if(raw.gpu.isCompressed)
 		fmt |= (raw.gpu.hasAlpha ? rw::Raster::C8888 : rw::Raster::C888);
@@ -2787,12 +2928,17 @@ BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name)
 	strncpy(texture->name, name, 31);
 	texture->name[31] = '\0';
 	texture->mask[0] = '\0';
-	RwTextureSetFilterMode(texture, raw.gpu.mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+	// Client filters: previews LINEARMIPNEAREST, full textures
+	// LINEARMIPLINEAR, both LINEAR when the texture has a single level.
+	RwTextureSetFilterMode(texture, raw.gpu.hasMips
+		? (preview ? rwFILTERLINEARMIPNEAREST : rwFILTERLINEARMIPLINEAR)
+		: rwFILTERLINEAR);
 	RwTextureSetAddressing(texture, rwTEXTUREADDRESSWRAP);
 	customTexDbUploads++;
 	return texture;
 #else
 	(void)name;
+	(void)preview;
 	return nil;
 #endif
 }
@@ -2855,7 +3001,7 @@ PumpPendingBtxUpgrades(void)
 		std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 		bool upgraded = false;
 		if(full->useDirectGl && UploadPreparedRawBtxToGlRaster(u.tex->raster, *full)){
-			RwTextureSetFilterMode(u.tex, full->gpu.mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+			RwTextureSetFilterMode(u.tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
 			upgraded = true;
 		}else if(full->cpuFallback){
 			RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, u.name.c_str());
@@ -2925,7 +3071,7 @@ ResolveBpcTexDbOnly(const char *name)
 			if(full){
 				bool upgraded = false;
 				if(full->useDirectGl && UploadPreparedRawBtxToGlRaster(liveIt->second.tex->raster, *full)){
-					RwTextureSetFilterMode(liveIt->second.tex, full->gpu.mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+					RwTextureSetFilterMode(liveIt->second.tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
 					upgraded = true;
 				}else if(full->cpuFallback){
 					RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, name);
@@ -2979,7 +3125,7 @@ ResolveBpcTexDbOnly(const char *name)
 			// upload .tmb immediately (<50 us) and schedule asynchronous live mip upgrade.
 			std::shared_ptr<const PreparedRawBtx> preview = GetOrLoadPreparedRawBtx(*tmbSrc, name);
 			if(preview){
-				built = BuildDirectGlTextureFromRawBtx(*preview, name);
+				built = BuildDirectGlTextureFromRawBtx(*preview, name, true);
 				if(built){
 					isPreview = true;
 					RwTextureAddRef(built);
@@ -3001,7 +3147,7 @@ ResolveBpcTexDbOnly(const char *name)
 	}else if(tmbSrc != nil){
 		std::shared_ptr<const PreparedRawBtx> preview = GetOrLoadPreparedRawBtx(*tmbSrc, name);
 		if(preview)
-			built = BuildDirectGlTextureFromRawBtx(*preview, name);
+			built = BuildDirectGlTextureFromRawBtx(*preview, name, true);
 	}
 
 	if(built != nil){

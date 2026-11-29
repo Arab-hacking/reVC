@@ -366,8 +366,13 @@ static std::vector<uint8_t> MakeSyntheticBtx(
 
 static void TestDirectGpuBtxKtxParser(void)
 {
-	// 1. BR quirk: header declares 0x93D4 (sRGB ASTC 6x6), while mip0 size is 4x4 ASTC (8x8 -> 4 blocks = 64 bytes),
-	//    and mip1 is 4x4 -> 1 block = 16 bytes, using solid opaque void-extent ASTC blocks (alpha = 0xFFFF).
+	// Original-client semantics (TextureDatabase/TinyKtx): the parser trusts
+	// the KTX header's glInternalFormat verbatim and takes hasAlpha ONLY
+	// from btxFlags bit 0x02; compressed blocks are never inspected.
+
+	// 1. Header declares 0x93D4 (sRGB ASTC 6x6). The client would upload
+	//    with the header format; reVC maps sRGB ASTC to its linear twin
+	//    (no sRGB framebuffer), i.e. 0x93B4. btxFlags=1 -> no alpha bit.
 	uint8_t opaqueVoidExtent[16] = {
 		0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 		0x80, 0x80, 0x40, 0x40, 0x20, 0x20, 0xFF, 0xFF
@@ -384,45 +389,82 @@ static void TestDirectGpuBtxKtxParser(void)
 	std::string err;
 	Check(bpcpipeline::ParseBtxKtxGpu(astcBtx.data(), astcBtx.size(), info, &err), err.c_str());
 	Check(info.isCompressed && info.isAstc, "parsed as compressed ASTC");
-	Check(info.blockW == 4 && info.blockH == 4, "deduced true 4x4 ASTC block size from mip0 bytes");
-	Check(info.glInternalFormat == bpcpipeline::BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR,
-		"mapped sRGB/mismatched ASTC header to linear GL_COMPRESSED_RGBA_ASTC_4x4_KHR (0x93B0)");
+	Check(info.btxFlags == 1u, "btxFlags prefix preserved");
+	Check(info.blockW == 6 && info.blockH == 6, "ASTC block footprint taken from glInternalFormat (6x6), not from level sizes");
+	Check(info.glInternalFormat == 0x93B4u,
+		"sRGB ASTC 6x6 header mapped to linear 0x93B4 for the non-sRGB reVC pipeline");
 	Check(info.headerWasSrgb, "recorded original sRGB ASTC header flag");
-	Check(!info.hasAlpha, "opaque void-extent ASTC blocks detected as hasAlpha=false");
+	Check(!info.hasAlpha, "btxFlags bit 0x02 clear -> hasAlpha=false regardless of block content");
+	Check(info.hasMips, "two kept levels -> hasMips=true");
 	Check(info.mips.size() == 2 && info.mips[0].byteSize == 64u && info.mips[1].byteSize == 16u,
-		"both ASTC mip slices indexed for glCompressedTexImage2D");
+		"both ASTC mip slices indexed with stored imageSize for glCompressedTexImage2D");
 
-	// Semi-transparent void-extent ASTC block -> hasAlpha = true
-	uint8_t alphaVoidExtent[16] = {
-		0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-		0x80, 0x80, 0x40, 0x40, 0x20, 0x20, 0x00, 0x80
-	};
-	std::memcpy(&astcMip1[0], alphaVoidExtent, 16);
+	// Same payload, btxFlags bit 0x02 set -> hasAlpha=true without probing.
 	std::vector<uint8_t> alphaAstcBtx = MakeSyntheticBtx(
-		1u, 0u, 0u, 0x93B0u, 8u, 8u, { astcMip0, astcMip1 });
+		3u, 0u, 0u, 0x93B0u, 8u, 8u, { astcMip0, astcMip1 });
 	Check(bpcpipeline::ParseBtxKtxGpu(alphaAstcBtx.data(), alphaAstcBtx.size(), info, &err) && info.hasAlpha,
-		"semi-transparent ASTC mip detected as hasAlpha=true");
+		"btxFlags bit 0x02 set -> hasAlpha=true");
 
-	// 2. Uncompressed RGB8 with 4-byte KTX row alignment on odd width (3x2: rowBytes=9, rowPitch=12 -> 24 bytes)
+	// Flags with bits 0x0C set but no alpha bit on an ASTC payload: the
+	// client takes the UNCOMPRESSED path purely from btxFlags, and the
+	// header's glType (0) is then invalid -> parse must fail.
+	std::vector<uint8_t> wrongPathBtx = MakeSyntheticBtx(
+		0x08u, 0u, 0u, 0x93B0u, 8u, 8u, { astcMip0, astcMip1 });
+	Check(!bpcpipeline::ParseBtxKtxGpu(wrongPathBtx.data(), wrongPathBtx.size(), info, &err),
+		"btxFlags 0x0C set forces uncompressed path (glType 0 rejected)");
+
+	// 2. ETC2 compressed (0x9278 = RGBA8_ETC2_EAC): accepted verbatim like
+	//    the client; 4x4 blocks of 16 bytes, 8x8 -> 4 blocks = 64 bytes.
+	std::vector<uint8_t> etc2Btx = MakeSyntheticBtx(
+		0u, 0u, 0u, 0x9278u, 8u, 8u, { astcMip0, astcMip1 });
+	Check(bpcpipeline::ParseBtxKtxGpu(etc2Btx.data(), etc2Btx.size(), info, &err), "ETC2 KTX1 parsed");
+	Check(info.isCompressed && !info.isAstc && info.glInternalFormat == 0x9278u &&
+	      info.blockW == 4 && info.blockH == 4 && info.mips.size() == 2,
+		"ETC2 internal format kept verbatim with 4x4 blocks");
+
+	// 3. Mip policy: keepMips=false collapses to one level; loadTopMip=false
+	//    drops the top level (dims halved) and uploads starting at level 1.
+	Check(bpcpipeline::ParseBtxKtxGpu(astcBtx.data(), astcBtx.size(), info, &err, true, false),
+		"keepMips=false parse");
+	Check(info.mips.size() == 1 && !info.hasMips && info.width == 8u,
+		"keepMips=false keeps only level 0 at full size");
+	Check(bpcpipeline::ParseBtxKtxGpu(astcBtx.data(), astcBtx.size(), info, &err, false, true),
+		"loadTopMip=false parse");
+	// Client quirk: skip is computed from the post-policy level count, so
+	// dropping the top mip of a 2-level file leaves mips==1 -> skip==0 and
+	// level 0 is uploaded into the halved raster.
+	Check(info.mips.size() == 1 && info.width == 4u && info.height == 4u && info.mips[0].byteSize == 64u,
+		"loadTopMip=false on 2-level file uploads level 0 at halved size (client quirk)");
+	// With 3 stored levels the same policy uploads levels 1..2 at halved size.
+	std::vector<uint8_t> astcMip2(16, 0);
+	std::memcpy(&astcMip2[0], opaqueVoidExtent, 16);
+	std::vector<uint8_t> astc3Btx = MakeSyntheticBtx(
+		1u, 0u, 0u, 0x93D4u, 8u, 8u, { astcMip0, astcMip1, astcMip2 });
+	Check(bpcpipeline::ParseBtxKtxGpu(astc3Btx.data(), astc3Btx.size(), info, &err, false, true),
+		"loadTopMip=false 3-level parse");
+	Check(info.mips.size() == 2 && info.hasMips && info.width == 4u &&
+	      info.mips[0].byteSize == 16u && info.mips[1].byteSize == 16u,
+		"loadTopMip=false on 3-level file uploads stored levels 1..2");
+
+	// 4. Uncompressed RGB8 (btxFlags 0x08: uncompressed, no alpha) with
+	//    4-byte KTX row alignment on odd width (3x2: rowBytes=9, pitch=12).
 	std::vector<uint8_t> rgbMip0(24, 0xAAu);
 	std::vector<uint8_t> rgbBtx = MakeSyntheticBtx(
-		0u, bpcpipeline::BTX_GL_UNSIGNED_BYTE, bpcpipeline::BTX_GL_RGB, bpcpipeline::BTX_GL_RGB8,
+		0x08u, bpcpipeline::BTX_GL_UNSIGNED_BYTE, bpcpipeline::BTX_GL_RGB, bpcpipeline::BTX_GL_RGB8,
 		3u, 2u, { rgbMip0 });
 	Check(bpcpipeline::ParseBtxKtxGpu(rgbBtx.data(), rgbBtx.size(), info, &err), "RGB8 KTX1 parsed");
 	Check(!info.isCompressed && info.bpp == 3 && !info.hasAlpha, "RGB8 bpp=3 hasAlpha=false");
 	Check(info.mips.size() == 1 && info.mips[0].unpackAlignment == 4 && info.mips[0].byteSize == 24u,
 		"RGB8 KTX 4-byte row alignment preserved");
 
-	// 3. Uncompressed RGBA4444 with transparent pixel -> hasAlpha = true
+	// 5. Uncompressed RGBA4444, btxFlags 0x0A (uncompressed + alpha).
 	std::vector<uint8_t> rgba4444Mip0(4 * 4 * 2, 0xFFu);
-	rgba4444Mip0[0] = 0xF4u; // alpha nibble = 4 (< 15)
-	rgba4444Mip0[1] = 0xFFu;
 	std::vector<uint8_t> rgba4444Btx = MakeSyntheticBtx(
-		0u, bpcpipeline::BTX_GL_UNSIGNED_SHORT_4_4_4_4, bpcpipeline::BTX_GL_RGBA, bpcpipeline::BTX_GL_RGBA4,
+		0x0Au, bpcpipeline::BTX_GL_UNSIGNED_SHORT_4_4_4_4, bpcpipeline::BTX_GL_RGBA, bpcpipeline::BTX_GL_RGBA4,
 		4u, 4u, { rgba4444Mip0 });
 	Check(bpcpipeline::ParseBtxKtxGpu(rgba4444Btx.data(), rgba4444Btx.size(), info, &err), "RGBA4444 KTX1 parsed");
 	Check(!info.isCompressed && info.glInternalFormat == bpcpipeline::BTX_GL_RGBA4 && info.hasAlpha,
-		"RGBA4444 detected hasAlpha=true");
+		"RGBA4444 with btxFlags 0x0A hasAlpha=true");
 }
 
 static void TestMultiWorkerQueueAndFreezeMonitor(void)

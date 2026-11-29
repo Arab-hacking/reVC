@@ -2,7 +2,7 @@
 #define REVC_CUSTOM_BPCPIPELINE_H
 
 // Standalone Android custom/zip (.bpc) manifest, virtual archive addressing,
-// zero-copy .btx (rfmt + KTX1) GPU descriptor parser, and FreezeMonitor.
+// zero-copy .btx (btxFlags + KTX 1.1) GPU descriptor parser, and FreezeMonitor.
 // Kept free of RenderWare and OpenGL header dependencies so it compiles cleanly
 // in both the engine and standalone C++ unit tests.
 
@@ -13,8 +13,6 @@
 #include <set>
 #include <string>
 #include <vector>
-
-#include "br/third_party/astc_decomp.h"
 
 namespace bpcpipeline {
 
@@ -346,7 +344,14 @@ inline std::vector<std::string> BuildTexDbTmbCandidates(const std::string &custo
 }
 
 // ---------------------------------------------------------------------------
-// Direct GPU .btx (4-byte rfmt + KTX1) parser (no CPU mip decompression, no .txd)
+// .btx parser with original-client (TextureDatabase + TinyKtx) semantics.
+// A .btx file is a u32 btxFlags followed by a KTX 1.1 container. The client
+// never CPU-decodes compressed data: every stored mip level is uploaded to
+// GL verbatim (glCompressedTexImage2D) with the header's glInternalFormat,
+// alpha handling is decided ONLY by btxFlags bit 0x02 (compressed blocks are
+// never inspected), and the compressed/uncompressed split is also driven by
+// btxFlags: (flags & 0x0C) == 0 -> compressed path, anything else -> the
+// uncompressed glType-based raster formats. No .txd is ever built.
 // ---------------------------------------------------------------------------
 
 enum BtxGlConstants : uint32_t {
@@ -356,16 +361,50 @@ enum BtxGlConstants : uint32_t {
 	BTX_GL_UNSIGNED_SHORT_4_4_4_4            = 0x8033u,
 	BTX_GL_UNSIGNED_SHORT_5_5_5_1            = 0x8034u,
 	BTX_GL_UNSIGNED_SHORT_5_6_5              = 0x8363u,
+	BTX_GL_UNSIGNED_SHORT_5_6_5_REV          = 0x8364u,
 	BTX_GL_RGB8                              = 0x8051u,
 	BTX_GL_RGBA4                             = 0x8056u,
 	BTX_GL_RGB5_A1                           = 0x8057u,
 	BTX_GL_RGBA8                             = 0x8058u,
 	BTX_GL_RGB565                            = 0x8D62u,
+	BTX_GL_COMPRESSED_RGB_S3TC_DXT1          = 0x83F0u,
+	BTX_GL_COMPRESSED_RGBA_S3TC_DXT5         = 0x83F3u,
+	BTX_GL_COMPRESSED_RGBA_PVRTC_4BPPV1      = 0x8C00u,
+	BTX_GL_COMPRESSED_RGBA_PVRTC_2BPPV1      = 0x8C03u,
+	BTX_GL_COMPRESSED_R11_EAC                = 0x9270u,
+	BTX_GL_COMPRESSED_SIGNED_RG11_EAC        = 0x9273u,
+	BTX_GL_COMPRESSED_RGB8_ETC2              = 0x9274u,
+	BTX_GL_COMPRESSED_SRGB8_ETC2             = 0x9275u,
+	BTX_GL_COMPRESSED_RGBA8_ETC2_EAC         = 0x9278u,
+	BTX_GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC  = 0x9279u,
+	BTX_GL_ETC1_RGB8_OES                     = 0x8D64u,
 	BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR      = 0x93B0u,
 	BTX_GL_COMPRESSED_RGBA_ASTC_12x12_KHR    = 0x93BDu,
 	BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4  = 0x93D0u,
 	BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12= 0x93DDu
 };
+
+// Compressed-format families by glInternalFormat (the client picks the
+// archive family by GL capability and then trusts the header verbatim).
+inline bool BtxIsAstcInternalFormat(uint32_t f)
+{
+	return (f >= BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR && f <= BTX_GL_COMPRESSED_RGBA_ASTC_12x12_KHR) ||
+	       (f >= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 && f <= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12);
+}
+inline bool BtxIsEtc2InternalFormat(uint32_t f)
+{
+	return (f >= BTX_GL_COMPRESSED_R11_EAC && f <= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC) ||
+	       f == BTX_GL_ETC1_RGB8_OES;
+}
+inline bool BtxIsS3tcInternalFormat(uint32_t f)
+{
+	return f >= BTX_GL_COMPRESSED_RGB_S3TC_DXT1 && f <= BTX_GL_COMPRESSED_RGBA_S3TC_DXT5;
+}
+inline bool BtxIsPvrtcInternalFormat(uint32_t f)
+{
+	return (f >= BTX_GL_COMPRESSED_RGBA_PVRTC_4BPPV1 && f <= BTX_GL_COMPRESSED_RGBA_PVRTC_2BPPV1) ||
+	       (f >= 0x8D00u && f <= 0x8D03u);
+}
 
 struct BtxMipSlice {
 	uint32_t width;
@@ -376,19 +415,20 @@ struct BtxMipSlice {
 };
 
 struct BtxKtxGpuInfo {
-	uint32_t rfmt;
-	uint32_t width;
+	uint32_t btxFlags;         // .btx prefix: 0x02 alpha, 0x0C uncompressed, 0x10 -> Texture bit2
+	uint32_t width;            // post-mip-policy dimensions of the first uploaded level
 	uint32_t height;
-	uint32_t glInternalFormat; // linear ASTC 0x93B0..0x93BD or uncompressed sized format
-	uint32_t glFormat;         // GL_RGBA / GL_RGB (for uncompressed or metadata)
-	uint32_t glType;           // 0 for compressed ASTC, GL_UNSIGNED_* for uncompressed
-	uint8_t  bpp;              // bytes per pixel for uncompressed (2, 3, or 4); 0 for ASTC
-	uint8_t  blockW;           // ASTC block width (4..12) or 1 for uncompressed
-	uint8_t  blockH;           // ASTC block height (4..12) or 1 for uncompressed
-	bool     isCompressed;
+	uint32_t glInternalFormat; // header value (sRGB ASTC mapped to its linear twin, headerWasSrgb)
+	uint32_t glFormat;         // GL_RGBA / GL_RGB for uncompressed; header value for compressed
+	uint32_t glType;           // 0 for compressed, GL_UNSIGNED_* for uncompressed
+	uint8_t  bpp;              // bytes per pixel for uncompressed (2, 3, or 4); 0 for compressed
+	uint8_t  blockW;           // compressed block footprint (metadata only); 1 for uncompressed
+	uint8_t  blockH;
+	bool     isCompressed;     // (btxFlags & 0x0C) == 0, exactly like the client
 	bool     isAstc;
 	bool     headerWasSrgb;
-	bool     hasAlpha;
+	bool     hasAlpha;         // btxFlags & 0x02 only; pixel data is never probed
+	bool     hasMips;          // post-policy level count != 1
 	std::vector<BtxMipSlice> mips;
 };
 
@@ -397,99 +437,22 @@ inline uint32_t ReadLE32(const uint8_t *p)
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-inline bool ProbeAstcAlphaBlocks(const uint8_t *btxData, const BtxKtxGpuInfo &info)
-{
-	if(info.mips.empty() || info.blockW == 0 || info.blockH == 0)
-		return false;
-
-	std::vector<uint8_t> decoded((size_t)info.blockW * info.blockH * 4);
-	// 1. Decode the smallest mip level (typically 1x1..4x4 = 1 single 16-byte ASTC block):
-	//    any cutout/decal/foliage/glass texture has average alpha < 255 in its top mip.
-	const BtxMipSlice &tiny = info.mips[info.mips.size() - 1];
-	uint32_t tinyBx = (tiny.width + info.blockW - 1) / info.blockW;
-	uint32_t tinyBy = (tiny.height + info.blockH - 1) / info.blockH;
-	uint32_t tinyTotal = tinyBx * tinyBy;
-	uint32_t checkTiny = tinyTotal < 4u ? tinyTotal : 4u;
-	for(uint32_t b = 0; b < checkTiny; b++){
-		const uint8_t *blk = btxData + tiny.dataOffset + b * 16u;
-		if(!basisu::astc::decompress(decoded.data(), blk, false, info.blockW, info.blockH))
-			continue;
-		uint32_t bx = b % tinyBx;
-		uint32_t by = b / tinyBx;
-		for(uint32_t yy = 0; yy < info.blockH; yy++){
-			if(by * info.blockH + yy >= tiny.height) break;
-			for(uint32_t xx = 0; xx < info.blockW; xx++){
-				if(bx * info.blockW + xx >= tiny.width) break;
-				if(decoded[(yy * info.blockW + xx) * 4 + 3] < 255)
-					return true;
-			}
-		}
-	}
-
-	// 2. Sparse 4x4 grid probe across mip 0 (at most 16 blocks = 256 bytes total) to catch
-	//    localized alpha windows on large textures without CPU-decoding full mip chains.
-	const BtxMipSlice &m0 = info.mips[0];
-	uint32_t bx0 = (m0.width + info.blockW - 1) / info.blockW;
-	uint32_t by0 = (m0.height + info.blockH - 1) / info.blockH;
-	if(bx0 == 0 || by0 == 0)
-		return false;
-	const uint32_t gridX = bx0 < 4u ? bx0 : 4u;
-	const uint32_t gridY = by0 < 4u ? by0 : 4u;
-	for(uint32_t gy = 0; gy < gridY; gy++){
-		uint32_t y = (gy * (by0 - 1)) / (gridY > 1 ? (gridY - 1) : 1);
-		for(uint32_t gx = 0; gx < gridX; gx++){
-			uint32_t x = (gx * (bx0 - 1)) / (gridX > 1 ? (gridX - 1) : 1);
-			const uint8_t *blk = btxData + m0.dataOffset + (y * bx0 + x) * 16u;
-			if(!basisu::astc::decompress(decoded.data(), blk, false, info.blockW, info.blockH))
-				continue;
-			for(uint32_t yy = 0; yy < info.blockH; yy++){
-				if(y * info.blockH + yy >= m0.height) break;
-				for(uint32_t xx = 0; xx < info.blockW; xx++){
-					if(x * info.blockW + xx >= m0.width) break;
-					if(decoded[(yy * info.blockW + xx) * 4 + 3] < 255)
-						return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-inline bool ProbeRawAlphaSample(const uint8_t *btxData, const BtxKtxGpuInfo &info)
-{
-	if(info.mips.empty() || info.glFormat == BTX_GL_RGB || info.bpp == 3)
-		return false;
-	const BtxMipSlice &m0 = info.mips[0];
-	uint32_t rowBytes = m0.width * info.bpp;
-	uint32_t rowPitch = m0.unpackAlignment == 4 ? ((rowBytes + 3u) & ~3u) : rowBytes;
-	uint32_t stepY = m0.height > 32u ? (m0.height / 32u) : 1u;
-	uint32_t stepX = m0.width > 32u ? (m0.width / 32u) : 1u;
-	for(uint32_t y = 0; y < m0.height; y += stepY){
-		const uint8_t *row = btxData + m0.dataOffset + (size_t)y * rowPitch;
-		if(info.glType == BTX_GL_UNSIGNED_BYTE && info.bpp == 4){
-			for(uint32_t x = 0; x < m0.width; x += stepX)
-				if(row[x * 4 + 3] < 255)
-					return true;
-		}else if(info.glType == BTX_GL_UNSIGNED_SHORT_4_4_4_4){
-			for(uint32_t x = 0; x < m0.width; x += stepX){
-				uint16_t v = (uint16_t)(row[x * 2] | (row[x * 2 + 1] << 8));
-				if((v & 0x0Fu) != 0x0Fu)
-					return true;
-			}
-		}else if(info.glType == BTX_GL_UNSIGNED_SHORT_5_5_5_1){
-			for(uint32_t x = 0; x < m0.width; x += stepX){
-				uint16_t v = (uint16_t)(row[x * 2] | (row[x * 2 + 1] << 8));
-				if((v & 0x01u) == 0u)
-					return true;
-			}
-		}
-	}
-	return false;
-}
-
-// Parses a .btx buffer (4-byte rfmt + KTX 1.1 container) into direct GL upload slices.
-// Returns false if corrupt or if an exotic format requires CPU fallback via brtex::decode.
-inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out, std::string *err = nullptr)
+// Parses a .btx buffer (u32 btxFlags + KTX 1.1 container) into direct GL
+// upload slices, following the original client's TinyKtx reader:
+//  - header checks: KTX identifier, endianness == 0x04030201 (byte-swapped
+//    files are rejected, exactly like TinyKtx_ReadHeader), faces 1 or 6;
+//  - numberOfMipmapLevels == 0 means 1; every level is stored as
+//    u32 imageSize + data, each level record padded to 4 bytes;
+//  - mip policy shared by CreateRaster/UpdateRaster: loadTopMip == false
+//    drops the top level (dimensions halved) when more than one level
+//    remains, keepMips == false collapses the texture to a single level,
+//    and the first uploaded level is skip = (levels != 1) ? !loadTopMip : 0.
+// Cubemap files (faces == 6) are rejected: reVC binds 2D textures only.
+// Bounds checks stand in for the client's stream reads and only reject
+// files the client would fail to read as well.
+inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
+                           std::string *err = nullptr,
+                           bool loadTopMip = true, bool keepMips = true)
 {
 	static const uint8_t kKtx11Magic[12] = {
 		0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
@@ -505,7 +468,7 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 		return false;
 	}
 
-	out.rfmt = ReadLE32(data);
+	out.btxFlags = ReadLE32(data);
 	const uint8_t *k = data + 4;
 	const size_t kn = size - 4;
 	if(ReadLE32(k + 12) != 0x04030201u){
@@ -516,70 +479,156 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 	const uint32_t glType         = ReadLE32(k + 16);
 	const uint32_t glFormat       = ReadLE32(k + 24);
 	const uint32_t glInternalOrig = ReadLE32(k + 28);
-	const uint32_t w              = ReadLE32(k + 36);
-	const uint32_t h              = ReadLE32(k + 40);
-	uint32_t nmip                 = ReadLE32(k + 56);
+	const uint32_t fileW          = ReadLE32(k + 36);
+	const uint32_t fileH          = ReadLE32(k + 40);
+	const uint32_t faces          = ReadLE32(k + 52);
+	uint32_t fileMips             = ReadLE32(k + 56);
 	const uint32_t kvBytes        = ReadLE32(k + 60);
 
-	if(w == 0 || h == 0 || w > 8192u || h > 8192u || nmip > 16u || 64ull + kvBytes > kn){
+	if(faces != 1 && faces != 6){
+		if(err) *err = "KTX11 numberOfFaces must be 1 or 6";
+		return false;
+	}
+	if(faces == 6){
+		if(err) *err = "cubemap .btx not supported";
+		return false;
+	}
+	if(fileW == 0 || fileH == 0 || fileW > 8192u || fileH > 8192u || 64ull + kvBytes > kn){
 		if(err) *err = "invalid KTX11 dimensions or key-value size";
 		return false;
 	}
-	if(nmip == 0)
-		nmip = 1;
+	if(fileMips == 0)
+		fileMips = 1;
+	if(fileMips > 16)
+		fileMips = 16;
 
-	size_t off = 64u + (size_t)kvBytes;
+	// Mip policy, identical in the client's CreateRaster and UpdateRaster.
+	uint32_t mips = fileMips;
+	uint32_t w = fileW, h = fileH;
+	if(!loadTopMip && mips > 1){
+		mips -= 1;
+		w >>= (w > 1) ? 1 : 0;
+		h >>= (h > 1) ? 1 : 0;
+	}
+	if(!keepMips)
+		mips = 1;
+	const uint32_t skip = (mips != 1 && !loadTopMip) ? 1u : 0u;
+
 	out.width = w;
 	out.height = h;
+	out.hasMips = (mips != 1);
+	// The client takes alpha exclusively from btxFlags bit 0x02 and uploads
+	// compressed blocks without ever looking inside them.
+	out.hasAlpha = (out.btxFlags & 0x02u) != 0;
+	out.isCompressed = (out.btxFlags & 0x0Cu) == 0;
 
-	// Case 1: Uncompressed GLES-native KTX1 formats (RGBA8, RGB8, RGBA4444, RGB565, RGBA5551)
-	if(glType != 0){
-		if(glType == BTX_GL_UNSIGNED_BYTE){
-			const bool isRgb = (glFormat == BTX_GL_RGB || glInternalOrig == BTX_GL_RGB8 || glInternalOrig == BTX_GL_RGB);
-			out.glInternalFormat = isRgb ? BTX_GL_RGB8 : BTX_GL_RGBA8;
-			out.glFormat         = isRgb ? BTX_GL_RGB  : BTX_GL_RGBA;
-			out.glType           = BTX_GL_UNSIGNED_BYTE;
-			out.bpp              = isRgb ? 3 : 4;
-		}else if(glType == BTX_GL_UNSIGNED_SHORT_4_4_4_4){
-			out.glInternalFormat = BTX_GL_RGBA4;
-			out.glFormat         = BTX_GL_RGBA;
-			out.glType           = BTX_GL_UNSIGNED_SHORT_4_4_4_4;
-			out.bpp              = 2;
-		}else if(glType == BTX_GL_UNSIGNED_SHORT_5_6_5){
-			out.glInternalFormat = BTX_GL_RGB565;
-			out.glFormat         = BTX_GL_RGB;
-			out.glType           = BTX_GL_UNSIGNED_SHORT_5_6_5;
-			out.bpp              = 2;
-		}else if(glType == BTX_GL_UNSIGNED_SHORT_5_5_5_1){
-			out.glInternalFormat = BTX_GL_RGB5_A1;
-			out.glFormat         = BTX_GL_RGBA;
-			out.glType           = BTX_GL_UNSIGNED_SHORT_5_5_5_1;
-			out.bpp              = 2;
-		}else{
-			if(err) *err = "unsupported uncompressed KTX11 glType";
-			return false;
+	size_t off = 64u + (size_t)kvBytes;
+
+	if(out.isCompressed){
+		// Trust glInternalFormat verbatim (the client does not second-guess
+		// the block footprint from level sizes). One deliberate deviation:
+		// sRGB ASTC formats are mapped to their linear twins because the
+		// reVC pipeline renders without an sRGB framebuffer, so the stored
+		// texel values must be sampled unmodified.
+		out.glInternalFormat = glInternalOrig;
+		out.headerWasSrgb = (glInternalOrig >= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 &&
+		                     glInternalOrig <= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12);
+		if(out.headerWasSrgb)
+			out.glInternalFormat = BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR +
+			                       (glInternalOrig - BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4);
+		out.isAstc = BtxIsAstcInternalFormat(glInternalOrig);
+		out.blockW = 4;
+		out.blockH = 4;
+		if(out.isAstc){
+			uint32_t idx = out.headerWasSrgb
+				? (glInternalOrig - BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4)
+				: (glInternalOrig - BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR);
+			out.blockW = kAstcBlocks[idx][0];
+			out.blockH = kAstcBlocks[idx][1];
 		}
+		out.glFormat = glFormat;
+		out.glType = glType;
+		out.bpp = 0;
 
-		out.blockW = 1;
-		out.blockH = 1;
-		out.isCompressed = false;
-		out.isAstc = false;
-		out.headerWasSrgb = false;
-
-		uint32_t mw = w, mh = h;
-		for(uint32_t m = 0; m < nmip; m++){
+		uint32_t mw = fileW, mh = fileH;
+		for(uint32_t m = 0; m < fileMips; m++){
 			if(off + 4u > kn)
 				break;
 			uint32_t sz = ReadLE32(k + off);
 			off += 4u;
 			if(off + sz > kn)
 				break;
+			if(m >= skip && m < skip + mips){
+				BtxMipSlice slice;
+				slice.width = mw;
+				slice.height = mh;
+				slice.dataOffset = (uint32_t)(4u + off);
+				slice.byteSize = sz;   // stored imageSize, verbatim like TinyKtx_ImageSize
+				slice.unpackAlignment = 1;
+				out.mips.push_back(slice);
+			}
+			off += sz;
+			off = (off + 3u) & ~(size_t)3u;
+			mw = mw > 1u ? (mw / 2u) : 1u;
+			mh = mh > 1u ? (mh / 2u) : 1u;
+		}
+		if(out.mips.empty()){
+			if(err) *err = "no valid compressed KTX11 mip levels";
+			return false;
+		}
+		return true;
+	}
+
+	// Uncompressed path: raster format selected by glType exactly like the
+	// client's UpdateRaster (CreateRaster additionally accepts glType ==
+	// GL_RGBA8, which is honoured here as well). GL_UNSIGNED_SHORT_5_5_5_1
+	// is kept as a tolerated superset.
+	if(glType == BTX_GL_UNSIGNED_BYTE || glType == BTX_GL_RGBA8){
+		const bool isRgb = (glType == BTX_GL_UNSIGNED_BYTE && glFormat == BTX_GL_RGB);
+		out.glInternalFormat = isRgb ? BTX_GL_RGB8 : BTX_GL_RGBA8;
+		out.glFormat         = isRgb ? BTX_GL_RGB  : BTX_GL_RGBA;
+		out.glType           = BTX_GL_UNSIGNED_BYTE;
+		out.bpp              = isRgb ? 3 : 4;
+	}else if(glType == BTX_GL_UNSIGNED_SHORT_4_4_4_4){
+		out.glInternalFormat = BTX_GL_RGBA4;
+		out.glFormat         = BTX_GL_RGBA;
+		out.glType           = BTX_GL_UNSIGNED_SHORT_4_4_4_4;
+		out.bpp              = 2;
+	}else if(glType == BTX_GL_UNSIGNED_SHORT_5_6_5 || glType == BTX_GL_UNSIGNED_SHORT_5_6_5_REV){
+		out.glInternalFormat = BTX_GL_RGB565;
+		out.glFormat         = BTX_GL_RGB;
+		out.glType           = BTX_GL_UNSIGNED_SHORT_5_6_5;
+		out.bpp              = 2;
+	}else if(glType == BTX_GL_UNSIGNED_SHORT_5_5_5_1){
+		out.glInternalFormat = BTX_GL_RGB5_A1;
+		out.glFormat         = BTX_GL_RGBA;
+		out.glType           = BTX_GL_UNSIGNED_SHORT_5_5_5_1;
+		out.bpp              = 2;
+	}else{
+		if(err) *err = "unsupported uncompressed KTX11 glType";
+		return false;
+	}
+
+	out.blockW = 1;
+	out.blockH = 1;
+	out.isAstc = false;
+	out.headerWasSrgb = false;
+
+	uint32_t mw = fileW, mh = fileH;
+	for(uint32_t m = 0; m < fileMips; m++){
+		if(off + 4u > kn)
+			break;
+		uint32_t sz = ReadLE32(k + off);
+		off += 4u;
+		if(off + sz > kn)
+			break;
+		if(m >= skip && m < skip + mips){
 			uint64_t rowBytes = (uint64_t)mw * out.bpp;
 			uint64_t rowPitch4 = (rowBytes + 3ull) & ~3ull;
 			uint8_t align = 4;
 			uint64_t needed = rowPitch4 * mh;
-			if(sz < needed){
-				if(sz < rowBytes * mh)
+			if((uint64_t)sz < needed){
+				if((uint64_t)sz < rowBytes * mh)
 					break;
 				align = 1;
 				needed = rowBytes * mh;
@@ -591,87 +640,16 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 			slice.byteSize = (uint32_t)needed;
 			slice.unpackAlignment = align;
 			out.mips.push_back(slice);
-
-			off += sz;
-			off = (off + 3u) & ~(size_t)3u;
-			mw = mw > 1u ? (mw / 2u) : 1u;
-			mh = mh > 1u ? (mh / 2u) : 1u;
 		}
-		if(out.mips.empty()){
-			if(err) *err = "no valid uncompressed KTX11 mip levels";
-			return false;
-		}
-		out.hasAlpha = ProbeRawAlphaSample(data, out);
-		return true;
-	}
-
-	// Case 2: Compressed ASTC LDR (4x4 .. 12x12). Deduce the true block footprint
-	// from mip 0's byte size because BR assets frequently store 0x93B4 in the header
-	// while the payload is 4x4 ASTC; always map to linear GL_COMPRESSED_RGBA_ASTC_*_KHR
-	// (0x93B0..0x93BD) because reVC renders without GL_FRAMEBUFFER_SRGB.
-	if(off + 4u > kn){
-		if(err) *err = "truncated KTX11 before mip0 size";
-		return false;
-	}
-	const uint32_t sz0 = ReadLE32(k + off);
-	int blockIdx = -1;
-	for(int idx = 0; idx < 14; idx++){
-		uint32_t bw = kAstcBlocks[idx][0];
-		uint32_t bh = kAstcBlocks[idx][1];
-		uint64_t need = (uint64_t)((w + bw - 1u) / bw) * (uint64_t)((h + bh - 1u) / bh) * 16ull;
-		if(need == sz0){
-			blockIdx = idx;
-			break;
-		}
-	}
-	if(blockIdx < 0){
-		if(err) *err = "unable to match ASTC block footprint to mip0 size";
-		return false;
-	}
-
-	const uint8_t bw = kAstcBlocks[blockIdx][0];
-	const uint8_t bh = kAstcBlocks[blockIdx][1];
-	out.glInternalFormat = BTX_GL_COMPRESSED_RGBA_ASTC_4x4_KHR + (uint32_t)blockIdx;
-	out.glFormat         = BTX_GL_RGBA;
-	out.glType           = 0;
-	out.bpp              = 0;
-	out.blockW           = bw;
-	out.blockH           = bh;
-	out.isCompressed     = true;
-	out.isAstc           = true;
-	out.headerWasSrgb    = (glInternalOrig >= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4 &&
-	                        glInternalOrig <= BTX_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12);
-
-	uint32_t mw = w, mh = h;
-	for(uint32_t m = 0; m < nmip; m++){
-		if(off + 4u > kn)
-			break;
-		uint32_t sz = ReadLE32(k + off);
-		off += 4u;
-		if(off + sz > kn)
-			break;
-		uint64_t need = (uint64_t)((mw + bw - 1u) / bw) * (uint64_t)((mh + bh - 1u) / bh) * 16ull;
-		if(sz < need)
-			break;
-		BtxMipSlice slice;
-		slice.width = mw;
-		slice.height = mh;
-		slice.dataOffset = (uint32_t)(4u + off);
-		slice.byteSize = (uint32_t)need;
-		slice.unpackAlignment = 1;
-		out.mips.push_back(slice);
-
 		off += sz;
 		off = (off + 3u) & ~(size_t)3u;
 		mw = mw > 1u ? (mw / 2u) : 1u;
 		mh = mh > 1u ? (mh / 2u) : 1u;
 	}
 	if(out.mips.empty()){
-		if(err) *err = "no valid ASTC mip levels in KTX11";
+		if(err) *err = "no valid uncompressed KTX11 mip levels";
 		return false;
 	}
-
-	out.hasAlpha = ProbeAstcAlphaBlocks(data, out);
 	return true;
 }
 
