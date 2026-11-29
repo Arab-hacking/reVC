@@ -636,78 +636,81 @@ struct GenericParams {
     std::vector<std::pair<std::string, uint32_t> > ints;
 };
 
+static inline bool genReadStr(const uint8_t* d, size_t n, size_t& off, std::string& out) {
+    if (off + 4 > n) return false;
+    uint32_t kl = rd32(d + off); off += 4;
+    if (kl > 4096 || off + kl > n) return false;
+    out.assign((const char*)d + off, kl); off += kl; return true;
+}
+
+static inline bool genReadTexDict(const uint8_t* d, size_t n, size_t& off, std::vector<GenericTexEntry>& out) {
+    if (off + 4 > n) return false;
+    uint32_t cnt = rd32(d + off); off += 4;
+    if (cnt > 4096) return false;
+    for (uint32_t i = 0; i < cnt; i++) {
+        GenericTexEntry e;
+        if (!genReadStr(d, n, off, e.key)) return false;
+        if (off + 12 > n || rd32(d + off) != rwTEXTURE) return false;
+        uint32_t sz = rd32(d + off + 4);
+        if ((uint64_t)off + 12 + sz > n) return false;
+        e.off = off; e.len = 12 + (size_t)sz; out.push_back(e); off += e.len;
+    }
+    return true;
+}
+
+static inline bool genReadVecDict(const uint8_t* d, size_t n, size_t& off, size_t valSize, std::vector<GenericVec4>* keep) {
+    if (off + 4 > n) return false;
+    uint32_t cnt = rd32(d + off); off += 4;
+    if (cnt > 4096) return false;
+    for (uint32_t i = 0; i < cnt; i++) {
+        std::string k;
+        if (!genReadStr(d, n, off, k)) return false;
+        if (off + valSize > n) return false;
+        if (keep) { GenericVec4 e; e.key = k; memcpy(e.v, d + off, 16); keep->push_back(e); }
+        off += valSize;
+    }
+    return true;
+}
+
 static inline bool parseGenericParams(const uint8_t* d, size_t n, GenericParams& g) {
     g = GenericParams();
     if (n < 12 || rd32(d) != 10 || rd32(d + 4) != 10) return false;   // effectsType и тип слота 0
     size_t off = 8;
-    auto rdStr = [&](std::string& out) -> bool {
-        if (off + 4 > n) return false;
-        uint32_t kl = rd32(d + off); off += 4;
-        if (kl > 4096 || off + kl > n) return false;
-        out.assign((const char*)d + off, kl); off += kl; return true;
-    };
-    auto rdTexDict = [&](std::vector<GenericTexEntry>& out) -> bool {
-        if (off + 4 > n) return false;
-        uint32_t cnt = rd32(d + off); off += 4;
-        if (cnt > 4096) return false;
-        for (uint32_t i = 0; i < cnt; i++) {
-            GenericTexEntry e;
-            if (!rdStr(e.key)) return false;
-            if (off + 12 > n || rd32(d + off) != rwTEXTURE) return false;
-            uint32_t sz = rd32(d + off + 4);
-            if ((uint64_t)off + 12 + sz > n) return false;
-            e.off = off; e.len = 12 + (size_t)sz; out.push_back(e); off += e.len;
-        }
-        return true;
-    };
-    auto rdVecDict = [&](size_t valSize, bool keepVec4) -> bool {
-        if (off + 4 > n) return false;
-        uint32_t cnt = rd32(d + off); off += 4;
-        if (cnt > 4096) return false;
-        for (uint32_t i = 0; i < cnt; i++) {
-            std::string k;
-            if (!rdStr(k)) return false;
-            if (off + valSize > n) return false;
-            if (keepVec4) { GenericVec4 e; e.key = k; memcpy(e.v, d + off, 16); g.vec4s.push_back(e); }
-            off += valSize;
-        }
-        return true;
-    };
-    if (!rdTexDict(g.textures)) return false;          // 1: textures
-    if (!rdTexDict(g.textures2)) return false;         // 2: textures2
-    {                                                  // 3: float
+    if (!genReadTexDict(d, n, off, g.textures)) return false;          // 1: textures
+    if (!genReadTexDict(d, n, off, g.textures2)) return false;         // 2: textures2
+    {                                                                  // 3: float
         if (off + 4 > n) return false;
         uint32_t cnt = rd32(d + off); off += 4;
         if (cnt > 4096) return false;
         for (uint32_t i = 0; i < cnt; i++) {
             std::string k; float v;
-            if (!rdStr(k)) return false;
+            if (!genReadStr(d, n, off, k)) return false;
             if (off + 4 > n) return false;
             memcpy(&v, d + off, 4); off += 4;
             g.floats.push_back(std::make_pair(k, v));
         }
     }
-    if (!rdVecDict(8, false)) return false;            // 4: vec2
-    if (!rdVecDict(12, false)) return false;           // 5: vec3
-    if (!rdVecDict(16, true)) return false;            // 6: vec4
-    if (!rdVecDict(64, false)) return false;           // 7: mat4
-    {                                                  // 8: string
+    if (!genReadVecDict(d, n, off, 8, nullptr)) return false;          // 4: vec2
+    if (!genReadVecDict(d, n, off, 12, nullptr)) return false;         // 5: vec3
+    if (!genReadVecDict(d, n, off, 16, &g.vec4s)) return false;        // 6: vec4
+    if (!genReadVecDict(d, n, off, 64, nullptr)) return false;         // 7: mat4
+    {                                                                  // 8: string
         if (off + 4 > n) return false;
         uint32_t cnt = rd32(d + off); off += 4;
         if (cnt > 4096) return false;
         for (uint32_t i = 0; i < cnt; i++) {
             std::string k, v;
-            if (!rdStr(k) || !rdStr(v)) return false;
+            if (!genReadStr(d, n, off, k) || !genReadStr(d, n, off, v)) return false;
             g.strings.push_back(std::make_pair(k, v));
         }
     }
-    {                                                  // 9: int
+    {                                                                  // 9: int
         if (off + 4 > n) return false;
         uint32_t cnt = rd32(d + off); off += 4;
         if (cnt > 4096) return false;
         for (uint32_t i = 0; i < cnt; i++) {
             std::string k;
-            if (!rdStr(k)) return false;
+            if (!genReadStr(d, n, off, k)) return false;
             if (off + 4 > n) return false;
             uint32_t v = rd32(d + off); off += 4;
             g.ints.push_back(std::make_pair(k, v));
@@ -782,61 +785,10 @@ static inline void fixMatFxBlob(std::vector<uint8_t>& data, RwFixStats& st) {
     if (changed) st.matfxTexFixed++;
 }
 
-static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
-    st.chunks++;
-    uint32_t ver = libidToVersion(node.libid);
-    if (!st.srcVersion) st.srcVersion = ver;
-
-    if (node.id == rwSTRUCT && parentId == rwGEOMETRY && !node.container) {
-        size_t n = node.data.size();
-        uint64_t withF = geometryStructSize(node.data.data(), n, true);
-        uint64_t noF   = geometryStructSize(node.data.data(), n, false);
-        if (withF == n) {
-            // RW < 3.4 (III/VC): после 16-байтного заголовка идут ambient/specular/diffuse — в SA их нет
-            node.data.erase(node.data.begin() + 16, node.data.begin() + 28);
-            st.geomFixed++; st.geomWithFloats++;
-        } else if (noF == n) {
-            if (ver < 0x34000) st.geomFixed++;   // помечен старой версией, но раскладка уже новая
-        } else {
-            st.geomUnknown++;                    // не смогли распознать раскладку — не трогаем данные
-        }
-    }
-    if (node.id == rwTEXTURE && node.container) {
-        // BR ссылается на текстуры как "name.png" — в SA/TXD имена без расширения
-        for (auto& k : node.kids) if (k.id == rwSTRING && !k.container) {
-            std::string nm((const char*)k.data.data(), strnlen((const char*)k.data.data(), k.data.size()));
-            bool changed = false;
-            size_t dot = nm.find_last_of('.');
-            if (dot != std::string::npos && dot > 0) {
-                std::string ext = nm.substr(dot + 1); for (auto& c : ext) c = (char)tolower((unsigned char)c);
-                if (ext == "png" || ext == "dds" || ext == "tga" || ext == "bmp" || ext == "jpg" || ext == "jpeg" || ext == "btx") { nm.resize(dot); changed = true; st.texNamesFixed++; }
-            }
-            // RW SA хранит имя в char[32]: длинные имена BR (до 40+ символов) обрезаем так же, как это делает наш TXD
-            if (nm.size() > 31) { nm.resize(31); changed = true; st.longNames++; }
-            if (changed) {
-                size_t len = (nm.size() + 1 + 3) & ~(size_t)3; if (len < 4) len = 4;
-                k.data.assign(len, 0); memcpy(k.data.data(), nm.data(), nm.size());
-            }
-            break;   // только первая строка (имя); вторая — маска
-        }
-    }
-    if (node.id == rwMATERIAL && node.container) {
-        // matfx в material extension:
-        //  - типы 1..6 (env/bump/dual): внутри лежат вложенные rwTEXTURE со СТАРЫМ libid (у VC-моделей BR) —
-        //    RwTextureStreamRead в SA принимает только версии 0x34000..0x36003, иначе чтение материала падает
-        //    и вся модель отвергается (это причина с sunrise). Прогоняем вложенные текстуры через fixTree.
-        //  - BR-тип 10 (PBR): RW SA его не знает -> модель отвергается (flowera). У таких материалов обычно НЕТ
-        //    обычного rwTEXTURE — диффуз лежит только внутри блоба (diffuseTex/albedoTex): достаём его наружу,
-        //    а сам эффект обнуляем.
-        size_t extIdx = SIZE_MAX, structIdx = SIZE_MAX; bool hasTex = false;
-        for (size_t i = 0; i < node.kids.size(); i++) { auto& k = node.kids[i]; if (k.id == rwEXTENSION && k.container) extIdx = i; else if (k.id == rwSTRUCT && !k.container) structIdx = i; else if (k.id == rwTEXTURE) hasTex = true; }
-        if (extIdx != SIZE_MAX) {
-            size_t fxIdx = SIZE_MAX;
-            for (size_t j = 0; j < node.kids[extIdx].kids.size(); j++) { auto& f = node.kids[extIdx].kids[j]; if (f.id == rwMATFX && !f.container && f.data.size() >= 4) { fxIdx = j; break; } }
-            if (fxIdx != SIZE_MAX) {
-                std::vector<MatFxTex> texs; uint32_t type = matfxTextures(node.kids[extIdx].kids[fxIdx].data.data(), node.kids[extIdx].kids[fxIdx].data.size(), texs);
-                if (type <= 6) fixMatFxBlob(node.kids[extIdx].kids[fxIdx].data, st);
-                else {
+// Конверсия BR MatFX (типы 7..10) одного материала: Generic/terrain-семантика
+// клиента + извлечение текстуры в обычный rwTEXTURE. Отдельной функцией, а не
+// внутри fixTree: MSVC падает внутренней ошибкой (C1001) на разросшемся fixTree.
+static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx, size_t fxIdx, bool hasTex, uint32_t type, const std::vector<MatFxTex>& texs, RwFixStats& st) {
                     RwNode extracted; bool got = false;
                     // Клиентская постобработка Generic: словарь разбираем целиком;
                     // materialName с «pbrTerrain» запрещает назначать материалу
@@ -951,7 +903,63 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
                         size_t at = structIdx == SIZE_MAX ? 0 : structIdx + 1;
                         node.kids.insert(node.kids.begin() + at, std::move(extracted)); st.matfxTexExtracted++;
                     }
-                }
+}
+
+static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
+    st.chunks++;
+    uint32_t ver = libidToVersion(node.libid);
+    if (!st.srcVersion) st.srcVersion = ver;
+
+    if (node.id == rwSTRUCT && parentId == rwGEOMETRY && !node.container) {
+        size_t n = node.data.size();
+        uint64_t withF = geometryStructSize(node.data.data(), n, true);
+        uint64_t noF   = geometryStructSize(node.data.data(), n, false);
+        if (withF == n) {
+            // RW < 3.4 (III/VC): после 16-байтного заголовка идут ambient/specular/diffuse — в SA их нет
+            node.data.erase(node.data.begin() + 16, node.data.begin() + 28);
+            st.geomFixed++; st.geomWithFloats++;
+        } else if (noF == n) {
+            if (ver < 0x34000) st.geomFixed++;   // помечен старой версией, но раскладка уже новая
+        } else {
+            st.geomUnknown++;                    // не смогли распознать раскладку — не трогаем данные
+        }
+    }
+    if (node.id == rwTEXTURE && node.container) {
+        // BR ссылается на текстуры как "name.png" — в SA/TXD имена без расширения
+        for (auto& k : node.kids) if (k.id == rwSTRING && !k.container) {
+            std::string nm((const char*)k.data.data(), strnlen((const char*)k.data.data(), k.data.size()));
+            bool changed = false;
+            size_t dot = nm.find_last_of('.');
+            if (dot != std::string::npos && dot > 0) {
+                std::string ext = nm.substr(dot + 1); for (auto& c : ext) c = (char)tolower((unsigned char)c);
+                if (ext == "png" || ext == "dds" || ext == "tga" || ext == "bmp" || ext == "jpg" || ext == "jpeg" || ext == "btx") { nm.resize(dot); changed = true; st.texNamesFixed++; }
+            }
+            // RW SA хранит имя в char[32]: длинные имена BR (до 40+ символов) обрезаем так же, как это делает наш TXD
+            if (nm.size() > 31) { nm.resize(31); changed = true; st.longNames++; }
+            if (changed) {
+                size_t len = (nm.size() + 1 + 3) & ~(size_t)3; if (len < 4) len = 4;
+                k.data.assign(len, 0); memcpy(k.data.data(), nm.data(), nm.size());
+            }
+            break;   // только первая строка (имя); вторая — маска
+        }
+    }
+    if (node.id == rwMATERIAL && node.container) {
+        // matfx в material extension:
+        //  - типы 1..6 (env/bump/dual): внутри лежат вложенные rwTEXTURE со СТАРЫМ libid (у VC-моделей BR) —
+        //    RwTextureStreamRead в SA принимает только версии 0x34000..0x36003, иначе чтение материала падает
+        //    и вся модель отвергается (это причина с sunrise). Прогоняем вложенные текстуры через fixTree.
+        //  - BR-тип 10 (PBR): RW SA его не знает -> модель отвергается (flowera). У таких материалов обычно НЕТ
+        //    обычного rwTEXTURE — диффуз лежит только внутри блоба (diffuseTex/albedoTex): достаём его наружу,
+        //    а сам эффект обнуляем.
+        size_t extIdx = SIZE_MAX, structIdx = SIZE_MAX; bool hasTex = false;
+        for (size_t i = 0; i < node.kids.size(); i++) { auto& k = node.kids[i]; if (k.id == rwEXTENSION && k.container) extIdx = i; else if (k.id == rwSTRUCT && !k.container) structIdx = i; else if (k.id == rwTEXTURE) hasTex = true; }
+        if (extIdx != SIZE_MAX) {
+            size_t fxIdx = SIZE_MAX;
+            for (size_t j = 0; j < node.kids[extIdx].kids.size(); j++) { auto& f = node.kids[extIdx].kids[j]; if (f.id == rwMATFX && !f.container && f.data.size() >= 4) { fxIdx = j; break; } }
+            if (fxIdx != SIZE_MAX) {
+                std::vector<MatFxTex> texs; uint32_t type = matfxTextures(node.kids[extIdx].kids[fxIdx].data.data(), node.kids[extIdx].kids[fxIdx].data.size(), texs);
+                if (type <= 6) fixMatFxBlob(node.kids[extIdx].kids[fxIdx].data, st);
+                else convertBrMatFx(node, extIdx, structIdx, fxIdx, hasTex, type, texs, st);
             }
         }
     }
