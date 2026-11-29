@@ -80,5 +80,10 @@ extern bool gbNoMovies;
 // 0 - main.scm (story), 1 - freeroam_miami.scm, 2 - main_d.scm.
 // ReVC.ini: [Script] StartScript
 extern int32 gStartScript;
+#ifdef USE_SCRIPTLESS_MODE
+// ReVC.ini: [Script] UseScriptFile=0 runs no script at all and spawns the
+// player natively (freeroam / multiplayer base).
+extern bool gUseScriptFile;
+#endif
 
 #endif // __GTA_MAIN_H__

@@ -599,6 +599,9 @@ bool LoadINISettings()
 		debug("reVC.ini: [Script] StartScript=%d is out of range (0..2), using 0\n", gStartScript);
 		gStartScript = 0;
 	}
+#ifdef USE_SCRIPTLESS_MODE
+	ReadIniIfExists("Script", "UseScriptFile", &gUseScriptFile);
+#endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	bool migrate = cfg.get("FrontendOptions").size() != 0;
@@ -709,6 +712,9 @@ void SaveINISettings()
 	StoreIni("General", "NoMovies", gbNoMovies);
 #endif
 	StoreIni("Script", "StartScript", gStartScript);
+#ifdef USE_SCRIPTLESS_MODE
+	StoreIni("Script", "UseScriptFile", gUseScriptFile);
+#endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {
 		for (int j = 0; j < NUM_MENUROWS; j++) {

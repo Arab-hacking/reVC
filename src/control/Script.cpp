@@ -752,6 +752,15 @@ void CTheScripts::Init()
 	MissionCleanUp.Init();
 	UpsideDownCars.Init();
 	StuckCars.Init();
+#ifdef USE_SCRIPTLESS_MODE
+	if (!gUseScriptFile) {
+		// No .scm at all: ScriptSpace stays zeroed and no script is started.
+		// CGame::Initialise spawns the player natively in this mode.
+		debug("CTheScripts::Init: scriptless mode, no script file is loaded\n");
+		ScriptlessMode();
+		return;
+	}
+#endif
 #ifdef USE_DEBUG_SCRIPT_LOADER
 	// glfwGetKey doesn't work because of CGame::Initialise is blocking
 	// The startup keys are temporary overrides of [Script] StartScript.
@@ -839,6 +848,70 @@ void CTheScripts::Init()
 	AlreadySavedGame = false;
 #endif
 }
+
+#ifdef USE_SCRIPTLESS_MODE
+// No script is loaded, so treat the space as an all-zero script and skip the
+// header parsers that would otherwise read garbage offsets out of it.
+void CTheScripts::ScriptlessMode()
+{
+	pActiveScripts = nil;
+	StoreVehicleIndex = -1;
+	StoreVehicleWasRandom = true;
+	OnAMissionFlag = 0;
+	LastMissionPassedTime = (uint32)-1;
+	LastRandomPedId = -1;
+	for (int i = 0; i < MAX_NUM_USED_OBJECTS; i++){
+		memset(&UsedObjectArray[i].name, 0, sizeof(UsedObjectArray[i].name));
+		UsedObjectArray[i].index = 0;
+	}
+	NumberOfUsedObjects = 0;
+	bAlreadyRunningAMissionScript = false;
+	bUsingAMultiScriptFile = false;
+	for (int i = 0; i < MAX_NUM_MISSION_SCRIPTS; i++)
+		MultiScriptArray[i] = 0;
+	NumberOfExclusiveMissionScripts = 0;
+	NumberOfMissionScripts = 0;
+	LargestMissionScriptSize = 0;
+	MainScriptSize = 0;
+	FailCurrentMission = 0;
+	DbgFlag = false;
+	NumScriptDebugLines = 0;
+	RiotIntensity = 0;
+	bPlayerHasMetDebbieHarry = false;
+	bPlayerIsInTheStatium = false;
+	for (int i = 0; i < MAX_NUM_SCRIPT_SPHERES; i++){
+		ScriptSphereArray[i].m_bInUse = false;
+		ScriptSphereArray[i].m_Index = 1;
+		ScriptSphereArray[i].m_Id = 0;
+		ScriptSphereArray[i].m_vecCenter = CVector(0.0f, 0.0f, 0.0f);
+		ScriptSphereArray[i].m_fRadius = 0.0f;
+	}
+	for (int i = 0; i < MAX_NUM_INTRO_TEXT_LINES; i++)
+		IntroTextLines[i].Reset();
+	NumberOfIntroTextLinesThisFrame = 0;
+	UseTextCommands = 0;
+	for (int i = 0; i < MAX_NUM_INTRO_RECTANGLES; i++){
+		IntroRectangles[i].m_bIsUsed = false;
+		IntroRectangles[i].m_bBeforeFade = false;
+		IntroRectangles[i].m_nTextureId = -1;
+		IntroRectangles[i].m_sRect = CRect(0.0f, 0.0f, 0.0f, 0.0f);
+		IntroRectangles[i].m_sColor = CRGBA(255, 255, 255, 255);
+	}
+	NumberOfIntroRectanglesThisFrame = 0;
+	RemoveScriptTextureDictionary();
+	for (int i = 0; i < MAX_NUM_BUILDING_SWAPS; i++){
+		BuildingSwapArray[i].m_pBuilding = nil;
+		BuildingSwapArray[i].m_nNewModel = -1;
+		BuildingSwapArray[i].m_nOldModel = -1;
+	}
+	for (int i = 0; i < MAX_NUM_INVISIBILITY_SETTINGS; i++)
+		InvisibilitySettingArray[i] = nil;
+#ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
+	UsingMobileScript = false;
+	AlreadySavedGame = false;
+#endif
+}
+#endif // USE_SCRIPTLESS_MODE
 
 void CTheScripts::RemoveScriptTextureDictionary()
 {

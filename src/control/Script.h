@@ -476,6 +476,12 @@ public:
 
 	static void Init();
 	static void Process();
+#ifdef USE_SCRIPTLESS_MODE
+	// Scriptless (freeroam/multiplayer) mode: no script file is loaded and no
+	// script is started. Resets the script-side world state the engine still
+	// reads, so the rest of the game runs with zero active scripts.
+	static void ScriptlessMode();
+#endif
 
 	static CRunningScript* StartTestScript();
 	static bool IsPlayerOnAMission();

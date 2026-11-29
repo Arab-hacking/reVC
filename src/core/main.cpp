@@ -102,6 +102,9 @@ bool gbNoMovies;
 #endif
 // 0 - main.scm (story), 1 - freeroam_miami.scm, 2 - main_d.scm
 int32 gStartScript = 0;
+#ifdef USE_SCRIPTLESS_MODE
+bool gUseScriptFile = true;
+#endif
 
 volatile int32 frameCount;
 

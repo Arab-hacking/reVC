@@ -60,6 +60,12 @@ public:
 	static bool InitialiseOnceAfterRW(void);
 	static void FinalShutdown(void);
 	static bool Initialise(const char *datFile);
+#ifdef USE_SCRIPTLESS_MODE
+	// Spawns the player without any script (creates the player ped, places it
+	// at SCRIPTLESS_SPAWN_*, attaches the camera). Used when [Script]
+	// UseScriptFile=0.
+	static void SpawnPlayerWithoutScript(void);
+#endif
 	static bool ShutDown(void);
 	static void ReInitGameObjectVariables(void);
 	static void ReloadIPLs(void);

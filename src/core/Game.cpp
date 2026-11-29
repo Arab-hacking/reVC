@@ -2,6 +2,9 @@
 #include "platform.h"
 
 #include "Game.h"
+#include "ModelIndices.h"
+#include "Camera.h"
+#include "PlayerPed.h"
 #include "main.h"
 #include "RwHelper.h"
 #include "Accident.h"
@@ -364,6 +367,43 @@ CGame::FinalShutdown(void)
 	CdStreamShutdown();
 }
 
+#ifdef USE_SCRIPTLESS_MODE
+// Native replacement for the CREATE_PLAYER / SET_PLAYER_COORDINATES /
+// CAMERA_ON script commands used by main.scm and freeroam_miami.scm.
+// Only meaningful when no script is running.
+void CGame::SpawnPlayerWithoutScript()
+{
+	const int32 index = 0;
+
+	if (!CStreaming::HasModelLoaded(MI_PLAYER)) {
+		CStreaming::RequestSpecialModel(MI_PLAYER, "player", STREAMFLAGS_DONT_REMOVE | STREAMFLAGS_DEPENDENCY);
+		CStreaming::LoadAllRequestedModels(false);
+	}
+
+	CPlayerPed::SetupPlayerPed(index);
+	CWorld::Players[index].m_pPed->CharCreatedBy = MISSION_CHAR;
+	CPlayerPed::DeactivatePlayerPed(index);
+
+	CVector pos(SCRIPTLESS_SPAWN_X, SCRIPTLESS_SPAWN_Y, SCRIPTLESS_SPAWN_Z);
+	// z <= MAP_Z_LOW_LIMIT means "use the ground height at this x/y".
+	pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	pos.z += CWorld::Players[index].m_pPed->GetDistanceFromCentreOfMassToBaseOfModel();
+	CWorld::Players[index].m_pPed->SetPosition(pos);
+	CPlayerPed::ReactivatePlayerPed(index);
+
+	float heading = DEGTORAD(SCRIPTLESS_SPAWN_HEADING);
+	CWorld::Players[index].m_pPed->m_fRotationCur = heading;
+	CWorld::Players[index].m_pPed->m_fRotationDest = heading;
+	CWorld::Players[index].m_pPed->SetHeading(heading);
+
+	// Point the camera at the player instead of the script-driven intro shot.
+	TheCamera.Init();
+	TheCamera.RestoreWithJumpCut();
+
+	debug("CGame::Initialise: scriptless mode, player spawned at %.1f %.1f %.1f\n", pos.x, pos.y, pos.z);
+}
+#endif
+
 bool CGame::Initialise(const char* datFile)
 {
 	ResetLoadingScreenBar();
@@ -562,9 +602,19 @@ bool CGame::Initialise(const char* datFile)
 	if ( !TheMemoryCard.m_bWantToLoad )
 #endif
 	{
+#ifdef USE_SCRIPTLESS_MODE
+		if (gUseScriptFile) {
+			CTheScripts::StartTestScript();
+			CTheScripts::Process();
+			TheCamera.Process();
+		} else {
+			SpawnPlayerWithoutScript();
+		}
+#else
 		CTheScripts::StartTestScript();
 		CTheScripts::Process();
 		TheCamera.Process();
+#endif
 	}
 
 	LoadingScreen("Loading the Game", "Load scene", nil);
@@ -721,9 +771,19 @@ void CGame::ReInitGameObjectVariables(void)
 #endif
 	{
 		CCranes::InitCranes();
+#ifdef USE_SCRIPTLESS_MODE
+		if (gUseScriptFile) {
+			CTheScripts::StartTestScript();
+			CTheScripts::Process();
+			TheCamera.Process();
+		} else {
+			CGame::SpawnPlayerWithoutScript();
+		}
+#else
 		CTheScripts::StartTestScript();
 		CTheScripts::Process();
 		TheCamera.Process();
+#endif
 		CTrain::InitTrains();
 		CPlane::InitPlanes();
 	}

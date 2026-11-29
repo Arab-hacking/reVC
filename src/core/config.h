@@ -393,6 +393,17 @@ enum Config {
 
 // Script
 #define USE_DEBUG_SCRIPT_LOADER	// Loads main.scm by default. Hold R for main_freeroam.scm and D for main_d.scm
+// No-script (freeroam/multiplayer) mode: [Script] UseScriptFile=0 in reVC.ini
+// loads no .scm at all and spawns the player natively from CGame::Initialise.
+#define USE_SCRIPTLESS_MODE
+#ifdef USE_SCRIPTLESS_MODE
+// Native spawn point used when no script is running: Starfish Island mansion.
+// The ground Z is resolved from the loaded map at spawn time.
+#define SCRIPTLESS_SPAWN_X	79.7f
+#define SCRIPTLESS_SPAWN_Y	(-867.3f)
+#define SCRIPTLESS_SPAWN_Z	10.5f
+#define SCRIPTLESS_SPAWN_HEADING	180.0f	// degrees
+#endif
 #define USE_MEASUREMENTS_IN_METERS // makes game use meters instead of feet in script
 #define USE_PRECISE_MEASUREMENT_CONVERTION // makes game convert feet to meeters more precisely
 #define SUPPORT_JAPANESE_SCRIPT
