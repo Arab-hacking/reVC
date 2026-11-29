@@ -13,6 +13,7 @@
 #include "CustomCol.h"
 #include "BpcPipeline.h"
 #include "brformats.h"
+#include "brtex.h"
 #include "CdStream.h"
 #include "ColStore.h"
 #include "FileLoader.h"
@@ -98,7 +99,24 @@ static void WriteFileBytes(const char *path, const std::vector<uint8> &bytes)
 	std::fclose(f);
 }
 
-static std::vector<uint8> MakeAstcBtxSized(uint32 w, uint32 h)
+static std::vector<uint8> MakeRgb565Btx(uint32 glType, uint16 pixel, uint32 flags = 0x08u)
+{
+	static const uint8 kKtxMagic[12] = {
+		0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
+	};
+	std::vector<uint8> b;
+	PutU32(b, flags);
+	b.insert(b.end(), kKtxMagic, kKtxMagic + 12);
+	PutU32(b, 0x04030201u); PutU32(b, glType); PutU32(b, 2u); PutU32(b, 0x1907u);
+	PutU32(b, 0x8D62u); PutU32(b, 0x1907u);
+	PutU32(b, 1u); PutU32(b, 1u); PutU32(b, 0u); PutU32(b, 0u);
+	PutU32(b, 1u); PutU32(b, 1u); PutU32(b, 0u); PutU32(b, 4u);
+	PutU16(b, pixel);
+	PutU16(b, 0u);
+	return b;
+}
+
+static std::vector<uint8> MakeAstcBtxSized(uint32 w, uint32 h, uint32 flags = 1u)
 {
 	static const uint8 kKtxMagic[12] = {
 		0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
@@ -111,7 +129,7 @@ static std::vector<uint8> MakeAstcBtxSized(uint32 w, uint32 h)
 	const uint32 by = (h + 3u) / 4u;
 	const uint32 imgBytes = bx * by * 16u;
 	std::vector<uint8> b;
-	PutU32(b, 1u);
+	PutU32(b, flags);
 	b.insert(b.end(), kKtxMagic, kKtxMagic + 12);
 	PutU32(b, 0x04030201u); PutU32(b, 0u); PutU32(b, 1u); PutU32(b, 0u);
 	PutU32(b, 0x93D0u); PutU32(b, 0x1908u);
@@ -375,6 +393,7 @@ struct AtomicModelStub : CBaseModelInfo {
 };
 static AtomicModelStub g_model200;
 static AtomicModelStub g_model201;
+static AtomicModelStub g_model202;
 CBaseModelInfo *CModelInfo::ms_modelInfoPtrs[MODELINFOSIZE];
 CBaseModelInfo::CBaseModelInfo(ModelInfoType t)
 	: m_type((uint8)t), m_num2dEffects(0), m_bOwnsColModel(false),
@@ -397,14 +416,19 @@ CSimpleModelInfo *CModelInfo::AddSimpleModel(int id) {
 		ms_modelInfoPtrs[id] = &g_model201;
 		return (CSimpleModelInfo*)&g_model201;
 	}
+	if(id == 202){
+		ms_modelInfoPtrs[id] = &g_model202;
+		return (CSimpleModelInfo*)&g_model202;
+	}
 	return nullptr;
 }
 CBaseModelInfo *CModelInfo::GetModelInfo(const char *, int *id) { if(id) *id = -1; return nullptr; }
-void CModelInfo::ShutDown(void) { ms_modelInfoPtrs[200] = nullptr; ms_modelInfoPtrs[201] = nullptr; }
+void CModelInfo::ShutDown(void) { ms_modelInfoPtrs[200] = nullptr; ms_modelInfoPtrs[201] = nullptr; ms_modelInfoPtrs[202] = nullptr; }
 
 bool CFileLoader::LoadAtomicFile(RwStream *, uint32 modelId) {
-	if((modelId == 200 || modelId == 201) && rw::Texture::findCB){
-		const char *tname = (modelId == 200) ? "skin_preview_gpu" : "skin_preview_cpu";
+	if((modelId == 200 || modelId == 201 || modelId == 202) && rw::Texture::findCB){
+		const char *tname = (modelId == 200) ? "skin_preview_gpu"
+			: ((modelId == 201) ? "skin_preview_cpu" : "missing_tex_fallback");
 		RwTexture *t = rw::Texture::findCB(tname);
 		if(t){
 			RwTextureAddRef(t);
@@ -414,7 +438,8 @@ bool CFileLoader::LoadAtomicFile(RwStream *, uint32 modelId) {
 			g_testAtomic.object.object.type = rpATOMIC;
 			g_testAtomic.geometry = &g_testGeom;
 			g_testMat.texture = t;
-			((modelId == 200) ? g_model200 : g_model201).obj = (RwObject*)&g_testAtomic;
+			AtomicModelStub &stub = (modelId == 200) ? g_model200 : ((modelId == 201) ? g_model201 : g_model202);
+			stub.obj = (RwObject*)&g_testAtomic;
 			return true;
 		}
 	}
@@ -452,17 +477,21 @@ static void RunImmediateUpgradeCase(int modelId, bool astcSupported)
 	g_testMat.texture = nullptr;
 	((modelId == 200) ? g_model200 : g_model201).obj = nullptr;
 
-	// First load WITHOUT ScopedImmediateTextures -> gets 4x4 .tmb preview
+	// First load WITHOUT ScopedImmediateTextures -> gets 4x4 .tmb preview with brFlags=0x01
 	Check(CCustomModels::Load(modelId), "load model with .tmb preview");
 	Check(g_testMat.texture && g_testMat.texture->raster, "material bound to preview texture");
 	Check(g_testMat.texture->raster->width == 4 && g_testMat.texture->raster->height == 4,
 		"initial preview texture raster is 4x4");
+	Check((g_testMat.texture->brFlags & 0x01u) != 0,
+		"preview texture sets brFlags preview bit 0x01");
 
 	// Now call UpgradeModelTexturesImmediate -> MUST upgrade to 8x8 immediately
-	// in BOTH hardware ASTC mode and CPU-fallback mode!
+	// in BOTH hardware ASTC mode and CPU-fallback mode and preserve brFlags 0x04!
 	CCustomModels::UpgradeModelTexturesImmediate(modelId);
 	Check(g_testMat.texture->raster->width == 8 && g_testMat.texture->raster->height == 8,
 		"UpgradeModelTexturesImmediate upgraded material preview to 8x8");
+	Check((g_testMat.texture->brFlags & 0x01u) == 0 && (g_testMat.texture->brFlags & 0x04u) != 0,
+		"UpgradeModelTexturesImmediate clears brFlags 0x01 and preserves btxFlags 0x10 -> brFlags 0x04");
 	RwTextureDestroy(g_testMat.texture);
 	g_testMat.texture = nullptr;
 	((modelId == 200) ? g_model200 : g_model201).obj = nullptr;
@@ -484,18 +513,21 @@ int main()
 	// Deliberately plant bogus data/surface.dat AND data/mapzones.json in common.bpc
 	WriteFileBytes("custom/zip/common.bpc", MakeZip({
 		{ "data/config.dat", Bytes("CDIMAGE mesh/world.bpc\n") },
-		{ "data/texdb.dat", Bytes("TEXDB textures/skins_db\n") },
+		{ "data/texdb.dat", Bytes("TEXDB textures/skins_db\nTEXDB textures/priority_second\n") },
 		{ "data/surface.dat", Bytes("RUBBER 0.99\nHARD 0.99 0.99\nROAD 0.99 0.99 0.99\nLOOSE 0.99 0.99 0.99 0.99\nSAND 0.99 0.99 0.99 0.99 0.99\nWET 0.99 0.99 0.99 0.99 0.99 0.99\n") },
 		{ "data/mapzones.json", Bytes("{\"zones\":[{\"name\":\"z\",\"min\":[-100,-100,-100],\"max\":[100,100,100],\"weather\":3}]}") }
 	}, true));
 	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
 		{ "prop_skin_200.mod", MakeSimpleEncryptedMod() },
-		{ "prop_skin_201.mod", MakeSimpleEncryptedMod() }
+		{ "prop_skin_201.mod", MakeSimpleEncryptedMod() },
+		{ "prop_missing_202.mod", MakeSimpleEncryptedMod() }
 	}, false));
 
 	std::vector<std::pair<std::string, std::vector<uint8>>> skinTexEntries;
-	skinTexEntries.push_back(std::make_pair("skin_preview_gpu.btx", MakeAstcBtxSized(8, 8)));
-	skinTexEntries.push_back(std::make_pair("skin_preview_cpu.btx", MakeAstcBtxSized(8, 8)));
+	skinTexEntries.push_back(std::make_pair("skin_preview_gpu.btx", MakeAstcBtxSized(8, 8, 0x11u)));
+	skinTexEntries.push_back(std::make_pair("skin_preview_cpu.btx", MakeAstcBtxSized(8, 8, 0x11u)));
+	skinTexEntries.push_back(std::make_pair("replaceme.btx", MakeAstcBtxSized(4, 4, 0x01u)));
+	skinTexEntries.push_back(std::make_pair("sub/prio_dup.btx", MakeAstcBtxSized(8, 8, 0x01u)));
 	for(int i = 1; i < 40; ++i){
 		char btxName[64];
 		std::snprintf(btxName, sizeof(btxName), "skin_%02d.btx", i);
@@ -503,8 +535,11 @@ int main()
 	}
 	WriteFileBytes("custom/zip/textures/skins_db.astc.bpc", MakeZip(skinTexEntries, false));
 	WriteFileBytes("custom/zip/textures/skins_db.astc.bpc.tmb", MakeZip({
-		{ "skin_preview_gpu.btx", MakeAstcBtxSized(4, 4) },
-		{ "skin_preview_cpu.btx", MakeAstcBtxSized(4, 4) }
+		{ "skin_preview_gpu.btx", MakeAstcBtxSized(4, 4, 0x11u) },
+		{ "skin_preview_cpu.btx", MakeAstcBtxSized(4, 4, 0x11u) }
+	}, false));
+	WriteFileBytes("custom/zip/textures/priority_second.astc.bpc", MakeZip({
+		{ "sub/prio_dup.btx", MakeAstcBtxSized(16, 16, 0x01u) }
 	}, false));
 
 	// Exercise BMP skin path for skin_00 and .btx skin path for skin_01..skin_39
@@ -519,6 +554,9 @@ int main()
 	CBaseModelInfo *mi201 = CModelInfo::AddSimpleModel(201);
 	mi201->SetModelName("prop_skin_201");
 	mi201->SetTexDictionary("shared_native");
+	CBaseModelInfo *mi202 = CModelInfo::AddSimpleModel(202);
+	mi202->SetModelName("prop_missing_202");
+	mi202->SetTexDictionary("shared_native");
 
 	CCustomModels::Initialise();
 
@@ -568,6 +606,44 @@ int main()
 	CTxdStore::SetCurrentTxd(slot);
 	RunImmediateUpgradeCase(200, true);
 	RunImmediateUpgradeCase(201, false);
+
+	// 5. brtex RAW_565 0x8364 vs 0x8363 R/B channel parity + first-TexDB wins + replaceme fallback
+	{
+		brtex::Texture tRev, tStd;
+		std::string perr;
+		std::vector<uint8> bRev = MakeRgb565Btx(0x8364u, 0x001Fu); // BGR565: R in low 5 bits
+		std::vector<uint8> bStd = MakeRgb565Btx(0x8363u, 0xF800u); // RGB565: R in high 5 bits
+		Check(brtex::parseBtx(bRev.data(), bRev.size(), tRev, &perr) && !tRev.mips.empty(),
+			"brtex::parseBtx decodes 0x8364 RGB565_REV");
+		Check(brtex::parseBtx(bStd.data(), bStd.size(), tStd, &perr) && !tStd.mips.empty(),
+			"brtex::parseBtx decodes 0x8363 RGB565");
+		Check(tRev.mips[0].rgba[0] == 255 && tRev.mips[0].rgba[1] == 0 && tRev.mips[0].rgba[2] == 0,
+			"0x8364 BGR565 low-bits red decodes to R=255,G=0,B=0 without R/B inversion");
+		Check(tStd.mips[0].rgba[0] == 255 && tStd.mips[0].rgba[1] == 0 && tStd.mips[0].rgba[2] == 0,
+			"0x8363 RGB565 high-bits red decodes to R=255,G=0,B=0");
+
+		// First TexDB wins ("skins_db" has 8x8 sub/prio_dup.btx; "priority_second" has 16x16)
+		RwTexture *dupTex = CCustomModels::SkinTextureFromBtx("prio_dup");
+		Check(dupTex && dupTex->raster && dupTex->raster->width == 8 && dupTex->raster->height == 8,
+			"first TexDB in texdb.dat wins over later TexDB with same texture");
+		if(dupTex) RwTextureDestroy(dupTex);
+
+		// Missing texture inside model load resolves TexDB "replaceme" fallback
+		std::memset(&rw::gl3::gl3Caps, 0, sizeof(rw::gl3::gl3Caps));
+		rw::gl3::gl3Caps.glversion = 33;
+		rw::gl3::gl3Caps.astcSupported = true;
+		CTimer::SetFrameCounter(CTimer::GetFrameCounter() + 1);
+		g_testMat.texture = nullptr;
+		g_model202.obj = nullptr;
+		Check(CCustomModels::Load(202), "model with missing texture loads via replaceme fallback");
+		Check(g_testMat.texture && std::strcmp(g_testMat.texture->name, "replaceme") == 0,
+			"BpcDirectTexFindCB falls back to replaceme when texture is absent everywhere");
+		if(g_testMat.texture){
+			RwTextureDestroy(g_testMat.texture);
+			g_testMat.texture = nullptr;
+		}
+		g_model202.obj = nullptr;
+	}
 
 	CTxdStore::RemoveTxd(slot);
 	CCustomModels::Shutdown();

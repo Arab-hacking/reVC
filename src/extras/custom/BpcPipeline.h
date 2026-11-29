@@ -192,11 +192,43 @@ inline std::vector<std::string> ParseConfigCdImages(const char *data, size_t siz
 	return out;
 }
 
+inline std::string PathFileName(const std::string &p)
+{
+	size_t s = p.find_last_of("/\\");
+	return (s == std::string::npos) ? p : p.substr(s + 1);
+}
+
+inline std::string PathStripAllExt(const std::string &p)
+{
+	std::string out = p;
+	for(size_t i = 0; i < out.size(); i++)
+		if(out[i] == '\\') out[i] = '/';
+	size_t s = out.rfind('/');
+	size_t d = out.find('.', (s == std::string::npos) ? 0 : (s + 1));
+	return (d == std::string::npos) ? out : out.substr(0, d);
+}
+
+inline std::string PathStemLastExt(const std::string &p)
+{
+	std::string f = PathFileName(p);
+	size_t d = f.rfind('.');
+	return (d == std::string::npos) ? f : f.substr(0, d);
+}
+
 // Parses "TEXDB <base>" entries from data/texdb.dat in declaration order.
-// Strips any trailing .astc.bpc / .bpc / .tmb suffix so callers uniformly
-// expand <base> -> <base>.astc.bpc and <base>.tmb.
+// Strips any trailing .astc.bpc / .dxt.bpc / .pvrtc.bpc / .etc2.bpc / .bpc / .zip / .tmb suffix
+// so callers uniformly expand <base> -> <base>.<fmt>.{bpc,zip}[.tmb].
 inline std::vector<std::string> ParseTexDbManifest(const char *data, size_t size)
 {
+	static const char *const kSuffixes[] = {
+		".astc.bpc.tmb", ".etc2.bpc.tmb", ".pvrtc.bpc.tmb", ".dxt.bpc.tmb",
+		".astc.zip.tmb", ".etc2.zip.tmb", ".pvrtc.zip.tmb", ".dxt.zip.tmb",
+		".astc.bpc", ".etc2.bpc", ".pvrtc.bpc", ".dxt.bpc",
+		".astc.zip", ".etc2.zip", ".pvrtc.zip", ".dxt.zip",
+		".astc.tmb", ".etc2.tmb", ".pvrtc.tmb", ".dxt.tmb",
+		".bpc.tmb", ".zip.tmb",
+		".bpc", ".zip", ".tmb"
+	};
 	std::vector<std::string> out;
 	std::set<std::string> seen;
 	if(!data || size == 0)
@@ -213,15 +245,12 @@ inline std::vector<std::string> ParseTexDbManifest(const char *data, size_t size
 		std::string rel;
 		if(!ExtractDirectiveArg(line, "TEXDB", rel))
 			continue;
-		if(EndsWithCI(rel, ".astc.bpc.tmb") || EndsWithCI(rel, ".etc2.bpc.tmb"))
-			rel.erase(rel.size() - 13);
-		else if(EndsWithCI(rel, ".bpc.tmb"))
-			rel.erase(rel.size() - 8);
-		else if(EndsWithCI(rel, ".astc.bpc") || EndsWithCI(rel, ".etc2.bpc") ||
-		        EndsWithCI(rel, ".astc.tmb") || EndsWithCI(rel, ".etc2.tmb"))
-			rel.erase(rel.size() - 9);
-		else if(EndsWithCI(rel, ".bpc") || EndsWithCI(rel, ".tmb"))
-			rel.erase(rel.size() - 4);
+		for(size_t s = 0; s < sizeof(kSuffixes) / sizeof(kSuffixes[0]); s++){
+			if(EndsWithCI(rel, kSuffixes[s])){
+				rel.erase(rel.size() - std::strlen(kSuffixes[s]));
+				break;
+			}
+		}
 		if(rel.empty())
 			continue;
 		std::string key = ToLowerAscii(rel);
@@ -370,6 +399,103 @@ inline std::vector<std::string> BuildTexDbTmbCandidates(const std::string &custo
 		AppendUniquePath(cands, root + "/" + clean + ".etc2.tmb");
 	}
 	return cands;
+}
+
+struct TexDbFormatCaps {
+	bool astcSupported;
+	bool dxtSupported;
+	bool pvrtcSupported;
+	bool etc2Supported;
+
+	TexDbFormatCaps()
+		: astcSupported(false), dxtSupported(false), pvrtcSupported(false), etc2Supported(false) {}
+	TexDbFormatCaps(bool astc, bool dxt, bool pvrtc, bool etc2)
+		: astcSupported(astc), dxtSupported(dxt), pvrtcSupported(pvrtc), etc2Supported(etc2) {}
+};
+
+struct TexDbArchivePair {
+	std::string fullPath;
+	std::vector<std::string> tmbCandidates;
+};
+
+// Format suffix order matching client priority: ASTC > DXT > PVRTC > ETC2.
+// GPU-supported formats come first, then bare (""), then CPU-fallback formats
+// (with ASTC / ETC2 ahead of DXT / PVRTC since brtex CPU-decodes ASTC & ETC2).
+inline std::vector<std::string> BuildTexDbFormatSuffixOrder(const TexDbFormatCaps &caps)
+{
+	std::vector<std::string> order;
+	auto addUnique = [&](const char *s) {
+		std::string str(s);
+		for(size_t i = 0; i < order.size(); i++)
+			if(order[i] == str)
+				return;
+		order.push_back(str);
+	};
+	if(caps.astcSupported)  addUnique(".astc");
+	if(caps.dxtSupported)   addUnique(".dxt");
+	if(caps.pvrtcSupported) addUnique(".pvrtc");
+	if(caps.etc2Supported)  addUnique(".etc2");
+	addUnique("");
+	addUnique(".astc");
+	addUnique(".etc2");
+	addUnique(".dxt");
+	addUnique(".pvrtc");
+	return order;
+}
+
+// Paired (full archive, matching companion .tmb candidates) search list for a TEXDB entry.
+// Each pair keeps the container extension (.bpc, .zip) and format (.astc/.dxt/.pvrtc/.etc2)
+// synchronized between full and thumbnail archives.
+inline std::vector<TexDbArchivePair> BuildTexDbArchivePairCandidates(
+	const std::string &customRoot, const std::string &basePath, const TexDbFormatCaps &caps)
+{
+	std::vector<TexDbArchivePair> out;
+	std::string clean = SanitizeManifestRelPath(basePath);
+	if(clean.empty())
+		return out;
+	std::string root = customRoot;
+	while(!root.empty() && (root[root.size() - 1] == '/' || root[root.size() - 1] == '\\'))
+		root.erase(root.size() - 1);
+
+	std::vector<std::string> stems;
+	const bool hasDir = (clean.find('/') != std::string::npos);
+	if(StartsWithCI(clean, "zip/")){
+		AppendUniquePath(stems, root + "/" + clean);
+	}else if(!hasDir){
+		AppendUniquePath(stems, root + "/zip/textures/" + clean);
+		AppendUniquePath(stems, root + "/zip/" + clean);
+		AppendUniquePath(stems, root + "/textures/" + clean);
+		AppendUniquePath(stems, root + "/" + clean);
+	}else{
+		AppendUniquePath(stems, root + "/zip/" + clean);
+		AppendUniquePath(stems, root + "/" + clean);
+	}
+
+	const std::vector<std::string> fmts = BuildTexDbFormatSuffixOrder(caps);
+	static const char *const kContainers[2] = { ".bpc", ".zip" };
+	std::set<std::string> seenFull;
+	for(size_t fi = 0; fi < fmts.size(); fi++){
+		const std::string &fmt = fmts[fi];
+		for(int ci = 0; ci < 2; ci++){
+			const char *ext = kContainers[ci];
+			for(size_t si = 0; si < stems.size(); si++){
+				const std::string &stem = stems[si];
+				std::string full = stem + fmt + ext;
+				std::string key = ToLowerAscii(full);
+				if(!seenFull.insert(key).second)
+					continue;
+				TexDbArchivePair pair;
+				pair.fullPath = full;
+				AppendUniquePath(pair.tmbCandidates, full + ".tmb");
+				if(!fmt.empty())
+					AppendUniquePath(pair.tmbCandidates, stem + fmt + ".tmb");
+				AppendUniquePath(pair.tmbCandidates, stem + std::string(ext) + ".tmb");
+				AppendUniquePath(pair.tmbCandidates, stem + ".tmb");
+				out.push_back(pair);
+			}
+		}
+	}
+	return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +711,7 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 				break;
 			uint32_t sz = ReadLE32(k + off);
 			off += 4u;
-			if(off + sz > kn)
+			if(sz == 0 || off + sz > kn)
 				break;
 			if(m >= skip && m < skip + mips){
 				BtxMipSlice slice;
@@ -626,7 +752,7 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 	}else if(glType == BTX_GL_UNSIGNED_SHORT_5_6_5 || glType == BTX_GL_UNSIGNED_SHORT_5_6_5_REV){
 		out.glInternalFormat = BTX_GL_RGB565;
 		out.glFormat         = BTX_GL_RGB;
-		out.glType           = BTX_GL_UNSIGNED_SHORT_5_6_5;
+		out.glType           = glType; // preserve 0x8363 vs 0x8364 (REV)
 		out.bpp              = 2;
 	}else if(glType == BTX_GL_UNSIGNED_SHORT_5_5_5_1){
 		out.glInternalFormat = BTX_GL_RGB5_A1;
@@ -649,7 +775,7 @@ inline bool ParseBtxKtxGpu(const uint8_t *data, size_t size, BtxKtxGpuInfo &out,
 			break;
 		uint32_t sz = ReadLE32(k + off);
 		off += 4u;
-		if(off + sz > kn)
+		if(sz == 0 || off + sz > kn)
 			break;
 		if(m >= skip && m < skip + mips){
 			uint64_t rowBytes = (uint64_t)mw * out.bpp;

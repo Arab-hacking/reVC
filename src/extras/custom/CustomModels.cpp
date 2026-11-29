@@ -21,9 +21,9 @@
 #include <functional>
 #include <memory>
 #include <chrono>
+#include <thread>
 #include <stdio.h>		// snprintf
 #include <stdlib.h>		// getenv
-#include <ctype.h>		// tolower
 
 #include "CustomCol.h"
 #include "CustomZip.h"
@@ -94,6 +94,7 @@ struct CustomSource
 #ifdef CUSTOM_BPC_ARCHIVES
 static std::vector<std::unique_ptr<CustomZip> > customBpcArchives;
 static std::map<std::string, CustomSource> customTmbBtx;
+static std::map<std::string, CustomSource> customTmbBtxByPath;
 static std::vector<CustomSource> customBpcClsEntries;
 static std::vector<CustomSource> customBpcColEntries;
 #endif
@@ -110,6 +111,7 @@ static int32 s_bpcImmediateTexDepth = 0;
 // The legacy converters below have no external .mod/.btx/.dff/.txd inputs.
 static std::map<std::string, CustomSource> customMods;
 static std::map<std::string, CustomSource> customBtx;
+static std::map<std::string, CustomSource> customBtxByPath;
 // Every .btx whose name a model actually asked for. The archives hold far
 // more than the models reference; a texture that is never named here is
 // indexed but never prepared, which is what "lies around unused" means.
@@ -186,9 +188,75 @@ static std::string
 ToLower(const std::string &s)
 {
 	std::string r = s;
-	for(size_t i = 0; i < r.size(); i++)
-		r[i] = (char)tolower((unsigned char)r[i]);
+	for(size_t i = 0; i < r.size(); i++){
+		unsigned char c = (unsigned char)r[i];
+		if(c >= 'A' && c <= 'Z')
+			r[i] = (char)(c - 'A' + 'a');
+	}
 	return r;
+}
+
+static const CustomSource *
+FindSource(const std::map<std::string, CustomSource> &index, const std::string &key);
+
+#ifdef CUSTOM_BPC_ARCHIVES
+// TexDB dual-key lookup matching original TextureDatabase (m_byPath + m_byName):
+// paths containing '/' or '\\' prefer path-keyed lookup (dir/stem without all ext)
+// and fall back to name-keyed lookup; bare texture names look up by stem first
+// and fall back to path-keyed entries.
+static const CustomSource *
+FindTexDbSource(const std::map<std::string, CustomSource> &byPath,
+                const std::map<std::string, CustomSource> &byName,
+                const char *rawName)
+{
+	if(rawName == nil || rawName[0] == '\0')
+		return nil;
+	std::string cleanName(rawName);
+	const bool hasSlash = (cleanName.find('/') != std::string::npos || cleanName.find('\\') != std::string::npos);
+	for(size_t i = 0; i < cleanName.size(); i++)
+		if(cleanName[i] == '\\') cleanName[i] = '/';
+	std::string low = ToLower(cleanName);
+	std::string pathKey = bpcpipeline::PathStripAllExt(low);
+	std::string nameKey = bpcpipeline::PathStemLastExt(low);
+
+	if(hasSlash){
+		if(const CustomSource *hit = FindSource(byPath, pathKey))
+			return hit;
+		if(const CustomSource *hit = FindSource(byName, nameKey))
+			return hit;
+	}else{
+		if(const CustomSource *hit = FindSource(byName, low))
+			return hit;
+		if(nameKey != low){
+			if(const CustomSource *hit = FindSource(byName, nameKey))
+				return hit;
+		}
+		if(const CustomSource *hit = FindSource(byPath, pathKey))
+			return hit;
+	}
+	return nil;
+}
+#endif
+
+static const CustomSource *
+FindTexDbFullSource(const char *rawName)
+{
+#ifdef CUSTOM_BPC_ARCHIVES
+	return FindTexDbSource(customBtxByPath, customBtx, rawName);
+#else
+	return FindSource(customBtx, ToLower(rawName ? rawName : ""));
+#endif
+}
+
+static const CustomSource *
+FindTexDbTmbSource(const char *rawName)
+{
+#ifdef CUSTOM_BPC_ARCHIVES
+	return FindTexDbSource(customTmbBtxByPath, customTmbBtx, rawName);
+#else
+	(void)rawName;
+	return nil;
+#endif
 }
 
 // name without a directory part and without the extension
@@ -712,7 +780,9 @@ struct BpcIndexCounts {
 
 static void
 IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
-                      bool isThumbnailArchive, BpcIndexCounts &counts)
+                      bool isThumbnailArchive, BpcIndexCounts &counts,
+                      std::set<std::string> *registeredBtxKeys = nil,
+                      std::set<std::string> *registeredBtxPathKeys = nil)
 {
 	const CustomZip *zip = customBpcArchives[archId].get();
 	if(!zip)
@@ -737,7 +807,11 @@ IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
 
 		if(isThumbnailArchive){
 			if(ext == "btx"){
-				IndexBpcBtxEntry(customTmbBtx, stem, src, false);   // first database wins (client priority)
+				std::string btxStem = ToLower(bpcpipeline::PathStemLastExt(ent->name));
+				IndexBpcBtxEntry(customTmbBtx, btxStem, src, false);   // first database wins (client priority)
+				std::string pathKey = ToLower(bpcpipeline::PathStripAllExt(ZipNameKey(ent->name)));
+				if(!pathKey.empty() && customTmbBtxByPath.find(pathKey) == customTmbBtxByPath.end())
+					customTmbBtxByPath[pathKey] = src;
 				counts.btxs++;
 			}
 			continue;
@@ -760,7 +834,30 @@ IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
 			IndexBpcModelEntry(customDff, stem, src);
 			counts.dffs++;
 		}else if(ext == "btx"){
-			IndexBpcBtxEntry(customBtx, stem, src, true);
+			std::string btxStem = ToLower(bpcpipeline::PathStemLastExt(ent->name));
+			if(registeredBtxKeys){
+				if(!btxStem.empty() && registeredBtxKeys->insert(btxStem).second &&
+				   customBtx.find(btxStem) == customBtx.end())
+					customBtx[btxStem] = src;
+				if(btxStem.size() > 31){
+					std::string rwShort = btxStem.substr(0, 31);
+					if(registeredBtxKeys->insert(rwShort).second &&
+					   customBtx.find(rwShort) == customBtx.end())
+						customBtx[rwShort] = src;
+				}
+			}else{
+				IndexBpcBtxEntry(customBtx, btxStem, src, false);
+			}
+			std::string pathKey = ToLower(bpcpipeline::PathStripAllExt(ZipNameKey(ent->name)));
+			if(!pathKey.empty()){
+				if(registeredBtxPathKeys){
+					if(registeredBtxPathKeys->insert(pathKey).second &&
+					   customBtxByPath.find(pathKey) == customBtxByPath.end())
+						customBtxByPath[pathKey] = src;
+				}else if(customBtxByPath.find(pathKey) == customBtxByPath.end()){
+					customBtxByPath[pathKey] = src;
+				}
+			}
 			counts.btxs++;
 		}else if(ext == "txd"){
 			AddIndex(customTxdFiles, stem, src);
@@ -790,7 +887,8 @@ IndexBpcArchiveAssets(uint8 archId, const std::string &archPath, uint64 mtime,
 // partial .tmb archives, and dropping those textures loses content.
 static void
 PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 mtime,
-                     uint8 tmbArchId, std::set<std::string> &registeredKeys)
+                     uint8 tmbArchId, std::set<std::string> &registeredKeys,
+                     std::set<std::string> &registeredPathKeys)
 {
 	const CustomZip *fullZip = customBpcArchives[fullArchId].get();
 	const CustomZip *tmbZip = customBpcArchives[tmbArchId].get();
@@ -798,6 +896,7 @@ PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 m
 		return;
 
 	std::map<std::string, CustomSource> fullByName;
+	std::map<std::string, CustomSource> fullByStem;
 	const int fnum = fullZip->GetNumEntries();
 	for(int n = 0; n < fnum && (uint32)n <= 0x00FFFFFFu; n++){
 		const CustomZipEntry *ent = fullZip->GetEntry(n);
@@ -806,7 +905,11 @@ PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 m
 		CustomSource src = MakeSource(mtime, fullArchPath.c_str(), ent->name);
 		src.bpcAddr = bpcpipeline::MakeBpcAddr(fullArchId, (uint32)n);
 		snprintf(src.fname, sizeof(src.fname), "%s:%s", fullArchPath.c_str(), ent->name);
-		fullByName[ZipNameKey(ent->name)] = src;
+		std::string zkey = ZipNameKey(ent->name);
+		fullByName[zkey] = src;
+		std::string skey = ToLower(bpcpipeline::PathStemLastExt(ent->name));
+		if(!skey.empty() && fullByStem.find(skey) == fullByStem.end())
+			fullByStem[skey] = src;
 	}
 
 	const int tnum = tmbZip->GetNumEntries();
@@ -816,9 +919,15 @@ PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 m
 			continue;
 		std::string entryName = ZipNameKey(StripAllExtPath(ent->name));
 		std::map<std::string, CustomSource>::const_iterator fit = fullByName.find(entryName + ".btx");
-		if(fit == fullByName.end())
-			continue;
-		std::string key = ToLower(Stem(ent->name));
+		if(fit == fullByName.end()){
+			std::string altStem = ToLower(bpcpipeline::PathStemLastExt(ent->name));
+			fit = fullByStem.find(altStem);
+			if(fit == fullByStem.end())
+				continue;
+		}
+		if(!entryName.empty() && registeredPathKeys.insert(entryName).second)
+			customBtxByPath[entryName] = fit->second;
+		std::string key = ToLower(bpcpipeline::PathStemLastExt(ent->name));
 		if(key.empty())
 			continue;
 		if(registeredKeys.insert(key).second)
@@ -835,7 +944,10 @@ PairTexDbFullEntries(uint8 fullArchId, const std::string &fullArchPath, uint64 m
 	for(std::map<std::string, CustomSource>::const_iterator it = fullByName.begin(); it != fullByName.end(); ++it){
 		if(Extension(it->first) != "btx")
 			continue;
-		std::string key = ToLower(Stem(it->first));
+		std::string pkey = ToLower(bpcpipeline::PathStripAllExt(it->first));
+		if(!pkey.empty() && registeredPathKeys.insert(pkey).second)
+			customBtxByPath[pkey] = it->second;
+		std::string key = ToLower(bpcpipeline::PathStemLastExt(it->first));
 		if(key.empty())
 			continue;
 		if(registeredKeys.insert(key).second)
@@ -1060,18 +1172,54 @@ ScanBpcSystem(void)
 	// the full .btx is fetched from the full archive by entry name. If a
 	// database has no readable .tmb, fall back to indexing its full
 	// archive directly so such packs keep working.
+	bpcpipeline::TexDbFormatCaps texCaps;
+#if defined(CUSTOM_BPC_TEXDB) && defined(LIBRW) && defined(RW_GL3)
+	if(rw::platform == rw::PLATFORM_GL3){
+		texCaps.astcSupported = rw::gl3::gl3Caps.astcSupported;
+		texCaps.dxtSupported = rw::gl3::gl3Caps.dxtSupported;
+		texCaps.pvrtcSupported = rw::gl3::gl3Caps.pvrtcSupported;
+		texCaps.etc2Supported = rw::gl3::gl3Caps.etc2Supported ||
+		                        (rw::gl3::gl3Caps.gles && rw::gl3::gl3Caps.glversion >= 30);
+	}
+#endif
 	unsigned mountedTexDb = 0, missingTexDb = 0, mountedTmb = 0, presentBinaryTmb = 0;
 	std::set<std::string> texDbFullKeys;
+	std::set<std::string> texDbFullPathKeys;
 	for(size_t i = 0; i < texDbs.size(); i++){
-		std::vector<std::string> bpcCands = bpcpipeline::BuildTexDbBpcCandidates(gameRootPath, texDbs[i]);
-		MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]));
-		std::string bpcPath = ResolveFirstCandidatePath(bpcCands);
+		std::vector<bpcpipeline::TexDbArchivePair> pairs =
+			bpcpipeline::BuildTexDbArchivePairCandidates(gameRootPath, texDbs[i], texCaps);
+		std::vector<bpcpipeline::TexDbArchivePair> customPairs =
+			bpcpipeline::BuildTexDbArchivePairCandidates(customFolderPath, texDbs[i], texCaps);
+		pairs.insert(pairs.end(), customPairs.begin(), customPairs.end());
+
+		std::string bpcPath, tmbPath;
+		for(size_t p = 0; p < pairs.size(); p++){
+			std::string fp = ResolveExistingCasePath(pairs[p].fullPath);
+			if(fp.empty())
+				continue;
+			std::string tp = ResolveFirstCandidatePath(pairs[p].tmbCandidates);
+			if(!tp.empty()){
+				bpcPath = fp;
+				tmbPath = tp;
+				break;
+			}
+		}
+		if(bpcPath.empty()){
+			std::vector<std::string> bpcCands;
+			for(size_t p = 0; p < pairs.size(); p++)
+				bpcpipeline::AppendUniquePath(bpcCands, pairs[p].fullPath);
+			MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(gameRootPath, texDbs[i]));
+			MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]));
+			bpcPath = ResolveFirstCandidatePath(bpcCands);
+
+			std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(gameRootPath, texDbs[i]);
+			MergeCandidates(tmbCands, bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]));
+			tmbPath = ResolveFirstCandidatePath(tmbCands);
+		}
+
 		uint8 archId = 0xFFu;
 		const bool fullMounted = !bpcPath.empty() && MountBpcArchive(bpcPath, true, archId);
 
-		std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(gameRootPath, texDbs[i]);
-		MergeCandidates(tmbCands, bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]));
-		std::string tmbPath = ResolveFirstCandidatePath(tmbCands);
 		uint8 tmbArchId = 0xFFu;
 		const bool tmbMounted = !tmbPath.empty() && MountBpcArchive(tmbPath, true, tmbArchId);
 		if(!tmbPath.empty() && !tmbMounted)
@@ -1083,17 +1231,18 @@ ScanBpcSystem(void)
 			totalCounts.btxs += tc.btxs;
 			mountedTmb++;
 			if(fullMounted)
-				PairTexDbFullEntries(archId, bpcPath, (uint64)(90000u - i), tmbArchId, texDbFullKeys);
+				PairTexDbFullEntries(archId, bpcPath, (uint64)(90000u - i), tmbArchId, texDbFullKeys, texDbFullPathKeys);
 		}
 
 		if(!fullMounted){
 			missingTexDb++;
-			CUSTOM_LOG("bpc TEXDB %s: texture archive not found or unreadable (.astc.bpc/.etc2.bpc)\n", texDbs[i].c_str());
+			CUSTOM_LOG("bpc TEXDB %s: texture archive not found or unreadable (.astc/.dxt/.etc2/.pvrtc)\n", texDbs[i].c_str());
 		}else{
 			mountedTexDb++;
 			if(!tmbMounted){
 				BpcIndexCounts c;
-				IndexBpcArchiveAssets(archId, bpcPath, (uint64)(90000u - i), false, c);
+				IndexBpcArchiveAssets(archId, bpcPath, (uint64)(90000u - i), false, c,
+				                      &texDbFullKeys, &texDbFullPathKeys);
 				totalCounts.btxs += c.btxs;
 				totalCounts.txds += c.txds;
 			}
@@ -2514,14 +2663,36 @@ struct BpcTexDbLiveEntry
 	std::list<std::string>::iterator lruIt;
 };
 
-static customcache::DecodedAssetCache<PreparedRawBtx> customRawBtxCache(CUSTOM_TEXTURE_CACHE_BYTES);
-static customcache::BackgroundAssetQueue<TexDbWorkResult> customTexDbWorker(1024, 128, 2);
+#ifdef ANDROID
+static const size_t CUSTOM_RAW_BTX_CACHE_BYTES = CUSTOM_TEXTURE_CACHE_BYTES;
+static const size_t CUSTOM_BPC_TEXDB_GPU_BYTES = CUSTOM_GPU_TXD_CACHE_BYTES;
+#else
+// Desktop GL3 without hardware ASTC decodes .btx mip chains to RGBA8 (~4x larger),
+// so keep 128 MiB budgets for both decoded worker results and live TexDB textures.
+static const size_t CUSTOM_RAW_BTX_CACHE_BYTES = 128u * 1024u * 1024u;
+static const size_t CUSTOM_BPC_TEXDB_GPU_BYTES = 128u * 1024u * 1024u;
+#endif
+
+static unsigned
+DefaultTexDbWorkerThreads(void)
+{
+#ifdef ANDROID
+	return 2u;
+#else
+	unsigned hw = std::thread::hardware_concurrency();
+	return (hw >= 8u) ? 4u : ((hw >= 4u) ? 3u : 2u);
+#endif
+}
+
+static customcache::DecodedAssetCache<PreparedRawBtx> customRawBtxCache(CUSTOM_RAW_BTX_CACHE_BYTES);
+static customcache::BackgroundAssetQueue<TexDbWorkResult> customTexDbWorker(1024, 256, DefaultTexDbWorkerThreads());
 static std::set<std::string> customFailedRawBtx;
 static std::string customTransientRawBtxKey;
 static std::shared_ptr<const PreparedRawBtx> customTransientRawBtx;
 static std::vector<PendingBtxUpgrade> s_pendingBtxUpgrades;
 static std::map<std::string, BpcTexDbLiveEntry> s_bpcTexDbMap;
 static std::list<std::string> s_bpcTexDbLru;
+static std::string s_bpcTexDbGcCursorKey;
 static size_t s_bpcTexDbBytes = 0;
 static std::vector<uint8> s_bpcTxdSlotState; // 0 = unknown, 1 = no custom model, 2 = custom model/txdp slot
 static size_t customTexDbUploads = 0, customTexDbUpgrades = 0, customTexDbSharedHits = 0, customTexDbEvictions = 0;
@@ -2666,6 +2837,13 @@ IsFullBpcTexResident(const std::string &cacheKey)
 	return it != s_bpcTexDbMap.end() && it->second.tex != nil && !it->second.isPreview;
 }
 
+static bool
+IsAnyBpcTexResident(const std::string &cacheKey)
+{
+	std::map<std::string, BpcTexDbLiveEntry>::const_iterator it = s_bpcTexDbMap.find(cacheKey);
+	return it != s_bpcTexDbMap.end() && it->second.tex != nil;
+}
+
 static std::map<const RwTexture*, CCustomModels::GpuTerrainSplatInfo> s_gpuTerrainSplats;
 
 static void
@@ -2699,18 +2877,26 @@ CCustomModels::FindGpuTerrainSplat(const RwTexture *maskTex, GpuTerrainSplatInfo
 static void
 TrimBpcTexDbCache(void)
 {
-	if(s_bpcTexDbBytes <= CUSTOM_GPU_TXD_CACHE_BYTES || s_bpcTexDbLru.empty())
+	if(s_bpcTexDbBytes <= CUSTOM_BPC_TEXDB_GPU_BYTES || s_bpcTexDbMap.empty())
 		return;
-	size_t scanned = 0;
-	const size_t maxScan = s_bpcTexDbLru.size() < 128u ? s_bpcTexDbLru.size() : 128u;
-	std::list<std::string>::iterator lru = s_bpcTexDbLru.begin();
-	while(lru != s_bpcTexDbLru.end() && s_bpcTexDbBytes > CUSTOM_GPU_TXD_CACHE_BYTES && scanned < maxScan){
+	const size_t maxEntries = s_bpcTexDbMap.size();
+	const size_t maxScans = (maxEntries < 256u) ? maxEntries : 256u;
+	const size_t maxEvictions = 50u; // incremental GC batch cap per frame (TextureDatabase::UnloadUnused)
+	size_t scanned = 0, evicted = 0;
+
+	std::map<std::string, BpcTexDbLiveEntry>::iterator it = s_bpcTexDbGcCursorKey.empty()
+		? s_bpcTexDbMap.begin()
+		: s_bpcTexDbMap.lower_bound(s_bpcTexDbGcCursorKey);
+	if(it == s_bpcTexDbMap.end())
+		it = s_bpcTexDbMap.begin();
+
+	while(scanned < maxScans && evicted < maxEvictions &&
+	      s_bpcTexDbBytes > CUSTOM_BPC_TEXDB_GPU_BYTES && !s_bpcTexDbMap.empty()){
 		scanned++;
-		std::map<std::string, BpcTexDbLiveEntry>::iterator it = s_bpcTexDbMap.find(*lru);
-		if(it == s_bpcTexDbMap.end()){
-			lru = s_bpcTexDbLru.erase(lru);
-			continue;
-		}
+		if(it == s_bpcTexDbMap.end())
+			it = s_bpcTexDbMap.begin();
+		std::map<std::string, BpcTexDbLiveEntry>::iterator next = it;
+		++next;
 		// refCount == 1 means ONLY s_bpcTexDbMap holds a reference (all clumps/materials
 		// behind the camera that used this texture have already been destroyed).
 		if(it->second.tex == nil || it->second.tex->refCount <= 1){
@@ -2722,36 +2908,47 @@ TrimBpcTexDbCache(void)
 				UnregisterGpuTerrainSplat(it->second.tex);
 				RwTextureDestroy(it->second.tex);
 			}
+			s_bpcTexDbLru.erase(it->second.lruIt);
 			s_bpcTexDbMap.erase(it);
-			lru = s_bpcTexDbLru.erase(lru);
 			customTexDbEvictions++;
-			continue;
+			evicted++;
 		}
-		++lru;
+		it = next;
 	}
+	s_bpcTexDbGcCursorKey = (it != s_bpcTexDbMap.end()) ? it->first : std::string();
 }
 
 // Compressed families the GL can sample directly. The original client
 // picks ONE archive family by GL capability (ASTC > S3TC > PVRTC > ETC2)
 // and then uploads that family's blocks verbatim; our packs may provide
 // any family, so support is decided per texture instead: a supported
-// compressed format uploads exactly like the client does, anything else
-// falls back to the CPU decoder (brtex) on the worker thread.
+// compressed format uploads verbatim, while anything else (e.g. .astc.btx
+// on desktop GL3) is decoded on the worker thread into RGBA8 mip slices
+// and still uploaded directly through uploadKtxDirect without makePot/Y-flip.
 struct BtxGlSupport {
 	bool astc;
 	bool etc2;
+	bool etc1;
 	bool s3tc;
+	bool pvrtc;
+	bool gles;
+	int glversion;
 };
 
 static BtxGlSupport
 GetBtxGlSupport(void)
 {
-	BtxGlSupport support = { false, false, false };
+	BtxGlSupport support = { false, false, false, false, false, false, 0 };
 #if defined(LIBRW) && defined(RW_GL3)
 	if(rw::platform == rw::PLATFORM_GL3){
 		support.astc = rw::gl3::gl3Caps.astcSupported;
-		support.etc2 = rw::gl3::gl3Caps.gles && rw::gl3::gl3Caps.glversion >= 30;
+		support.etc2 = rw::gl3::gl3Caps.etc2Supported ||
+		               (rw::gl3::gl3Caps.gles && rw::gl3::gl3Caps.glversion >= 30);
+		support.etc1 = rw::gl3::gl3Caps.etc1Supported || support.etc2;
 		support.s3tc = rw::gl3::gl3Caps.dxtSupported;
+		support.pvrtc = rw::gl3::gl3Caps.pvrtcSupported;
+		support.gles = rw::gl3::gl3Caps.gles != 0;
+		support.glversion = rw::gl3::gl3Caps.glversion;
 	}
 #endif
 	return support;
@@ -2760,15 +2957,22 @@ GetBtxGlSupport(void)
 static bool
 BtxDirectGlSupported(const bpcpipeline::BtxKtxGpuInfo &gpu, const BtxGlSupport &support)
 {
-	if(!gpu.isCompressed)
+	if(!gpu.isCompressed){
+		if(support.gles && gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5_REV)
+			return false; // 0x8364 not supported on OpenGL ES
 		return true;
+	}
 	if(gpu.isAstc)
 		return support.astc;
+	if(gpu.glInternalFormat == bpcpipeline::BTX_GL_ETC1_RGB8_OES)
+		return support.etc1 || support.etc2;
 	if(bpcpipeline::BtxIsEtc2InternalFormat(gpu.glInternalFormat))
 		return support.etc2;
 	if(bpcpipeline::BtxIsS3tcInternalFormat(gpu.glInternalFormat))
 		return support.s3tc;
-	return false;   // PVRTC and exotic formats: no verbatim upload
+	if(bpcpipeline::BtxIsPvrtcInternalFormat(gpu.glInternalFormat))
+		return support.pvrtc;
+	return false;
 }
 
 static size_t
@@ -2802,13 +3006,68 @@ PrepareRawBtxOnWorker(const CustomSource &src, const std::string &name, const Bt
 		out->useDirectGl = true;
 		return out;
 	}
-	// The GL cannot sample this compressed family (or the KTX type is
-	// exotic): fall back to CPU decode on the worker thread (still
-	// without creating any .txd).
-	std::shared_ptr<brtex::Texture> cpu = std::make_shared<brtex::Texture>();
-	cpu->name = name;
-	if(!brtex::parseBtx(out->bytes.data(), out->bytes.size(), *cpu, &err))
+	// The GL cannot sample this compressed family (or 0x8364 on GLES):
+	// decode on the worker thread into RGBA8 mip slices.
+	const uint32 origFlags = (out->bytes.size() >= 4u) ? bpcpipeline::ReadLE32(out->bytes.data()) : 0u;
+	brtex::Texture decodedCpu;
+	decodedCpu.name = name;
+	if(!brtex::parseBtx(out->bytes.data(), out->bytes.size(), decodedCpu, &err) || decodedCpu.mips.empty())
 		return std::shared_ptr<PreparedRawBtx>();
+
+#if defined(LIBRW) && defined(RW_GL3)
+	if(rw::platform == rw::PLATFORM_GL3){
+		// GLES 2.0 lacks full NPOT mipmap support; resample on worker if needed.
+		if(support.gles && support.glversion < 30 &&
+		   !(brtex::isPot(decodedCpu.mips[0].w) && brtex::isPot(decodedCpu.mips[0].h))){
+			brtex::makePot(decodedCpu);
+		}
+		if(decodedCpu.mips.empty())
+			return std::shared_ptr<PreparedRawBtx>();
+
+		const size_t nMips = decodedCpu.mips.size() > 16u ? 16u : decodedCpu.mips.size();
+		size_t totalBytes = 0;
+		for(size_t m = 0; m < nMips; m++)
+			totalBytes += decodedCpu.mips[m].rgba.size();
+		out->bytes.resize(totalBytes);
+
+		out->gpu.btxFlags = origFlags;
+		out->gpu.width = decodedCpu.mips[0].w;
+		out->gpu.height = decodedCpu.mips[0].h;
+		out->gpu.glInternalFormat = bpcpipeline::BTX_GL_RGBA8;
+		out->gpu.glFormat = bpcpipeline::BTX_GL_RGBA;
+		out->gpu.glType = bpcpipeline::BTX_GL_UNSIGNED_BYTE;
+		out->gpu.bpp = 4;
+		out->gpu.blockW = 1;
+		out->gpu.blockH = 1;
+		out->gpu.isCompressed = false;
+		out->gpu.isAstc = false;
+		out->gpu.headerWasSrgb = false;
+		// Client rule: alpha transparency comes strictly from btxFlags bit 0x02,
+		// preventing ASTC quantization noise (< 255) on opaque textures from
+		// forcing them into the alpha-blended render queue.
+		out->gpu.hasAlpha = (origFlags & 0x02u) != 0;
+		out->gpu.hasMips = (nMips > 1u);
+		out->gpu.mips.clear();
+		out->gpu.mips.reserve(nMips);
+		size_t writeOff = 0;
+		for(size_t m = 0; m < nMips; m++){
+			bpcpipeline::BtxMipSlice slice;
+			slice.width = decodedCpu.mips[m].w;
+			slice.height = decodedCpu.mips[m].h;
+			slice.dataOffset = (uint32)writeOff;
+			slice.byteSize = (uint32)decodedCpu.mips[m].rgba.size();
+			slice.unpackAlignment = 4;
+			if(slice.byteSize > 0){
+				memcpy(out->bytes.data() + writeOff, decodedCpu.mips[m].rgba.data(), slice.byteSize);
+				writeOff += slice.byteSize;
+			}
+			out->gpu.mips.push_back(slice);
+		}
+		out->useDirectGl = true;
+		return out;
+	}
+#endif
+	std::shared_ptr<brtex::Texture> cpu = std::make_shared<brtex::Texture>(std::move(decodedCpu));
 	std::vector<uint8>().swap(out->bytes);
 	out->cpuFallback = cpu;
 	out->useDirectGl = false;
@@ -2899,11 +3158,38 @@ UploadPreparedRawBtxToGlRaster(RwRaster *ras, const PreparedRawBtx &raw)
 #endif
 }
 
+static void
+ApplyRawBtxFlagsToTexture(RwTexture *texture, const PreparedRawBtx &raw, bool preview)
+{
+	if(texture == nil)
+		return;
+	if(raw.useDirectGl){
+		RwTextureSetFilterMode(texture, raw.gpu.hasMips
+			? (preview ? rwFILTERLINEARMIPNEAREST : rwFILTERLINEARMIPLINEAR)
+			: rwFILTERLINEAR);
+	}else if(raw.cpuFallback){
+		RwTextureSetFilterMode(texture, raw.cpuFallback->mips.size() > 1
+			? (preview ? rwFILTERLINEARMIPNEAREST : rwFILTERLINEARMIPLINEAR)
+			: rwFILTERLINEAR);
+	}
+	if(preview)
+		texture->brFlags |= 0x01u;
+	else
+		texture->brFlags &= ~0x01u;
+	if((raw.gpu.btxFlags & 0x10u) != 0)
+		texture->brFlags |= 0x04u;
+	else
+		texture->brFlags &= ~0x04u;
+}
+
 static RwTexture *
 BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name, bool preview = false)
 {
-	if(raw.cpuFallback)
-		return BuildTextureGuarded(*raw.cpuFallback, name);
+	if(raw.cpuFallback){
+		RwTexture *tex = BuildTextureGuarded(*raw.cpuFallback, name);
+		ApplyRawBtxFlagsToTexture(tex, raw, preview);
+		return tex;
+	}
 #if defined(LIBRW) && defined(RW_GL3)
 	if(!raw.useDirectGl || raw.gpu.mips.empty() || rw::platform != rw::PLATFORM_GL3)
 		return nil;
@@ -2920,7 +3206,8 @@ BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name, bool
 		fmt |= (raw.gpu.bpp == 3 ? rw::Raster::C888 : (raw.gpu.hasAlpha ? rw::Raster::C8888 : rw::Raster::C888));
 	else if(raw.gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_4_4_4_4)
 		fmt |= rw::Raster::C4444;
-	else if(raw.gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5)
+	else if(raw.gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5 ||
+	        raw.gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5_REV)
 		fmt |= rw::Raster::C565;
 	else if(raw.gpu.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_5_5_1)
 		fmt |= rw::Raster::C555;
@@ -2943,11 +3230,7 @@ BuildDirectGlTextureFromRawBtx(const PreparedRawBtx &raw, const char *name, bool
 	strncpy(texture->name, name, 31);
 	texture->name[31] = '\0';
 	texture->mask[0] = '\0';
-	// Client filters: previews LINEARMIPNEAREST, full textures
-	// LINEARMIPLINEAR, both LINEAR when the texture has a single level.
-	RwTextureSetFilterMode(texture, raw.gpu.hasMips
-		? (preview ? rwFILTERLINEARMIPNEAREST : rwFILTERLINEARMIPLINEAR)
-		: rwFILTERLINEAR);
+	ApplyRawBtxFlagsToTexture(texture, raw, preview);
 	RwTextureSetAddressing(texture, rwTEXTUREADDRESSWRAP);
 	customTexDbUploads++;
 	return texture;
@@ -3016,7 +3299,7 @@ PumpPendingBtxUpgrades(void)
 		std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 		bool upgraded = false;
 		if(full->useDirectGl && UploadPreparedRawBtxToGlRaster(u.tex->raster, *full)){
-			RwTextureSetFilterMode(u.tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+			ApplyRawBtxFlagsToTexture(u.tex, *full, false);
 			upgraded = true;
 		}else if(full->cpuFallback){
 			RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, u.name.c_str());
@@ -3024,7 +3307,7 @@ PumpPendingBtxUpgrades(void)
 				RwRaster *oldRas = u.tex->raster;
 				u.tex->raster = cpuTex->raster;
 				cpuTex->raster = nil;
-				RwTextureSetFilterMode(u.tex, full->cpuFallback->mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+				ApplyRawBtxFlagsToTexture(u.tex, *full, false);
 				RwTextureDestroy(cpuTex);
 				if(oldRas)
 					RwRasterDestroy(oldRas);
@@ -3072,9 +3355,8 @@ ResolveBpcTexDbOnly(const char *name)
 {
 	if(name == nil || name[0] == '\0')
 		return nil;
-	const std::string key = ToLower(name);
-	const CustomSource *fullSrc = FindSource(customBtx, key);
-	const CustomSource *tmbSrc  = FindSource(customTmbBtx, key);
+	const CustomSource *fullSrc = FindTexDbFullSource(name);
+	const CustomSource *tmbSrc  = FindTexDbTmbSource(name);
 	if(fullSrc == nil && tmbSrc == nil)
 		return nil;
 
@@ -3086,7 +3368,7 @@ ResolveBpcTexDbOnly(const char *name)
 			if(full){
 				bool upgraded = false;
 				if(full->useDirectGl && UploadPreparedRawBtxToGlRaster(liveIt->second.tex->raster, *full)){
-					RwTextureSetFilterMode(liveIt->second.tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+					ApplyRawBtxFlagsToTexture(liveIt->second.tex, *full, false);
 					upgraded = true;
 				}else if(full->cpuFallback){
 					RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, name);
@@ -3094,7 +3376,7 @@ ResolveBpcTexDbOnly(const char *name)
 						RwRaster *oldRas = liveIt->second.tex->raster;
 						liveIt->second.tex->raster = cpuTex->raster;
 						cpuTex->raster = nil;
-						RwTextureSetFilterMode(liveIt->second.tex, full->cpuFallback->mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+						ApplyRawBtxFlagsToTexture(liveIt->second.tex, *full, false);
 						RwTextureDestroy(cpuTex);
 						if(oldRas)
 							RwRasterDestroy(oldRas);
@@ -3131,17 +3413,21 @@ ResolveBpcTexDbOnly(const char *name)
 	RwTexture *built = nil;
 	bool isPreview = false;
 	if(fullSrc != nil){
-		if(s_bpcImmediateTexDepth > 0 || HasPreparedRawBtx(texDbKey) || tmbSrc == nil){
+		const bool fullFailed = (customFailedRawBtx.find(texDbKey) != customFailedRawBtx.end());
+		const bool fullReady = customRawBtxCache.Contains(texDbKey) ||
+		                       (customTransientRawBtx && customTransientRawBtxKey == texDbKey);
+		if(!fullFailed && (s_bpcImmediateTexDepth > 0 || fullReady || tmbSrc == nil)){
 			std::shared_ptr<const PreparedRawBtx> raw = GetOrLoadPreparedRawBtx(*fullSrc, name);
 			if(raw)
 				built = BuildDirectGlTextureFromRawBtx(*raw, name);
 		}else{
 			// Full .btx is not in cache yet, while a tiny 8x8 .tmb preview exists:
 			// upload .tmb immediately (<50 us) and schedule asynchronous live mip upgrade.
-			std::shared_ptr<const PreparedRawBtx> preview = GetOrLoadPreparedRawBtx(*tmbSrc, name);
+			std::shared_ptr<const PreparedRawBtx> preview = tmbSrc ? GetOrLoadPreparedRawBtx(*tmbSrc, name)
+			                                                       : std::shared_ptr<const PreparedRawBtx>();
 			if(preview){
 				built = BuildDirectGlTextureFromRawBtx(*preview, name, true);
-				if(built){
+				if(built && !fullFailed){
 					isPreview = true;
 					RwTextureAddRef(built);
 					PendingBtxUpgrade upg;
@@ -3153,7 +3439,7 @@ ResolveBpcTexDbOnly(const char *name)
 					QueueRawBtxPreparation(texDbKey, name, *fullSrc, -1, true);
 				}
 			}
-			if(built == nil){
+			if(built == nil && !fullFailed){
 				std::shared_ptr<const PreparedRawBtx> raw = GetOrLoadPreparedRawBtx(*fullSrc, name);
 				if(raw)
 					built = BuildDirectGlTextureFromRawBtx(*raw, name);
@@ -3202,16 +3488,15 @@ BpcDirectTexFindCB(const char *name)
 		for(size_t r = 0; r < s_activeBpcModel->stats.recipes.size(); r++){
 			const br::TerrainRecipe &recipe = s_activeBpcModel->stats.recipes[r];
 			if(SameTerrainTex(recipe.tex, name)){
-				const std::string lowMask = ToLower(recipe.tex);
-				const bool hasMaskBtx = (FindSource(customBtx, lowMask) != nil || FindSource(customTmbBtx, lowMask) != nil);
+				const bool hasMaskBtx = (FindTexDbFullSource(recipe.tex.c_str()) != nil ||
+				                         FindTexDbTmbSource(recipe.tex.c_str()) != nil);
 				bool hasAnyLayerBtx = false;
 				for(int li = 0; li < 4; li++){
-					if(!recipe.layers[li].empty()){
-						std::string lowLay = ToLower(recipe.layers[li]);
-						if(FindSource(customBtx, lowLay) != nil || FindSource(customTmbBtx, lowLay) != nil){
-							hasAnyLayerBtx = true;
-							break;
-						}
+					if(!recipe.layers[li].empty() &&
+					   (FindTexDbFullSource(recipe.layers[li].c_str()) != nil ||
+					    FindTexDbTmbSource(recipe.layers[li].c_str()) != nil)){
+						hasAnyLayerBtx = true;
+						break;
 					}
 				}
 #ifdef RW_GL3
@@ -3305,6 +3590,12 @@ BpcDirectTexFindCB(const char *name)
 			if(RwTexture *inParent = RwTexDictionaryFindNamedTexture(pdef->texDict, name))
 				return inParent;
 		}
+	}
+	// 4. Original TextureDatabase::GetTexture fallback ("replaceme") only when
+	// neither TexDB nor native/parent dictionaries contain the texture.
+	if(!s_resolvingTerrainMask && ToLower(name) != "replaceme"){
+		if(RwTexture *fallback = ResolveBpcTexDbOnly("replaceme"))
+			return fallback;
 	}
 	return nil;
 }
@@ -3420,6 +3711,39 @@ QueueTerrainPreparation(const std::string &cacheKey, const br::TerrainRecipe &re
 	return queued;
 }
 
+#ifdef CUSTOM_BPC_TEXDB
+enum BtxPrefetchStatus {
+	BTX_PREFETCH_READY = 0,
+	BTX_PREFETCH_WAIT = 1,
+	BTX_PREFETCH_SYNC_FALLBACK = 2
+};
+
+static bool EvictedBeforeReady(int32 streamId, const std::string &jobKey);
+
+static BtxPrefetchStatus
+PrefetchBtxForStream(const std::string &name, const CustomSource *fullSrc,
+                     const CustomSource *tmbSrc, int32 streamId, bool priority)
+{
+	const bool fullResident = (fullSrc != nil && IsFullBpcTexResident(BtxCacheKey(*fullSrc)));
+	const bool fullCached = (fullSrc != nil && HasPreparedRawBtx(BtxCacheKey(*fullSrc)));
+	if(tmbSrc != nil && !fullResident && !fullCached){
+		const std::string tmbKey = BtxCacheKey(*tmbSrc);
+		if(!IsAnyBpcTexResident(tmbKey) && !HasPreparedRawBtx(tmbKey))
+			QueueRawBtxPreparation(tmbKey, name, *tmbSrc, -1, true);
+	}
+	if(fullSrc != nil && !fullResident && !fullCached){
+		const std::string ckey = BtxCacheKey(*fullSrc);
+		const bool hasTmb = (tmbSrc != nil);
+		if(!hasTmb && streamId >= 0 && EvictedBeforeReady(streamId, RawBtxJobKey(ckey)))
+			return BTX_PREFETCH_SYNC_FALLBACK;
+		QueueRawBtxPreparation(ckey, name, *fullSrc, hasTmb ? -1 : streamId, hasTmb ? false : priority);
+		if(!hasTmb)
+			return BTX_PREFETCH_WAIT;
+	}
+	return BTX_PREFETCH_READY;
+}
+#endif
+
 void
 CCustomModels::PumpBackgroundResults(void)
 {
@@ -3455,16 +3779,15 @@ CCustomModels::PumpBackgroundResults(void)
 						if(recipe){
 							anyTerrainMatched = true;
 #ifdef RW_GL3
-							const std::string lowMask = ToLower(recipe->tex);
-							const bool hasMaskSrc = (FindSource(customBtx, lowMask) != nil || FindSource(customTmbBtx, lowMask) != nil);
+							const bool hasMaskSrc = (FindTexDbFullSource(recipe->tex.c_str()) != nil ||
+							                         FindTexDbTmbSource(recipe->tex.c_str()) != nil);
 							bool hasLayerSrc = false;
 							for(int li = 0; li < 4; li++){
-								if(!recipe->layers[li].empty()){
-									std::string lowLay = ToLower(recipe->layers[li]);
-									if(FindSource(customBtx, lowLay) != nil || FindSource(customTmbBtx, lowLay) != nil){
-										hasLayerSrc = true;
-										break;
-									}
+								if(!recipe->layers[li].empty() &&
+								   (FindTexDbFullSource(recipe->layers[li].c_str()) != nil ||
+								    FindTexDbTmbSource(recipe->layers[li].c_str()) != nil)){
+									hasLayerSrc = true;
+									break;
 								}
 							}
 							if(hasMaskSrc && hasLayerSrc){
@@ -3474,12 +3797,10 @@ CCustomModels::PumpBackgroundResults(void)
 								for(int ti = 0; ti < 5; ti++){
 									if(names5[ti].empty())
 										continue;
-									const CustomSource *s5 = FindSource(customBtx, ToLower(names5[ti]));
-									if(s5){
-										std::string ck5 = BtxCacheKey(*s5);
-										if(!IsFullBpcTexResident(ck5))
-											QueueRawBtxPreparation(ck5, names5[ti], *s5, -1, false);
-									}
+									PrefetchBtxForStream(names5[ti],
+									                     FindTexDbFullSource(names5[ti].c_str()),
+									                     FindTexDbTmbSource(names5[ti].c_str()),
+									                     -1, false);
 								}
 							}else
 #endif
@@ -3488,12 +3809,10 @@ CCustomModels::PumpBackgroundResults(void)
 								QueueTerrainPreparation(tkey, *recipe, -1, false);
 							}
 						}else{
-							const CustomSource *src = FindSource(customBtx, ToLower(tname));
-							if(src){
-								std::string ckey = BtxCacheKey(*src);
-								if(!IsFullBpcTexResident(ckey))
-									QueueRawBtxPreparation(ckey, tname, *src, -1, false);
-							}
+							PrefetchBtxForStream(tname,
+							                     FindTexDbFullSource(tname.c_str()),
+							                     FindTexDbTmbSource(tname.c_str()),
+							                     -1, false);
 						}
 					}
 					if(!model->stats.recipes.empty())
@@ -3501,12 +3820,10 @@ CCustomModels::PumpBackgroundResults(void)
 							key.c_str(), model->stats.recipes.size(), anyTerrainMatched ? 1 : 0, model->textureNames.size());
 					for(size_t i = 0; i < model->uv2DualNames.size(); i++){
 						const std::string &dname = model->uv2DualNames[i];
-						const CustomSource *src = FindSource(customBtx, ToLower(dname));
-						if(src){
-							std::string ckey = BtxCacheKey(*src);
-							if(!IsFullBpcTexResident(ckey))
-								QueueRawBtxPreparation(ckey, dname, *src, -1, false);
-						}
+						PrefetchBtxForStream(dname,
+						                     FindTexDbFullSource(dname.c_str()),
+						                     FindTexDbTmbSource(dname.c_str()),
+						                     -1, false);
 					}
 				}
 #endif
@@ -3673,6 +3990,7 @@ CCustomModels::ClearGraphicsCache(void)
 	}
 	s_bpcTexDbMap.clear();
 	s_bpcTexDbLru.clear();
+	s_bpcTexDbGcCursorKey.clear();
 	s_bpcTexDbBytes = 0;
 #endif
 	customLoadedTxds.clear();
@@ -3899,12 +4217,14 @@ CCustomModels::Shutdown(void)
 #endif
 #ifdef CUSTOM_BPC_ARCHIVES
 	customTmbBtx.clear();
+	customTmbBtxByPath.clear();
 	customBpcClsEntries.clear();
 	customBpcColEntries.clear();
 	customBpcArchives.clear();
 #endif
 	customMods.clear();
 	customBtx.clear();
+	customBtxByPath.clear();
 	customCls.clear();
 	customAnims.clear();
 	customDff.clear();
@@ -4307,7 +4627,7 @@ CheckStreamPreparation(int32 streamId, bool priority)
 				CanUseModel(key); // cache hit, no parsing or I/O
 #ifdef CUSTOM_BPC_TEXDB
 			// Also ensure all .btx textures referenced by this model are prepared on TexDB worker
-			// (unless a .tmb preview exists, in which case we prefetch in background without blocking).
+			// (queueing tiny .tmb previews at high priority and full .btx upgrades asynchronously).
 			std::shared_ptr<const PreparedModel> prepared = customDecodedModels.Find(key);
 			if(prepared && prepared->usable){
 				bool pendingTex = false;
@@ -4318,39 +4638,36 @@ CheckStreamPreparation(int32 streamId, bool priority)
 						if(SameTerrainTex(prepared->stats.recipes[r].tex, tname))
 							recipe = &prepared->stats.recipes[r];
 					if(recipe){
-						const std::string lowMask = ToLower(recipe->tex);
-						const CustomSource *maskSrc = FindSource(customBtx, lowMask);
+						const CustomSource *maskSrc = FindTexDbFullSource(recipe->tex.c_str());
+						const CustomSource *maskTmb = FindTexDbTmbSource(recipe->tex.c_str());
 						bool hasLayerSrc = false;
 						for(int li = 0; li < 4; li++){
-							if(!recipe->layers[li].empty() && FindSource(customBtx, ToLower(recipe->layers[li])) != nil){
+							if(!recipe->layers[li].empty() &&
+							   (FindTexDbFullSource(recipe->layers[li].c_str()) != nil ||
+							    FindTexDbTmbSource(recipe->layers[li].c_str()) != nil)){
 								hasLayerSrc = true;
 								break;
 							}
 						}
 #ifdef RW_GL3
-						if((maskSrc != nil || FindSource(customTmbBtx, lowMask) != nil) && hasLayerSrc){
+						if((maskSrc != nil || maskTmb != nil) && hasLayerSrc){
 							std::string names5[5] = {
 								recipe->tex, recipe->layers[0], recipe->layers[1], recipe->layers[2], recipe->layers[3]
 							};
 							for(int ti = 0; ti < 5; ti++){
 								if(names5[ti].empty()) continue;
-								std::string lowN = ToLower(names5[ti]);
-								const CustomSource *s5 = FindSource(customBtx, lowN);
-								if(s5){
-									std::string ck5 = BtxCacheKey(*s5);
-									if(!IsFullBpcTexResident(ck5) && !HasPreparedRawBtx(ck5)){
-										bool hasTmb5 = (FindSource(customTmbBtx, lowN) != nil);
-										if(!hasTmb5 && EvictedBeforeReady(streamId, RawBtxJobKey(ck5)))
-											continue;
-										QueueRawBtxPreparation(ck5, names5[ti], *s5, hasTmb5 ? -1 : streamId, priority);
-										if(!hasTmb5)
-											pendingTex = true;
-									}
-								}
+								BtxPrefetchStatus st5 = PrefetchBtxForStream(
+									names5[ti],
+									FindTexDbFullSource(names5[ti].c_str()),
+									FindTexDbTmbSource(names5[ti].c_str()),
+									streamId, priority);
+								if(st5 == BTX_PREFETCH_WAIT)
+									pendingTex = true;
 							}
 						}else
 #else
 						(void)maskSrc;
+						(void)maskTmb;
 						(void)hasLayerSrc;
 #endif
 						{
@@ -4363,36 +4680,28 @@ CheckStreamPreparation(int32 streamId, bool priority)
 							}
 						}
 					}else{
-						std::string low = ToLower(tname);
-						const CustomSource *src = FindSource(customBtx, low);
-						if(src){
-							std::string ckey = BtxCacheKey(*src);
-							if(!IsFullBpcTexResident(ckey) && !HasPreparedRawBtx(ckey)){
-								bool hasTmb = (FindSource(customTmbBtx, low) != nil);
-								if(!hasTmb && EvictedBeforeReady(streamId, RawBtxJobKey(ckey)))
-									return true;
-								QueueRawBtxPreparation(ckey, tname, *src, hasTmb ? -1 : streamId, priority);
-								if(!hasTmb)
-									pendingTex = true;
-							}
-						}
+						BtxPrefetchStatus st = PrefetchBtxForStream(
+							tname,
+							FindTexDbFullSource(tname.c_str()),
+							FindTexDbTmbSource(tname.c_str()),
+							streamId, priority);
+						if(st == BTX_PREFETCH_SYNC_FALLBACK)
+							return true;
+						if(st == BTX_PREFETCH_WAIT)
+							pendingTex = true;
 					}
 				}
 				for(size_t i = 0; i < prepared->uv2DualNames.size(); i++){
 					const std::string &dname = prepared->uv2DualNames[i];
-					std::string low = ToLower(dname);
-					const CustomSource *src = FindSource(customBtx, low);
-					if(src){
-						std::string ckey = BtxCacheKey(*src);
-						if(!IsFullBpcTexResident(ckey) && !HasPreparedRawBtx(ckey)){
-							bool hasTmb = (FindSource(customTmbBtx, low) != nil);
-							if(!hasTmb && EvictedBeforeReady(streamId, RawBtxJobKey(ckey)))
-								return true;
-							QueueRawBtxPreparation(ckey, dname, *src, hasTmb ? -1 : streamId, priority);
-							if(!hasTmb)
-								pendingTex = true;
-						}
-					}
+					BtxPrefetchStatus st = PrefetchBtxForStream(
+						dname,
+						FindTexDbFullSource(dname.c_str()),
+						FindTexDbTmbSource(dname.c_str()),
+						streamId, priority);
+					if(st == BTX_PREFETCH_SYNC_FALLBACK)
+						return true;
+					if(st == BTX_PREFETCH_WAIT)
+						pendingTex = true;
 				}
 				if(pendingTex)
 					return false;
@@ -4442,18 +4751,15 @@ CheckStreamPreparation(int32 streamId, bool priority)
 		   customTxdFiles.find(key) == customTxdFiles.end())
 			return true;
 		if(!IsAndroidBpcModelOwnedTxdSlot(slot) && customTxdFiles.find(key) == customTxdFiles.end()){
-			const CustomSource *src = FindSource(customBtx, key);
-			if(src){
-				std::string ckey = BtxCacheKey(*src);
-				if(!IsFullBpcTexResident(ckey) && !HasPreparedRawBtx(ckey)){
-					bool hasTmb = (FindSource(customTmbBtx, key) != nil);
-					if(!hasTmb && EvictedBeforeReady(streamId, RawBtxJobKey(ckey)))
-						return true;
-					QueueRawBtxPreparation(ckey, key, *src, hasTmb ? -1 : streamId, priority);
-					if(!hasTmb)
-						return false;
-				}
-			}
+			BtxPrefetchStatus st = PrefetchBtxForStream(
+				key,
+				FindTexDbFullSource(slotName),
+				FindTexDbTmbSource(slotName),
+				streamId, priority);
+			if(st == BTX_PREFETCH_SYNC_FALLBACK)
+				return true;
+			if(st == BTX_PREFETCH_WAIT)
+				return false;
 		}
 		return true;
 #else
@@ -4602,14 +4908,14 @@ UpgradeTxdTextureCB(RwTexture *tex, void *)
 			PendingBtxUpgrade u = s_pendingBtxUpgrades[qi];
 			std::shared_ptr<const PreparedRawBtx> full = GetOrLoadPreparedRawBtx(u.fullSrc, u.name);
 			if(full && full->useDirectGl && UploadPreparedRawBtxToGlRaster(tex->raster, *full)){
-				RwTextureSetFilterMode(tex, full->gpu.hasMips ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+				ApplyRawBtxFlagsToTexture(tex, *full, false);
 			}else if(full && full->cpuFallback){
 				RwTexture *cpuTex = BuildTextureGuarded(*full->cpuFallback, u.name.c_str());
 				if(cpuTex && cpuTex->raster){
 					RwRaster *oldRas = tex->raster;
 					tex->raster = cpuTex->raster;
 					cpuTex->raster = nil;
-					RwTextureSetFilterMode(tex, full->cpuFallback->mips.size() > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
+					ApplyRawBtxFlagsToTexture(tex, *full, false);
 					RwTextureDestroy(cpuTex);
 					if(oldRas)
 						RwRasterDestroy(oldRas);
@@ -4798,8 +5104,9 @@ LoadAndroidBpcTxdSlot(int32 slot, const std::string &key)
 
 	// Standalone single-texture slot (when no .mod/.dff owns this slot): upload .btx directly to GPU.
 	if(!IsAndroidBpcModelOwnedTxdSlot(slot) && RwTexDictionaryFindNamedTexture(def->texDict, key.c_str()) == nil){
-		const CustomSource *src = FindSource(customBtx, key);
-		const CustomSource *tmbSrc = FindSource(customTmbBtx, key);
+		const char *slotName = CTxdStore::GetTxdName(slot);
+		const CustomSource *src = FindTexDbFullSource(slotName ? slotName : key.c_str());
+		const CustomSource *tmbSrc = FindTexDbTmbSource(slotName ? slotName : key.c_str());
 		if(src){
 			std::string ckey = BtxCacheKey(*src);
 			if(s_bpcImmediateTexDepth > 0 || HasPreparedRawBtx(ckey) || tmbSrc == nil){
@@ -5601,9 +5908,8 @@ CCustomModels::EnsureVehicleTxdLoaded(void)
 				// entry and the BTX payload was rejected. Without the
 				// distinction a texture that is demonstrably inside a mounted
 				// archive still looks absent.
-				const std::string lowName = ToLower(names[i]);
-				const CustomSource *src = FindSource(customBtx, lowName);
-				const CustomSource *tmb = src ? nil : FindSource(customTmbBtx, lowName);
+				const CustomSource *src = FindTexDbFullSource(names[i]);
+				const CustomSource *tmb = src ? nil : FindTexDbTmbSource(names[i]);
 				if(src || tmb){
 					CUSTOM_LOG("vehicle textures: %s is indexed (%s) but could not be "
 					           "decoded; lamps use the material colours\n",
@@ -5640,8 +5946,8 @@ CCustomModels::EnsureVehicleTxdLoaded(void)
 			// procedural sky into it even when the archive carried the real
 			// reflection map, and that drawing - a blue-to-grey gradient with a
 			// yellow sun spot - is what ended up covering the parts that use it.
-			const bool inArchive = (FindSource(customBtx, ToLower(envNames[i])) != nil) ||
-			                       (FindSource(customTmbBtx, ToLower(envNames[i])) != nil);
+			const bool inArchive = (FindTexDbFullSource(envNames[i]) != nil) ||
+			                       (FindTexDbTmbSource(envNames[i]) != nil);
 			if(inArchive || RwTexDictionaryFindNamedTexture(def->texDict, envNames[i]) != nil)
 				continue;
 			// The real reflection maps are in the archive, so build one of them
@@ -5657,9 +5963,9 @@ CCustomModels::EnsureVehicleTxdLoaded(void)
 			// sky instead, which is what it did before this borrowing existed.
 			for(const char *alt : {"vehicleenvmap128", "xvehicleenv128"}){
 				const std::string altLow = ToLower(alt);
-				const CustomSource *altSrc = FindSource(customBtx, altLow);
+				const CustomSource *altSrc = FindTexDbFullSource(alt);
 				if(altSrc == nil)
-					altSrc = FindSource(customTmbBtx, altLow);
+					altSrc = FindTexDbTmbSource(alt);
 				if(altSrc == nil)
 					continue;
 				std::shared_ptr<const PreparedRawBtx> raw = GetOrLoadPreparedRawBtx(*altSrc, altLow);
@@ -5686,8 +5992,8 @@ CCustomModels::EnsureVehicleTxdLoaded(void)
 			}
 		}
 		// Same reasoning as the reflection maps above.
-		const bool specInArchive = (FindSource(customBtx, "vehiclespecdot64") != nil) ||
-		                           (FindSource(customTmbBtx, "vehiclespecdot64") != nil);
+		const bool specInArchive = (FindTexDbFullSource("vehiclespecdot64") != nil) ||
+		                           (FindTexDbTmbSource("vehiclespecdot64") != nil);
 		if(!specInArchive && RwTexDictionaryFindNamedTexture(def->texDict, "vehiclespecdot64") == nil){
 			RwTexture *specFallback = CreateProceduralVehicleFallbackTex("vehiclespecdot64", true);
 			if(specFallback)
@@ -5738,10 +6044,12 @@ CCustomModels::PrintStats(void)
 	}
 #endif
 #ifdef CUSTOM_BPC_TEXDB
-	CUSTOM_LOG("bpc runtime: %zu open archives, %zu .mod, %zu .btx (%zu .tmb), TexDB CPU cache %zu hit / %zu miss / %zu KiB, live GPU TexDB %zu tex (%zu KiB, %zu shared hits, %zu evicted), %zu GPU KTX uploads (%zu live upgrades), %zu TexDB pending\n",
+	CUSTOM_LOG("bpc runtime: %zu open archives, %zu .mod, %zu .btx (%zu .tmb), TexDB CPU cache %zu hit / %zu miss / %zu KiB (cap %zu MiB), live GPU TexDB %zu tex (%zu KiB / cap %zu MiB, %zu shared hits, %zu evicted), %zu GPU KTX uploads (%zu live upgrades), %zu TexDB pending\n",
 		customBpcArchives.size(), customMods.size(), customBtx.size(), customTmbBtx.size(),
 		customRawBtxCache.Hits(), customRawBtxCache.Misses(), customRawBtxCache.Bytes() / 1024,
-		s_bpcTexDbMap.size(), s_bpcTexDbBytes / 1024, customTexDbSharedHits, customTexDbEvictions,
+		CUSTOM_RAW_BTX_CACHE_BYTES / (1024u*1024u),
+		s_bpcTexDbMap.size(), s_bpcTexDbBytes / 1024, CUSTOM_BPC_TEXDB_GPU_BYTES / (1024u*1024u),
+		customTexDbSharedHits, customTexDbEvictions,
 		customTexDbUploads, customTexDbUpgrades, customTexDbWorker.PendingCount());
 	CUSTOM_LOG("FreezeMonitor: %llu main-thread uploads, %llu spikes, slowest='%s' (%llu us)\n",
 		(unsigned long long)s_bpcFreezeMonitor.TotalUploads(),
@@ -5840,7 +6148,9 @@ CCustomModels::SkinTextureFromBtx(const char *skinname)
 
 	std::string key = ToLower(Stem(skinname));
 #ifdef CUSTOM_BPC_TEXDB
-	const CustomSource *bpcSrc = FindSource(customBtx, key);
+	const CustomSource *bpcSrc = FindTexDbFullSource(key.c_str());
+	if(bpcSrc == nil)
+		bpcSrc = FindTexDbTmbSource(key.c_str());
 	if(bpcSrc != nil){
 		std::shared_ptr<const PreparedRawBtx> raw = GetOrLoadPreparedRawBtx(*bpcSrc, key);
 		if(raw){

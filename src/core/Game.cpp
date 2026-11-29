@@ -246,6 +246,8 @@ CGame::InitialiseRenderWare(void)
 void CGame::ShutdownRenderWare(void)
 {
 	REVC_LOG_INFO("Shutting down RenderWare world");
+	// Destroy sky atomics, shaders, pipelines and texture refs while RW and the GL context are alive.
+	CCustomSky::Shutdown();
 #ifdef CUSTOM_MODELS
 	// A detached TXD still owns GPU rasters: release it before the device.
 	CCustomModels::ClearGraphicsCache();
@@ -332,7 +334,6 @@ void
 CGame::FinalShutdown(void)
 {
 	REVC_LOG_INFO("Stopping texture, statistics and streaming systems");
-	CCustomSky::Shutdown();
 #ifdef CUSTOM_MODELS
 	CCustomWorld::Shutdown();
 	CCustomModels::PrintStats();
@@ -651,6 +652,7 @@ bool CGame::ShutDown(void)
 	}
 	
 	CRenderer::Shutdown();
+	CCustomSky::Shutdown();
 #ifdef CUSTOM_MODELS
 	CCustomModels::ClearVehicleUpgrades();
 #endif

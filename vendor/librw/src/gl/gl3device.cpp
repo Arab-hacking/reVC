@@ -1992,27 +1992,51 @@ stopGLFW(void)
 }
 #endif
 
+static bool
+hasGlExtension(const char *target)
+{
+	if(target == nil)
+		return false;
+#ifdef GL_NUM_EXTENSIONS
+	if(gl3Caps.glversion >= 30 && glGetStringi != nil){
+		GLint numExt = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExt);
+		for(GLint i = 0; i < numExt; i++){
+			const char *ext = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+			if(ext && strcmp(ext, target) == 0)
+				return true;
+		}
+		return false;
+	}
+#endif
+	const char *exts = (const char*)glGetString(GL_EXTENSIONS);
+	if(exts == nil)
+		return false;
+	const size_t tlen = strlen(target);
+	const char *p = exts;
+	while((p = strstr(p, target)) != nil){
+		const bool leftOk = (p == exts || p[-1] == ' ');
+		const bool rightOk = (p[tlen] == '\0' || p[tlen] == ' ');
+		if(leftOk && rightOk)
+			return true;
+		p += tlen;
+	}
+	return false;
+}
+
 static int
 initOpenGL(void)
 {
-/*
-	// this only works from 3.0 onward,
-	// but luckily GLAD has already taken care of extensions for us
-	int numExt;
-	glGetIntegerv(GL_NUM_EXTENSIONS, &numExt);
-	for(int i = 0; i < numExt; i++){
-		const char *ext = (const char*)glGetStringi(GL_EXTENSIONS, i);
-		if(ext == nil)
-			continue;	// apparently that can happen...
-		if(strcmp(ext, "GL_EXT_texture_compression_s3tc") == 0)
-			gl3Caps.dxtSupported = true;
-		else if(strcmp(ext, "GL_KHR_texture_compression_astc_ldr") == 0)
-			gl3Caps.astcSupported = true;
-//		printf("%d %s\n", i, ext);
-	}
-*/
-	gl3Caps.dxtSupported = !!GLAD_GL_EXT_texture_compression_s3tc;
-	gl3Caps.astcSupported = !!GLAD_GL_KHR_texture_compression_astc_ldr;
+	gl3Caps.dxtSupported = !!GLAD_GL_EXT_texture_compression_s3tc ||
+	                       hasGlExtension("GL_EXT_texture_compression_s3tc");
+	gl3Caps.astcSupported = !!GLAD_GL_KHR_texture_compression_astc_ldr ||
+	                        hasGlExtension("GL_KHR_texture_compression_astc_ldr");
+	gl3Caps.etc2Supported = (gl3Caps.gles && gl3Caps.glversion >= 30) ||
+	                        hasGlExtension("GL_ARB_ES3_compatibility") ||
+	                        hasGlExtension("GL_OES_compressed_ETC2_RGBA8_texture");
+	gl3Caps.etc1Supported = gl3Caps.etc2Supported ||
+	                        hasGlExtension("GL_OES_compressed_ETC1_RGB8_texture");
+	gl3Caps.pvrtcSupported = hasGlExtension("GL_IMG_texture_compression_pvrtc");
 	gl3Caps.maxAnisotropy = 1.0f;
 	if(GLAD_GL_EXT_texture_filter_anisotropic)
 		glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gl3Caps.maxAnisotropy);

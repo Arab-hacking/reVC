@@ -278,6 +278,7 @@ Texture::create(Raster *raster)
 	tex->filterAddressing = (WRAP << 12) | (WRAP << 8) | NEAREST;
 	tex->raster = raster;
 	tex->refCount = 1;
+	tex->brFlags = 0;
 	TEXTUREGLOBAL(textures).add(&tex->inGlobalList);
 	s_plglist.construct(tex);
 	return tex;

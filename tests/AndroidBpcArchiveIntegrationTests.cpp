@@ -35,6 +35,7 @@
 static std::vector<std::string> g_images;
 static int g_loadedCols = 0;
 static int g_directGpuUploads = 0;
+static int g_compressedGpuUploads = 0;
 static int g_lastUploadedInternalFmt = 0;
 static int g_lastUploadedCompressed = 0;
 static int g_txdStreamReads = 0;
@@ -148,6 +149,8 @@ bool32 uploadKtxDirect(Raster *raster, int32 internalFormat, int32, int32,
 	if(!raster || numLevels <= 0 || !levels || !levels[0].data)
 		return 0;
 	g_directGpuUploads++;
+	if(isCompressed)
+		g_compressedGpuUploads++;
 	g_lastUploadedInternalFmt = internalFormat;
 	g_lastUploadedCompressed = isCompressed ? 1 : 0;
 	raster->width = levels[0].width;
@@ -189,7 +192,10 @@ RwBool RwTextureDestroy(RwTexture *t) {
 	}
 	return true;
 }
-RwTexture *RwTextureSetFilterMode(RwTexture *t, RwTextureFilterMode) { return t; }
+RwTexture *RwTextureSetFilterMode(RwTexture *t, RwTextureFilterMode mode) {
+	if(t) t->filterAddressing = (uint32)mode;
+	return t;
+}
 RwTexture *RwTextureSetAddressing(RwTexture *t, RwTextureAddressMode) { return t; }
 
 RwTexDictionary *RwTexDictionaryCreate(void) {

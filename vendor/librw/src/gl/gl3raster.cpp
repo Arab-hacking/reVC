@@ -458,6 +458,29 @@ setMipLevels(Raster *raster, int32 numLevels)
 
 void evictRaster(Raster *raster);
 
+#ifdef RW_OPENGL
+static bool
+isCompressedFormatSupported(int32 internalFormat, int *bw, int *bh)
+{
+	if(getAstcBlockDims(internalFormat, bw, bh))
+		return gl3Caps.astcSupported;
+	// S3TC / DXT (0x83F0..0x83F3)
+	if(internalFormat >= 0x83F0 && internalFormat <= 0x83F3)
+		return gl3Caps.dxtSupported;
+	// ETC2 / EAC (0x9270..0x9279)
+	if(internalFormat >= 0x9270 && internalFormat <= 0x9279)
+		return gl3Caps.etc2Supported;
+	// ETC1 (0x8D64)
+	if(internalFormat == 0x8D64)
+		return gl3Caps.etc1Supported || gl3Caps.etc2Supported;
+	// PVRTC (0x8C00..0x8C03, 0x8D00..0x8D03)
+	if((internalFormat >= 0x8C00 && internalFormat <= 0x8C03) ||
+	   (internalFormat >= 0x8D00 && internalFormat <= 0x8D03))
+		return gl3Caps.pvrtcSupported;
+	return true;
+}
+#endif
+
 bool32
 uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
                 int32 bpp, bool32 isCompressed, bool32 hasAlpha,
@@ -468,16 +491,33 @@ uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
 #ifdef RW_OPENGL
 	Gl3Raster *natras = GETGL3RASTEREXT(raster);
 	int bw = 4, bh = 4;
-	const bool isAstc = isCompressed && getAstcBlockDims(internalFormat, &bw, &bh);
-	if(isAstc && !gl3Caps.astcSupported)
+	if(isCompressed && !isCompressedFormatSupported(internalFormat, &bw, &bh))
 		return 0;
+	if(!isCompressed && gl3Caps.gles && type == 0x8364)
+		return 0; // GL_UNSIGNED_SHORT_5_6_5_REV is not supported on OpenGL ES
 
 	int32 uploadInternal = internalFormat;
-	if(!isCompressed && gl3Caps.gles && gl3Caps.glversion < 30){
-		// GLES 2.0 requires unsized internalFormat matching format.
-		uploadInternal = format;
+	if(!isCompressed){
+		if(gl3Caps.gles && gl3Caps.glversion < 30){
+			// GLES 2.0 requires unsized internalFormat matching format.
+			uploadInternal = format;
+		}else if(!gl3Caps.gles && uploadInternal == 0x8D62){
+			// Desktop OpenGL does not accept GL_RGB565 as sized internalFormat on core/compat drivers.
+			uploadInternal = GL_RGB5;
+		}
 	}
 
+	if(natras->texid != 0){
+		// Drop any stale rwStateCache binding for this raster before mutating
+		// its GL texture levels, hasAlpha, filterMode, or unflippedKtx flags.
+		evictRaster(raster);
+		if(natras->isCompressed != (isCompressed ? 1 : 0)){
+			// Changing between compressed and uncompressed storage on the same texture id
+			// can trigger driver glitches; recreate the GL texture object cleanly.
+			glDeleteTextures(1, &natras->texid);
+			natras->texid = 0;
+		}
+	}
 	if(natras->texid == 0){
 		glGenTextures(1, &natras->texid);
 		if(natras->texid == 0)
@@ -487,10 +527,6 @@ uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
 		natras->maxAnisotropy = 1;
 		natras->fbo = 0;
 		natras->fboMate = nil;
-	}else{
-		// Drop any stale rwStateCache binding for this raster before mutating
-		// its GL texture levels, hasAlpha, filterMode, or unflippedKtx flags.
-		evictRaster(raster);
 	}
 
 	raster->width = levels[0].width;

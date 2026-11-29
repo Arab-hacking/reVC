@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <algorithm>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -276,6 +278,13 @@ CustomZip::CustomZip(void)
 	m_opened = false;
 	m_useXor = false;
 	m_fd = -1;
+	m_winFile = nil;
+	m_winLock = nil;
+#if defined(_WIN32)
+	CRITICAL_SECTION *cs = new CRITICAL_SECTION;
+	InitializeCriticalSection(cs);
+	m_winLock = cs;
+#endif
 	m_entries = nil;
 	m_numEntries = 0;
 	m_fileSize = 0;
@@ -284,12 +293,25 @@ CustomZip::CustomZip(void)
 CustomZip::~CustomZip(void)
 {
 	Close();
+#if defined(_WIN32)
+	if(m_winLock){
+		CRITICAL_SECTION *cs = (CRITICAL_SECTION*)m_winLock;
+		DeleteCriticalSection(cs);
+		delete cs;
+		m_winLock = nil;
+	}
+#endif
 }
 
 void
 CustomZip::Close(void)
 {
-#if !defined(_WIN32)
+#if defined(_WIN32)
+	if(m_winFile){
+		fclose((FILE*)m_winFile);
+		m_winFile = nil;
+	}
+#else
 	if(m_fd >= 0){
 		close(m_fd);
 		m_fd = -1;
@@ -332,7 +354,16 @@ CustomZip::ReadRawAt(uint64 offset, void *dst, uint32 size) const
 		return true;
 	if(m_path[0] == '\0' || offset > m_fileSize || size > m_fileSize - offset)
 		return false;
-#if !defined(_WIN32)
+#if defined(_WIN32)
+	if(m_winFile && m_winLock){
+		CRITICAL_SECTION *cs = (CRITICAL_SECTION*)m_winLock;
+		EnterCriticalSection(cs);
+		FILE *f = (FILE*)m_winFile;
+		bool ok = CUSTOMZIP_SEEK(f, offset) && fread(dst, 1, size, f) == size;
+		LeaveCriticalSection(cs);
+		return ok;
+	}
+#else
 	if(m_fd >= 0){
 		uint8 *out = (uint8*)dst;
 		uint32 done = 0;
@@ -368,28 +399,6 @@ CustomZip::ReadAt(uint64 offset, void *dst, uint32 size) const
 	return true;
 }
 
-#if defined(_WIN32)
-// size of a file, without opening it twice
-static bool
-FileSize(const char *path, uint64 &size)
-{
-	FILE *f = fopen(path, "rb");
-	if(f == nil)
-		return false;
-	bool endOk = _fseeki64(f, 0, SEEK_END) == 0;
-	if(!endOk){
-		fclose(f);
-		return false;
-	}
-	int64 n = CUSTOMZIP_TELL(f);
-	fclose(f);
-	if(n < 0)
-		return false;
-	size = (uint64)n;
-	return true;
-}
-#endif
-
 static uint64
 GetU64(const uint8 *p)
 {
@@ -397,8 +406,8 @@ GetU64(const uint8 *p)
 }
 
 // mz_zip_path_compare with ignore_case = 1, as used by the client's
-// ZipFS_GetEntries sort: separators '/' and '\\' compare equal, letters
-// compare case-insensitively.
+// ZipFS_GetEntries sort: separators '/' and '\\' compare equal, ASCII letters
+// compare case-insensitively without locale dependence.
 static int
 ClientZipPathCompare(const char *a, const char *b)
 {
@@ -406,8 +415,8 @@ ClientZipPathCompare(const char *a, const char *b)
 		int ca = (uint8)*a, cb = (uint8)*b;
 		if((ca == '\\' || ca == '/') && (cb == '\\' || cb == '/'))
 			continue;
-		ca = tolower(ca);
-		cb = tolower(cb);
+		if((unsigned)(ca - 'A') < 26u) ca += 'a' - 'A';
+		if((unsigned)(cb - 'A') < 26u) cb += 'a' - 'A';
 		if(ca != cb || ca == 0)
 			return ca - cb;
 	}
@@ -462,10 +471,24 @@ CustomZip::Open(const char *path, bool allowXor)
 	}
 	m_fileSize = (uint64)st.st_size;
 #else
-	if(!FileSize(m_path, m_fileSize)){
+	FILE *wf = fopen(m_path, "rb");
+	if(wf == nil){
 		debug("custom: cannot open archive %s\n", m_path);
 		return false;
 	}
+	if(_fseeki64(wf, 0, SEEK_END) != 0){
+		fclose(wf);
+		debug("custom: cannot seek archive %s\n", m_path);
+		return false;
+	}
+	int64 wsize = CUSTOMZIP_TELL(wf);
+	if(wsize < 0){
+		fclose(wf);
+		debug("custom: cannot tell archive %s\n", m_path);
+		return false;
+	}
+	m_winFile = wf;
+	m_fileSize = (uint64)wsize;
 #endif
 	if(m_fileSize < 22){
 		Close();

@@ -153,7 +153,8 @@ int main(int argc, char **)
 	Check(CCustomModels::Load(101) && g_liveRwTextures == 2, "no duplicate GPU uploads on reload");
 #ifdef CUSTOM_BPC_TEXDB
 	RwTextureDestroy(g_lastResolvedTex);
-	Check(g_directGpuUploads == (argc == 1 ? 2 : 0), "ASTC hardware upload or CPU fallback chosen from capabilities");
+	Check(g_directGpuUploads == 2, "ASTC hardware upload or RGBA8 worker-decoded uploadKtxDirect both upload on GL3");
+	Check(g_compressedGpuUploads == (argc == 1 ? 2 : 0), "compressed upload count matches ASTC hardware capability");
 	// Model 102 has a 4x4 .astc.bpc.tmb preview and 8x8 full .astc.bpc.
 	// PumpBackgroundResults() alone (matching per-frame CStreaming::Update) must
 	// promote it to 8x8 in both ASTC hardware and CPU-fallback modes.
@@ -162,12 +163,16 @@ int main(int argc, char **)
 	RwTexture *treeTex = g_lastResolvedTex;
 	Check(treeTex && treeTex->raster && treeTex->raster->width == 4 && treeTex->raster->height == 4,
 		"initial .tmb preview raster is 4x4");
+	Check((treeTex->brFlags & 0x01u) != 0,
+		"initial .tmb preview marks brFlags preview bit 0x01");
 	for(int spin = 0; spin < 200 && treeTex->raster->width != 8; ++spin){
 		usleep(2000);
 		CCustomModels::PumpBackgroundResults();
 	}
 	Check(treeTex->raster && treeTex->raster->width == 8 && treeTex->raster->height == 8,
 		"PumpBackgroundResults upgrades .tmb preview to full 8x8 in both ASTC and cpu-fallback modes");
+	Check((treeTex->brFlags & 0x01u) == 0,
+		"upgraded full .btx clears brFlags preview bit 0x01");
 	RwTextureDestroy(treeTex);
 	Check(g_liveRwTextures == 3, "upgraded preview texture kept in TexDB cache without extra copies");
 #endif

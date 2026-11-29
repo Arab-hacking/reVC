@@ -53,6 +53,7 @@ struct SkyModelEntry {
 	bool openBottom;
 	bool prepared;
 	bool loadAttempted;
+	bool hasModelRef;
 };
 
 static SkyModelEntry s_skyBoxBase[customsky::PHASE_COUNT];
@@ -349,21 +350,37 @@ ResetEntry(SkyModelEntry &e)
 	e.openBottom = false;
 	e.prepared = false;
 	e.loadAttempted = false;
+	e.hasModelRef = false;
 }
 
 static void
 DestroyEntryFrame(SkyModelEntry &e)
 {
-	if(e.atomic && e.frame){
-		RpAtomicSetFrame(e.atomic, nil);
+#ifdef LIBRW
+	const bool rwAlive = (rw::engine != nil);
+#else
+	const bool rwAlive = true;
+#endif
+	if(rwAlive){
+		if(e.atomic && e.frame){
+			RpAtomicSetFrame(e.atomic, nil);
+		}
+		if(e.frame){
+			RwFrameDestroy(e.frame);
+		}
+		if(e.atomic){
+			RpAtomicDestroy(e.atomic);
+		}
 	}
-	if(e.frame){
-		RwFrameDestroy(e.frame);
-		e.frame = nil;
-	}
-	if(e.atomic){
-		RpAtomicDestroy(e.atomic);
-		e.atomic = nil;
+	e.frame = nil;
+	e.atomic = nil;
+	if(e.hasModelRef){
+		if(e.slot >= 0 && e.slot < MODELINFOSIZE){
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(e.slot);
+			if(mi)
+				mi->RemoveRef();
+		}
+		e.hasModelRef = false;
 	}
 	e.prepared = false;
 	e.loadAttempted = false;
@@ -629,10 +646,11 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 	if(srcAtomic == nil || RpAtomicGetGeometry(srcAtomic) == nil)
 		return false;
 
-	mi->AddRef();
 	e.atomic = RpAtomicClone(srcAtomic);
 	if(e.atomic == nil)
 		return false;
+	mi->AddRef();
+	e.hasModelRef = true;
 
 	e.frame = RwFrameCreate();
 	RpAtomicSetFrame(e.atomic, e.frame);
@@ -712,8 +730,14 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 #ifdef RW_GL3
 	if(isSkyDome){
 		s_skyDomeUseProcedural = false;
-		s_skyDomeMaskTex = nil;
-		s_skyDomeNormalTex = nil;
+		if(s_skyDomeMaskTex){
+			RwTextureDestroy(s_skyDomeMaskTex);
+			s_skyDomeMaskTex = nil;
+		}
+		if(s_skyDomeNormalTex){
+			RwTextureDestroy(s_skyDomeNormalTex);
+			s_skyDomeNormalTex = nil;
+		}
 		int txdSlot = mi->GetTxdSlot();
 		if(txdSlot >= 0 && CTxdStore::GetSlot(txdSlot) && CTxdStore::GetSlot(txdSlot)->texDict){
 			rw::TexDictionary *dict = CTxdStore::GetSlot(txdSlot)->texDict;
@@ -731,6 +755,8 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 			if(maskCand != nil && normCand != nil && maskCand != normCand){
 				s_skyDomeMaskTex = maskCand;
 				s_skyDomeNormalTex = normCand;
+				RwTextureAddRef(s_skyDomeMaskTex);
+				RwTextureAddRef(s_skyDomeNormalTex);
 			}
 		}
 		// Always bind SkyboxDynamicClouds procedural pipeline on BR_SkyDome (#NewSkyDome)
@@ -867,25 +893,39 @@ CCustomSky::InitAfterStreaming(void)
 void
 CCustomSky::Shutdown(void)
 {
+#ifdef LIBRW
+	const bool rwAlive = (rw::engine != nil);
+#else
+	const bool rwAlive = true;
+#endif
 	for(int i = 0; i < customsky::PHASE_COUNT; i++){
 		DestroyEntryFrame(s_skyBoxBase[i]);
 		DestroyEntryFrame(s_skyBoxBlend[i]);
 	}
 	DestroyEntryFrame(s_skyDome);
 #ifdef RW_GL3
-	if(s_skyDomeProcShader){
-		s_skyDomeProcShader->destroy();
-		s_skyDomeProcShader = nil;
+	if(rwAlive){
+		if(s_skyDomeProcShader){
+			s_skyDomeProcShader->destroy();
+		}
+		if(s_skyDomeProcPipe){
+			s_skyDomeProcPipe->destroy();
+		}
+		if(s_skyDomeMaskTex){
+			RwTextureDestroy(s_skyDomeMaskTex);
+		}
+		if(s_skyDomeNormalTex){
+			RwTextureDestroy(s_skyDomeNormalTex);
+		}
 	}
-	if(s_skyDomeProcPipe){
-		s_skyDomeProcPipe->destroy();
-		s_skyDomeProcPipe = nil;
-	}
+	s_skyDomeProcShader = nil;
+	s_skyDomeProcPipe = nil;
 	s_skyDomeMaskTex = nil;
 	s_skyDomeNormalTex = nil;
 	s_skyDomeUseProcedural = false;
 	s_skyDomeProcShaderTried = false;
 	s_uSkyTopLoc = -1;
+	s_uSkyTopColorLoc = -1;
 	s_uSkyHorizonLoc = -1;
 	s_uSunColorLoc = -1;
 	s_uSunDirLoc = -1;

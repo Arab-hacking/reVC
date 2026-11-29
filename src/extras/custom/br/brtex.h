@@ -180,7 +180,9 @@ static inline bool parseBtx(const uint8_t* p, size_t n, Texture& t, std::string*
                 case RAW_4444:  for (uint32_t x = 0; x < mw; x++) { uint16_t v = (uint16_t)(src[x * 2] | (src[x * 2 + 1] << 8));
                                     dst[x * 4] = (uint8_t)(((v >> 12) & 15) * 17); dst[x * 4 + 1] = (uint8_t)(((v >> 8) & 15) * 17); dst[x * 4 + 2] = (uint8_t)(((v >> 4) & 15) * 17); dst[x * 4 + 3] = (uint8_t)((v & 15) * 17); } break;
                 case RAW_565:   for (uint32_t x = 0; x < mw; x++) { uint16_t v = (uint16_t)(src[x * 2] | (src[x * 2 + 1] << 8));
-                                    uint32_t r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+                                    uint32_t c1 = (v >> 11) & 31, g = (v >> 5) & 63, c2 = v & 31;
+                                    uint32_t r = (glType == 0x8364) ? c2 : c1;
+                                    uint32_t b = (glType == 0x8364) ? c1 : c2;
                                     dst[x * 4] = (uint8_t)((r << 3) | (r >> 2)); dst[x * 4 + 1] = (uint8_t)((g << 2) | (g >> 4)); dst[x * 4 + 2] = (uint8_t)((b << 3) | (b >> 2)); dst[x * 4 + 3] = 0xFF; } break;
                 case RAW_5551:  for (uint32_t x = 0; x < mw; x++) { uint16_t v = (uint16_t)(src[x * 2] | (src[x * 2 + 1] << 8));
                                     uint32_t r = (v >> 11) & 31, g = (v >> 6) & 31, b = (v >> 1) & 31;
@@ -478,7 +480,7 @@ static inline void collectTextureNames(const uint8_t* p, size_t n, std::vector<s
                 if (csz > sz - o - 12) break;
                 if (cid == 0x02) {
                     std::string s((const char*)body + o + 12, strnlen((const char*)body + o + 12, csz));
-                    if (idx == 0 && !s.empty()) { std::string l = s; for (auto& c : l) c = (char)tolower((unsigned char)c);
+                    if (idx == 0 && !s.empty()) { std::string l = s; for (auto& c : l) { if ((unsigned char)(c - 'A') < 26u) c = (char)(c + ('a' - 'A')); }
                         size_t dot = l.find_last_of('.');
                         if (dot != std::string::npos && dot > 0) { std::string e = l.substr(dot + 1); if (e == "png" || e == "dds" || e == "tga" || e == "bmp" || e == "jpg" || e == "jpeg" || e == "btx") l.resize(dot); }
                         if (std::find(out.begin(), out.end(), l) == out.end()) out.push_back(l); }

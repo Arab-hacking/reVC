@@ -37,6 +37,8 @@ class CustomZip
 	bool m_opened;
 	bool m_useXor;
 	int m_fd;
+	void *m_winFile;
+	void *m_winLock;
 	CustomZipEntry *m_entries;
 	int m_numEntries;
 	uint64 m_fileSize;

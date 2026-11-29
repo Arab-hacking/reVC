@@ -371,6 +371,7 @@ struct Texture
 	char mask[32];
 	uint32 filterAddressing; // VVVVUUUU FFFFFFFF
 	int32 refCount;
+	uint8 brFlags; // BR BTX flags: bit 0 = preview (.tmb), bit 2 = btxFlags & 0x10
 
 	LLLink inGlobalList;	// actually not in RW
 

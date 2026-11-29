@@ -938,6 +938,73 @@ static void TestModGenericClientSemantics(void)
 	}
 }
 
+static void TestPathHelpersFormatPairsAnd565Rev(void)
+{
+	// 1. Path helpers parity with client Path_FileName / Path_StripAllExt / Path_StemLastExt
+	Check(bpcpipeline::PathFileName("textures\\roads/brick.wall.btx") == "brick.wall.btx", "PathFileName handles both slashes");
+	Check(bpcpipeline::PathFileName("flat_tex") == "flat_tex", "PathFileName with bare name");
+	Check(bpcpipeline::PathStripAllExt("sub\\dir/brick.wall.btx") == "sub/dir/brick", "PathStripAllExt cuts at first dot of filename");
+	Check(bpcpipeline::PathStripAllExt("v1.0/brick_tex.btx") == "v1.0/brick_tex", "PathStripAllExt preserves dots in parent dirs");
+	Check(bpcpipeline::PathStemLastExt("sub/dir/brick.wall.btx") == "brick.wall", "PathStemLastExt keeps earlier dots");
+	Check(bpcpipeline::PathStemLastExt("flat") == "flat", "PathStemLastExt without extension");
+
+	// 2. ParseTexDbManifest handles .dxt/.pvrtc/.zip companion suffixes cleanly
+	const char *extTexDb =
+		"TEXDB textures/City.dxt.bpc\n"
+		"TEXDB textures/Vehicles.pvrtc.zip.tmb\n"
+		"TEXDB textures/Props.zip\n"
+		"TEXDB textures/Props.etc2.bpc\n";
+	std::vector<std::string> parsed = bpcpipeline::ParseTexDbManifest(extTexDb, std::strlen(extTexDb));
+	Check(parsed.size() == 3 &&
+	      parsed[0] == "textures/City" &&
+	      parsed[1] == "textures/Vehicles" &&
+	      parsed[2] == "textures/Props",
+		"ParseTexDbManifest strips .dxt/.pvrtc/.etc2/.bpc/.zip/.tmb cleanly and deduplicates");
+
+	// 3. GL caps priority ASTC > DXT > PVRTC > ETC2 + raw fallback
+	bpcpipeline::TexDbFormatCaps allCaps(true, true, true, true);
+	std::vector<std::string> orderAll = bpcpipeline::BuildTexDbFormatSuffixOrder(allCaps);
+	Check(orderAll.size() == 5 && orderAll[0] == ".astc" && orderAll[1] == ".dxt" &&
+	      orderAll[2] == ".pvrtc" && orderAll[3] == ".etc2" && orderAll[4].empty(),
+		"format suffix priority follows ASTC > DXT > PVRTC > ETC2 > raw");
+
+	bpcpipeline::TexDbFormatCaps dxtOnly(false, true, false, false);
+	std::vector<bpcpipeline::TexDbArchivePair> pairs =
+		bpcpipeline::BuildTexDbArchivePairCandidates("custom", "textures/City", dxtOnly);
+	bool foundDxtBpcPair = false, foundZipPair = false;
+	for(size_t i = 0; i < pairs.size(); i++){
+		if(pairs[i].fullPath == "custom/zip/textures/City.dxt.bpc" &&
+		   !pairs[i].tmbCandidates.empty() &&
+		   pairs[i].tmbCandidates[0] == "custom/zip/textures/City.dxt.bpc.tmb")
+			foundDxtBpcPair = true;
+		if(pairs[i].fullPath == "custom/zip/textures/City.zip" &&
+		   !pairs[i].tmbCandidates.empty() &&
+		   pairs[i].tmbCandidates[0] == "custom/zip/textures/City.zip.tmb")
+			foundZipPair = true;
+	}
+	Check(foundDxtBpcPair && foundZipPair,
+		"BuildTexDbArchivePairCandidates emits DXT .bpc pair and .zip companion pair");
+
+	// 4. ParseBtxKtxGpu preserves 0x8364 (GL_UNSIGNED_SHORT_5_6_5_REV) and rejects sz==0 mip
+	bpcpipeline::BtxKtxGpuInfo info;
+	std::string err;
+	std::vector<uint8_t> mip565(4 * 4 * 2, 0x11u);
+	std::vector<uint8_t> btx565Rev = MakeSyntheticBtx(
+		0x18u, bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5_REV, bpcpipeline::BTX_GL_RGB, bpcpipeline::BTX_GL_RGB565,
+		4u, 4u, { mip565 });
+	Check(bpcpipeline::ParseBtxKtxGpu(btx565Rev.data(), btx565Rev.size(), info, &err),
+		"0x8364 UNSIGNED_SHORT_5_6_5_REV KTX1 parsed");
+	Check(info.glType == bpcpipeline::BTX_GL_UNSIGNED_SHORT_5_6_5_REV && info.bpp == 2 && !info.hasAlpha,
+		"0x8364 glType preserved verbatim with bpp=2 and hasAlpha=false");
+
+	std::vector<uint8_t> zeroMip(0);
+	std::vector<uint8_t> badZeroSz = MakeSyntheticBtx(
+		0x08u, bpcpipeline::BTX_GL_UNSIGNED_BYTE, bpcpipeline::BTX_GL_RGBA, bpcpipeline::BTX_GL_RGBA8,
+		4u, 4u, { zeroMip });
+	Check(!bpcpipeline::ParseBtxKtxGpu(badZeroSz.data(), badZeroSz.size(), info, &err),
+		"ParseBtxKtxGpu rejects mip imageSize==0");
+}
+
 int main(void)
 {
 	TestVirtualBpcAddressing();
@@ -949,6 +1016,7 @@ int main(void)
 	TestDirectGpuBtxKtxParser();
 	TestMultiWorkerQueueAndFreezeMonitor();
 	TestMeshOnlyMultiGeomAndCorruptedBinMesh();
+	TestPathHelpersFormatPairsAnd565Rev();
 	std::printf("BpcPipelineTests: ALL PASSED\n");
 	return 0;
 }

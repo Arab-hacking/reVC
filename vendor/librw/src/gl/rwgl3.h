@@ -293,6 +293,9 @@ struct Gl3Caps
 	bool dxtSupported;
 	bool astcSupported;	// not used yet
 	float maxAnisotropy;
+	bool etc2Supported;
+	bool pvrtcSupported;
+	bool etc1Supported;
 };
 extern Gl3Caps gl3Caps;
 // GLES can't read back textures very nicely.
