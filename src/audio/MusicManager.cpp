@@ -143,9 +143,9 @@ cMusicManager::ResetMusicAfterReload()
 		aListenTimeArray[i] = afRadioTime[i];
 		int32 trackPos = GetSavedRadioStationPosition(i);
 		if (trackPos != -1) {
-			if (trackPos > m_aTracks[i].m_nLength) {
+			if (m_aTracks[i].m_nLength != 0 && trackPos > m_aTracks[i].m_nLength) {
 				debug("Radio Track %d saved position is %d, Length is only %d\n", i, trackPos, m_aTracks[i].m_nLength);
-				trackPos %= m_aTracks[i].m_nLength;
+				trackPos = WrapTrackPos(i, trackPos);
 			}
 			m_aTracks[i].m_nPosition = trackPos;
 			m_aTracks[i].m_nLastPosCheckTimer = CTimer::GetTimeInMillisecondsPauseMode();
@@ -216,7 +216,7 @@ cMusicManager::SetStartingTrackPositions(bool8 isNewGameTimer)
 			if (i < STREAMED_SOUND_CITY_AMBIENT && isNewGameTimer)
 				m_aTracks[i].m_nPosition = NewGameRadioTimers[i];
 			else if (i < STREAMED_SOUND_ANNOUNCE_BRIDGE_CLOSED)
-				m_aTracks[i].m_nPosition = (pos * AudioManager.m_anRandomTable[i % 5]) % m_aTracks[i].m_nLength;
+				m_aTracks[i].m_nPosition = WrapTrackPos(i, pos * AudioManager.m_anRandomTable[i % 5]);
 			else
 				m_aTracks[i].m_nPosition = 0;
 			
@@ -285,7 +285,7 @@ cMusicManager::SetRadioChannelByScript(tTrack station, int32 pos)
 		if (station <= STREAMED_SOUND_RADIO_POLICE) { // shouldn't this be NUM_RADIOS?
 			m_bRadioSetByScript = TRUE;
 			m_nRadioStationScript = station;
-			m_nRadioPosition = pos != -1 ? pos % m_aTracks[station].m_nLength : -1;
+			m_nRadioPosition = pos != -1 ? (int32)WrapTrackPos(station, pos) : -1;
 		}
 	}
 }
@@ -483,6 +483,12 @@ cMusicManager::ServiceFrontEndMode()
 		m_nNextTrack = m_nFrontendTrack;
 		m_nNextLoopFlag = m_FrontendLoopFlag;
 	}
+
+	// Skip tracks whose audio file is missing. Without this the manager would keep
+	// asking for the same unavailable stream forever and no other track could start.
+	// NO_TRACK must still pass through so pending transitions can complete.
+	if (m_nNextTrack != NO_TRACK && !IsTrackAvailable(m_nNextTrack))
+		m_nNextTrack = NO_TRACK;
 
 	if (m_nNextTrack != m_nPlayingTrack) {
 		m_bTrackChangeStarted = TRUE;
@@ -947,6 +953,13 @@ cMusicManager::ServiceAnnouncement()
 		g_bAnnouncementReadPosAlready = FALSE;
 		m_nPlayingTrack = NO_TRACK;
 		m_nNextTrack = m_nAnnouncement;
+		// An announcement whose audio file is missing must not start a stream that
+		// never plays, otherwise m_bAnnouncementInProgress stays stuck forever.
+		if (m_nNextTrack == NO_TRACK || !IsTrackAvailable(m_nNextTrack)) {
+			m_nAnnouncement = NO_TRACK;
+			m_bAnnouncementInProgress = FALSE;
+			return FALSE;
+		}
 		SampleManager.SetStreamedFileLoopFlag(FALSE);
 		SampleManager.StartStreamedFile(m_nNextTrack, 0);
 		SampleManager.SetStreamedVolumeAndPan(MAX_VOLUME, SURROUND_PAN(63, 30), FALSE);
@@ -964,6 +977,10 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 	uint8 volume;
 	if (!m_bTrackChangeStarted)
 		m_nNextTrack = m_nFrontendTrack;
+	// Skip tracks whose audio file is missing so an unavailable stream cannot
+	// block the music manager forever. NO_TRACK still passes through.
+	if (m_nNextTrack != NO_TRACK && !IsTrackAvailable(m_nNextTrack))
+		m_nNextTrack = NO_TRACK;
 	if (gRetuneCounter != 0 || m_bSetNextStation) {
 		if (SampleManager.IsStreamPlaying()) {
 			if (m_nPlayingTrack != NO_TRACK && !bRadioStatsRecorded) {
@@ -1212,6 +1229,10 @@ cMusicManager::GetTrackStartPos(tTrack track)
 {
 	if (!m_bIsInitialised) return 0;
 
+	// A streamed track that failed to load has length 0; there is no meaningful
+	// position to resume from, and the modulo below would divide by zero.
+	if (m_aTracks[track].m_nLength == 0) return 0;
+
 	uint32 pos = m_aTracks[track].m_nPosition;
 	if (CTimer::GetTimeInMillisecondsPauseMode() > m_aTracks[track].m_nLastPosCheckTimer)
 		pos += Min(CTimer::GetTimeInMillisecondsPauseMode() - m_aTracks[track].m_nLastPosCheckTimer, 270000);
@@ -1221,6 +1242,28 @@ cMusicManager::GetTrackStartPos(tTrack track)
 	if (pos > m_aTracks[track].m_nLength)
 		pos %= m_aTracks[track].m_nLength;
 	return pos;
+}
+
+// Streamed audio files (radio stations, ambience, cutscene audio) are optional.
+// A track whose file is missing has length 0 and must never be started.
+bool8
+cMusicManager::IsTrackAvailable(tTrack track)
+{
+	if (track >= TOTAL_STREAMED_SOUNDS) return FALSE;
+
+	// The MP3 user track is served from the MP3 folder, not from a streamed file.
+	if (track == STREAMED_SOUND_RADIO_MP3_PLAYER)
+		return SampleManager.IsMP3RadioChannelAvailable();
+
+	return m_aTracks[track].m_nLength != 0;
+}
+
+uint32
+cMusicManager::WrapTrackPos(tTrack track, uint32 pos)
+{
+	if (track >= TOTAL_STREAMED_SOUNDS || m_aTracks[track].m_nLength == 0) return 0;
+
+	return pos % m_aTracks[track].m_nLength;
 }
 
 bool8

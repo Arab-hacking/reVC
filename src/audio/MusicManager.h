@@ -88,6 +88,8 @@ public:
 	bool8 UsesPoliceRadio(CVehicle *veh);
 	bool8 UsesTaxiRadio(CVehicle *veh);
 	uint32 GetTrackStartPos(tTrack track);
+	bool8 IsTrackAvailable(tTrack track);
+	uint32 WrapTrackPos(tTrack track, uint32 pos);
 
 	void ComputeAmbienceVol(bool8 reset, uint8& outVolume);
 	bool8 ServiceAnnouncement();

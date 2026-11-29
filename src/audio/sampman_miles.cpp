@@ -1014,7 +1014,13 @@ cSampleManager::Initialise(void)
 #endif
 	
 	char filepath[MAX_PATH];
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+	// With optional streamed audio every missing track simply stays at length 0;
+	// this flag only exists to preserve the original all-or-nothing behaviour.
+	bool8 bFileNotFound = FALSE;
+#else
 	bool8 bFileNotFound;
+#endif
 	S32 tatalms;
 
 	TRACE("cdrom");
@@ -1172,8 +1178,15 @@ cSampleManager::Initialise(void)
 					}
 					else
 					{
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+						// Streamed audio is optional: a missing station must not make
+						// the whole audio system fail to initialise.
+						debug("Streamed audio '%s' is missing or unreadable, track disabled\n", StreamedNameTable[i]);
+						continue;
+#else
 						bFileNotFound = TRUE;
 						break;
+#endif
 					}
 				}
 
@@ -1187,7 +1200,13 @@ cSampleManager::Initialise(void)
 			}
 #endif
 
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+			// Always continue with the remaining streamed sounds, even when the
+			// first block could not be opened.
+			{
+#else
 			if ( !bFileNotFound ) {
+#endif
 
 #ifdef AUDIO_CACHE
 			if ( CreateCache )
@@ -1221,13 +1240,23 @@ cSampleManager::Initialise(void)
 					}
 					else
 					{
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+						// Streamed audio is optional: keep going and leave this track
+						// at length 0 so the music manager skips it.
+						debug("Streamed audio '%s' is missing or unreadable, track disabled\n", StreamedNameTable[i]);
+#else
 						bFileNotFound = TRUE;
 						break;
+#endif
 					}
 				}
 			}
 			
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+			m_bInitialised = TRUE;
+#else
 			m_bInitialised = !bFileNotFound;
+#endif
 
 			if ( !m_bInitialised )
 			{

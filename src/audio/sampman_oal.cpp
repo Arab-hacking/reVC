@@ -917,33 +917,66 @@ cSampleManager::Initialise(void)
 			nStreamLength[i] = 0;
 	}
 
+	bool8 bRescanStreams = TRUE;
+	bool8 bAllStreamsPresent = TRUE;
+
 #ifdef AUDIO_CACHE
 	FILE *cacheFile = fcaseopen("audio\\sound.cache", "rb");
 	if (cacheFile) {
 		debug("Loadind audio cache (If game crashes around here, then your cache is corrupted, remove audio/sound.cache)\n");
-		fread(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
+		if (fread(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile) == TOTAL_STREAMED_SOUNDS)
+			bRescanStreams = FALSE;
 		fclose(cacheFile);
+
+		if (!bRescanStreams) {
+			// A cache written while the streamed audio was missing would keep every
+			// track disabled even after the files are installed again, so rescan.
+			for ( int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++ )
+				if ( nStreamLength[i] == 0 ) {
+					debug("Audio cache is incomplete, rescanning streamed audio\n");
+					bRescanStreams = TRUE;
+					break;
+				}
+		}
 	} else
-	{
 		debug("Cannot load audio cache\n");
 #endif
 
-		for ( int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++ )
-		{	
-			if ( aStream[0] && (
+	if ( bRescanStreams )
+	for ( int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++ )
+	{	
+		bool8 bOpened = FALSE;
 #ifdef PS2_AUDIO_PATHS
-				aStream[0]->Open(PS2StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000) || 
+		if ( aStream[0] )
+			bOpened = aStream[0]->Open(PS2StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000);
+		if ( !bOpened )
 #endif
-				aStream[0]->Open(StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000)) )
-			{
-				uint32 tatalms = aStream[0]->GetLengthMS();
-				aStream[0]->Close();
-				
-				nStreamLength[i] = tatalms;
-			} else
-				USERERROR("Can't open '%s'\n", StreamedNameTable[i]);
+			if ( aStream[0] )
+				bOpened = aStream[0]->Open(StreamedNameTable[i], IsThisTrackAt16KHz(i) ? 16000 : 32000);
+
+		if ( bOpened )
+		{
+			uint32 tatalms = aStream[0]->GetLengthMS();
+			aStream[0]->Close();
+			
+			nStreamLength[i] = tatalms;
 		}
+		else
+		{
+			bAllStreamsPresent = FALSE;
+#ifdef USE_OPTIONAL_AUDIO_STREAMS
+			// The streamed audio folder is optional: a missing radio station or
+			// ambient track must not abort the game. A zero length disables it.
+			debug("Streamed audio '%s' is missing or unreadable, track disabled\n", StreamedNameTable[i]);
+#else
+			USERERROR("Can't open '%s'\n", StreamedNameTable[i]);
+#endif
+		}
+	}
 #ifdef AUDIO_CACHE
+	// Only cache a complete scan, otherwise a partial install would be
+	// remembered as "no audio" forever.
+	if ( bRescanStreams && bAllStreamsPresent ) {
 		cacheFile = fcaseopen("audio\\sound.cache", "wb");
 		if(cacheFile) {
 			debug("Saving audio cache\n");
