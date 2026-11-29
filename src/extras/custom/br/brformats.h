@@ -914,10 +914,11 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                         size_t at = structIdx == SIZE_MAX ? 0 : structIdx + 1;
                         node.kids.insert(node.kids.begin() + at, std::move(extracted)); st.matfxTexExtracted++;
                     }
+}
+
 #ifdef _MSC_VER
 #pragma optimize("", on)
 #endif
-}
 
 static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
     st.chunks++;
