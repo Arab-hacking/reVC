@@ -1411,6 +1411,11 @@ int32 _saveBufCount;
 static FILE *gLogFile = NULL;
 static bool  gLogInstalled = false;
 
+// Escape hatch: setting REVC_NOLOG=1 disables file logging entirely, so the
+// stock startup path can be compared with the logged one. Checked with plain
+// getenv, before anything else runs.
+static bool gLogDisabled = (getenv("REVC_NOLOG") != NULL);
+
 #define RE3_LOG_NAME "debug.log"
 
 // The log has to land next to reVC.exe, not in whatever directory the game was
@@ -1483,10 +1488,12 @@ re3_log_stamp(char *out, size_t outSize)
 void
 re3_log_init(void)
 {
-	if (gLogFile != NULL)
+	if (gLogFile != NULL || gLogDisabled)
 		return;
 
-	// "w" truncates: one run per file, so the tail is always the last run.
+	// Dead simple on purpose: one fopen, then every write is flushed by the
+	// writers themselves. Nothing here may fail in a way that kills the game
+	// before the window exists.
 	gLogFile = fopen(re3_log_path(), "w");
 	if (gLogFile == NULL) {
 		// Next to the exe may be read-only (e.g. Program Files). Fall back to a
@@ -1511,10 +1518,11 @@ re3_log_init(void)
 	if (gLogFile == NULL)
 		return;
 
-	// Line buffered, and every writer below flushes explicitly. Relying on
-	// exit-time flushing is unsafe here: a crash or _exit() loses the buffer and
-	// the file is then empty, which is exactly as useless as no file at all.
-	setvbuf(gLogFile, NULL, _IOLBF, 0);
+	// Deliberately NOT setvbuf(): the game already had stdout redirection and a
+	// console attached before, and changing stream buffering at that early point
+	// is an unnecessary risk on a path that used to be untouched. Without
+	// buffering every fputs hits the disk immediately, which is what we want for
+	// a crash log anyway.
 	fflush(gLogFile);
 }
 
@@ -1708,7 +1716,7 @@ re3_crash_handler(EXCEPTION_POINTERS *info)
 void
 re3_log_install_crash_handler(void)
 {
-	if (gLogInstalled)
+	if (gLogInstalled || gLogDisabled)
 		return;
 
 	re3_log_init();

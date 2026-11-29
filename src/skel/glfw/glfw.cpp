@@ -2036,7 +2036,9 @@ main(int argc, char *argv[])
 
 	openParams.width = RsGlobal.maximumWidth;
 	openParams.height = RsGlobal.maximumHeight;
-	openParams.windowtitle = RsGlobal.appName;
+	// Name the skeleton in the title bar: it makes "which build is this and how
+	// far did it get" answerable at a glance, with no log file involved.
+	openParams.windowtitle = "reVC gl3_glfw";
 	openParams.window = &PSGLOBAL(window);
 	
 	ControlsManager.MakeControllerActionsBlank();
