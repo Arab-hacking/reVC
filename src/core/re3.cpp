@@ -594,6 +594,11 @@ bool LoadINISettings()
 #ifdef NO_MOVIES
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
+	ReadIniIfExists("Script", "StartScript", &gStartScript);
+	if (gStartScript < 0 || gStartScript > 2) {
+		debug("reVC.ini: [Script] StartScript=%d is out of range (0..2), using 0\n", gStartScript);
+		gStartScript = 0;
+	}
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	bool migrate = cfg.get("FrontendOptions").size() != 0;
@@ -703,6 +708,7 @@ void SaveINISettings()
 #ifdef NO_MOVIES
 	StoreIni("General", "NoMovies", gbNoMovies);
 #endif
+	StoreIni("Script", "StartScript", gStartScript);
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {
 		for (int j = 0; j < NUM_MENUROWS; j++) {

@@ -100,6 +100,8 @@ bool gbDrawVersionText; // Our addition, we think it was always enabled on !MAST
 #ifdef NO_MOVIES
 bool gbNoMovies;
 #endif
+// 0 - main.scm (story), 1 - freeroam_miami.scm, 2 - main_d.scm
+int32 gStartScript = 0;
 
 volatile int32 frameCount;
 

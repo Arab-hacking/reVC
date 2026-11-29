@@ -76,4 +76,9 @@ extern bool gbDrawVersionText;
 extern bool gbNoMovies;
 #endif
 
+// Start the story or a freeroam script instead of main.scm.
+// 0 - main.scm (story), 1 - freeroam_miami.scm, 2 - main_d.scm.
+// ReVC.ini: [Script] StartScript
+extern int32 gStartScript;
+
 #endif // __GTA_MAIN_H__

@@ -725,7 +725,8 @@ void CRunningScript::Init()
 }
 
 #ifdef USE_DEBUG_SCRIPT_LOADER
-int CTheScripts::ScriptToLoad = 0;
+// Chosen by [Script] StartScript in reVC.ini (gStartScript, already loaded by then).
+int CTheScripts::ScriptToLoad = gStartScript;
 
 int CTheScripts::OpenScript()
 {
@@ -753,12 +754,20 @@ void CTheScripts::Init()
 	StuckCars.Init();
 #ifdef USE_DEBUG_SCRIPT_LOADER
 	// glfwGetKey doesn't work because of CGame::Initialise is blocking
+	// The startup keys are temporary overrides of [Script] StartScript.
 	CPad::UpdatePads();
+	ScriptToLoad = gStartScript;
 	if(CPad::GetPad(0)->GetChar('G')) ScriptToLoad = 0;
 	if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
 	if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;
 
 	int mainf = OpenScript();
+	// OpenFile returns 0 on failure, not -1.
+	if (mainf <= 0) {
+		debug("CTheScripts::Init: could not open start script %d, falling back to main.scm\n", ScriptToLoad);
+		ScriptToLoad = 0;
+		mainf = OpenScript();
+	}
 #else
 	CFileMgr::SetDir("data");
 	int mainf = CFileMgr::OpenFile("main.scm", "rb");
