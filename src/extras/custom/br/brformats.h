@@ -627,10 +627,11 @@ static inline std::string matfxTexName(const uint8_t* blob, const MatFxTex& t) {
 // Дубли ключей: у клиента unordered_map — побеждает последний.
 // ---------------------------------------------------------------------------
 struct GenericTexEntry { std::string key; size_t off = 0, len = 0; };   // rwTEXTURE целиком, с заголовком
+struct GenericVec4 { std::string key; float v[4]; };   // не std::pair<std::string, float[4]>: пара с массивом не копируется в MSVC
 struct GenericParams {
     std::vector<GenericTexEntry> textures, textures2;
     std::vector<std::pair<std::string, float> > floats;
-    std::vector<std::pair<std::string, float[4]> > vec4s;
+    std::vector<GenericVec4> vec4s;
     std::vector<std::pair<std::string, std::string> > strings;
     std::vector<std::pair<std::string, uint32_t> > ints;
 };
@@ -667,7 +668,7 @@ static inline bool parseGenericParams(const uint8_t* d, size_t n, GenericParams&
             std::string k;
             if (!rdStr(k)) return false;
             if (off + valSize > n) return false;
-            if (keepVec4) { std::pair<std::string, float[4]> e; e.first = k; memcpy(e.second, d + off, 16); g.vec4s.push_back(e); }
+            if (keepVec4) { GenericVec4 e; e.key = k; memcpy(e.v, d + off, 16); g.vec4s.push_back(e); }
             off += valSize;
         }
         return true;
@@ -727,7 +728,7 @@ static inline bool genericFloat(const GenericParams& g, const char* key, float& 
 }
 static inline bool genericVec4(const GenericParams& g, const char* key, float out[4]) {
     bool hit = false;
-    for (auto& e : g.vec4s) if (e.first == key) { memcpy(out, e.second, 16); hit = true; }
+    for (auto& e : g.vec4s) if (e.key == key) { memcpy(out, e.v, 16); hit = true; }
     return hit;
 }
 static inline bool genericInt(const GenericParams& g, const char* key, uint32_t& out) {
