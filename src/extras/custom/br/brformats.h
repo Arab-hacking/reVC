@@ -677,6 +677,9 @@ static inline bool genReadVecDict(const uint8_t* d, size_t n, size_t& off, size_
     return true;
 }
 
+#ifdef _MSC_VER
+__declspec(noinline)   // иначе оптимизатор Release (C1001) падает при инлайне в вызывающих
+#endif
 static inline bool parseGenericParams(const uint8_t* d, size_t n, GenericParams& g) {
     g = GenericParams();
     if (n < 12 || rd32(d) != 10 || rd32(d + 4) != 10) return false;   // effectsType и тип слота 0
@@ -798,6 +801,9 @@ static inline void fixMatFxBlob(std::vector<uint8_t>& data, RwFixStats& st) {
 #endif
 #ifdef _MSC_VER
 #pragma optimize("", off)
+#endif
+#ifdef _MSC_VER
+__declspec(noinline)   // иначе оптимизатор Release (C1001) падает при инлайне в fixTree
 #endif
 static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx, size_t fxIdx, bool hasTex, uint32_t type, const std::vector<MatFxTex>& texs, RwFixStats& st) {
                     RwNode extracted; bool got = false;
