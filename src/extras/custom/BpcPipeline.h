@@ -288,10 +288,20 @@ inline std::vector<std::string> BuildTexDbBpcCandidates(const std::string &custo
 			AppendUniquePath(cands, root + "/zip/" + clean + ".bpc");
 			AppendUniquePath(cands, root + "/zip/textures/" + clean + ".etc2.bpc");
 			AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.bpc");
+			AppendUniquePath(cands, root + "/textures/" + clean + ".astc.bpc");
+			AppendUniquePath(cands, root + "/" + clean + ".astc.bpc");
+			AppendUniquePath(cands, root + "/textures/" + clean + ".bpc");
+			AppendUniquePath(cands, root + "/" + clean + ".bpc");
+			AppendUniquePath(cands, root + "/textures/" + clean + ".etc2.bpc");
+			AppendUniquePath(cands, root + "/" + clean + ".etc2.bpc");
 		}else{
 			AppendUniquePath(cands, root + "/zip/" + clean + ".astc.bpc");
 			AppendUniquePath(cands, root + "/zip/" + clean + ".bpc");
 			AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.bpc");
+			// the pack layout in the game root itself: ./textures/<db>.astc.bpc
+			AppendUniquePath(cands, root + "/" + clean + ".astc.bpc");
+			AppendUniquePath(cands, root + "/" + clean + ".bpc");
+			AppendUniquePath(cands, root + "/" + clean + ".etc2.bpc");
 		}
 	}
 	return cands;
@@ -332,6 +342,18 @@ inline std::vector<std::string> BuildTexDbTmbCandidates(const std::string &custo
 		AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.bpc.tmb");
 		AppendUniquePath(cands, root + "/zip/textures/" + clean + ".etc2.tmb");
 		AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".astc.bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".astc.bpc.tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".bpc.tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".astc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".astc.tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".etc2.bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".etc2.bpc.tmb");
+		AppendUniquePath(cands, root + "/textures/" + clean + ".etc2.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".etc2.tmb");
 	}else{
 		AppendUniquePath(cands, root + "/zip/" + clean + ".astc.bpc.tmb");
 		AppendUniquePath(cands, root + "/zip/" + clean + ".bpc.tmb");
@@ -339,6 +361,13 @@ inline std::vector<std::string> BuildTexDbTmbCandidates(const std::string &custo
 		AppendUniquePath(cands, root + "/zip/" + clean + ".astc.tmb");
 		AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.bpc.tmb");
 		AppendUniquePath(cands, root + "/zip/" + clean + ".etc2.tmb");
+		// the pack layout in the game root itself: ./textures/<db>.astc.bpc.tmb
+		AppendUniquePath(cands, root + "/" + clean + ".astc.bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".astc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".etc2.bpc.tmb");
+		AppendUniquePath(cands, root + "/" + clean + ".etc2.tmb");
 	}
 	return cands;
 }

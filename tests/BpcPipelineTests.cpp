@@ -198,6 +198,22 @@ static void TestManifestParsersAndPathCandidates(void)
 	      charTmb[2] == "custom/zip/textures/Characters.tmb" &&
 	      charTmb[3] == "custom/zip/textures/Characters.astc.tmb",
 		"TEXDB companion .tmb prioritizes <db>.astc.bpc.tmb with .bpc.tmb/.tmb/.astc.tmb fallbacks");
+
+	// Game-root layout: the packs sit directly in the root (./textures/...),
+	// with no zip/ segment. Regression test: these candidates were missing
+	// entirely, so every TEXDB archive reported "not found" and the world
+	// rendered without any BR textures.
+	std::vector<std::string> rootBpc = bpcpipeline::BuildTexDbBpcCandidates(".", tdbs[2]);
+	bool hasRootBpc = false;
+	for(size_t i = 0; i < rootBpc.size(); i++)
+		if(rootBpc[i] == "./textures/Characters.astc.bpc") hasRootBpc = true;
+	Check(hasRootBpc, "game-root TEXDB candidates include ./textures/<db>.astc.bpc");
+
+	std::vector<std::string> rootTmb = bpcpipeline::BuildTexDbTmbCandidates(".", tdbs[2]);
+	bool hasRootTmb = false;
+	for(size_t i = 0; i < rootTmb.size(); i++)
+		if(rootTmb[i] == "./textures/Characters.astc.bpc.tmb") hasRootTmb = true;
+	Check(hasRootTmb, "game-root TEXDB candidates include ./textures/<db>.astc.bpc.tmb");
 }
 
 static void TestXorCommonBpcAndConcurrentPread(void)
