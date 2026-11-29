@@ -926,6 +926,10 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
 #pragma optimize("", on)
 #endif
 
+#ifdef _MSC_VER
+__declspec(noinline)   // MSVC Release: оптимизатор падает (C1001, «Generating Code…») на fixTree
+#pragma optimize("", off)
+#endif
 static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
     st.chunks++;
     uint32_t ver = libidToVersion(node.libid);
@@ -1074,6 +1078,10 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
     }
 }
 
+
+#ifdef _MSC_VER
+#pragma optimize("", on)
+#endif
 
 // ---------------------------------------------------------------------------
 // v6.7: восстановление дерева по СХЕМЕ RpClump, когда размеры чанков врут.
