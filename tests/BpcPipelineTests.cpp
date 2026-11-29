@@ -698,12 +698,253 @@ static void TestMeshOnlyMultiGeomAndCorruptedBinMesh(void)
 		"validateDff also rejects corrupted BinMeshPLG vertex index");
 }
 
+static void PutF32(std::vector<uint8_t> &b, float v)
+{
+	uint32_t u;
+	std::memcpy(&u, &v, 4);
+	PutU32(b, u);
+}
+
+static void PutChunk(std::vector<uint8_t> &b, uint32_t id, const std::vector<uint8_t> &payload)
+{
+	PutU32(b, id);
+	PutU32(b, (uint32_t)payload.size());
+	PutU32(b, br::SA_LIBID);
+	b.insert(b.end(), payload.begin(), payload.end());
+}
+
+static void PutDictStr(std::vector<uint8_t> &b, const std::string &s)
+{
+	PutU32(b, (uint32_t)s.size());
+	b.insert(b.end(), s.begin(), s.end());
+}
+
+static std::vector<uint8_t> MakeTexChunkBytes(const std::string &name)
+{
+	std::vector<uint8_t> inner;
+	std::vector<uint8_t> sdata;
+	PutU32(sdata, 2);   // filterAddressing = LINEAR, как во всех образцах BR
+	PutChunk(inner, br::rwSTRUCT, sdata);
+	std::vector<uint8_t> nm(name.begin(), name.end());
+	while(nm.size() % 4)
+		nm.push_back(0);
+	PutChunk(inner, br::rwSTRING, nm);
+	PutChunk(inner, br::rwSTRING, std::vector<uint8_t>(4, 0));
+	PutChunk(inner, br::rwEXTENSION, std::vector<uint8_t>());
+	std::vector<uint8_t> out;
+	PutChunk(out, br::rwTEXTURE, inner);
+	return out;
+}
+
+// MatFX-blob типа 10 (Generic) по клиентской раскладке: девять словарей.
+// textures2 и vec2 НАМЕРЕННО непустые — старый разбор хвоста на них
+// рассинхронизировался, клиентский обязан дойти до string/int.
+static std::vector<uint8_t> MakeGenericBlob(const std::string &matName, const std::string &diffuseName)
+{
+	std::vector<uint8_t> b;
+	PutU32(b, 10);   // effectsType
+	PutU32(b, 10);   // slot 0 type
+	PutU32(b, 2);    // textures
+	PutDictStr(b, "diffuseTex");
+	{ std::vector<uint8_t> t = MakeTexChunkBytes(diffuseName); b.insert(b.end(), t.begin(), t.end()); }
+	PutDictStr(b, "normalsTex");
+	{ std::vector<uint8_t> t = MakeTexChunkBytes("wall_n"); b.insert(b.end(), t.begin(), t.end()); }
+	PutU32(b, 1);    // textures2
+	PutDictStr(b, "extraTex");
+	{ std::vector<uint8_t> t = MakeTexChunkBytes("extra"); b.insert(b.end(), t.begin(), t.end()); }
+	PutU32(b, 1);    // float
+	PutDictStr(b, "roughness"); PutF32(b, 0.25f);
+	PutU32(b, 1);    // vec2
+	PutDictStr(b, "someVec2"); PutF32(b, 0.5f); PutF32(b, 0.25f);
+	PutU32(b, 0);    // vec3
+	PutU32(b, 1);    // vec4
+	PutDictStr(b, "albedoColor"); PutF32(b, 1.0f); PutF32(b, 0.5f); PutF32(b, 0.25f); PutF32(b, 1.0f);
+	PutU32(b, 0);    // mat4
+	PutU32(b, 1);    // string
+	PutDictStr(b, "materialName"); PutDictStr(b, matName);
+	PutU32(b, 2);    // int
+	PutDictStr(b, "opacityMode"); PutU32(b, 1);
+	PutDictStr(b, "isTwoSided"); PutU32(b, 1);
+	PutU32(b, 0);    // slot 1 type
+	return b;
+}
+
+// Минимальный валидный Clump (1 кадр, 1 геометрия-треугольник, 1 материал)
+// с заданным MatFX-блобом — для сквозной проверки convertModToDff.
+static std::vector<uint8_t> MakeMiniMod(const std::vector<uint8_t> &matfxBlob)
+{
+	// Material: Struct(149-gray, textured=0) + Extension{ MatFX }
+	std::vector<uint8_t> mstruct;
+	PutU32(mstruct, 0);
+	mstruct.push_back(149); mstruct.push_back(149); mstruct.push_back(149); mstruct.push_back(255);
+	PutU32(mstruct, 0); PutU32(mstruct, 0);
+	PutF32(mstruct, 1.0f); PutF32(mstruct, 0.0f); PutF32(mstruct, 1.0f);
+	std::vector<uint8_t> mbody, mfxHolder;
+	PutChunk(mbody, br::rwSTRUCT, mstruct);
+	PutChunk(mfxHolder, 0x120, matfxBlob);
+	PutChunk(mbody, br::rwEXTENSION, mfxHolder);
+	std::vector<uint8_t> material;
+	PutChunk(material, br::rwMATERIAL, mbody);
+
+	// Geometry: 3 вершины, 1 треугольник, 1 morph target
+	std::vector<uint8_t> gstruct;
+	PutU32(gstruct, 0x10016u);   // POSITIONS|TEXTURED|NORMALS, 1 UV-набор
+	PutU32(gstruct, 1); PutU32(gstruct, 3); PutU32(gstruct, 1);
+	for(int i = 0; i < 6; i++) PutF32(gstruct, 0.0f);            // UV
+	PutU32(gstruct, (0u << 16) | 1u); PutU32(gstruct, (2u << 16) | 0u);   // треугольник
+	PutF32(gstruct, 0.0f); PutF32(gstruct, 0.0f); PutF32(gstruct, 0.0f); PutF32(gstruct, 1.0f);   // сфера
+	PutU32(gstruct, 1); PutU32(gstruct, 1);                       // hasVerts, hasNormals
+	for(int i = 0; i < 9; i++) PutF32(gstruct, 0.0f);             // вершины
+	for(int i = 0; i < 3; i++){ PutF32(gstruct, 0.0f); PutF32(gstruct, 0.0f); PutF32(gstruct, 1.0f); }   // нормали
+	std::vector<uint8_t> mlstruct;
+	PutU32(mlstruct, 1); PutU32(mlstruct, 0xFFFFFFFFu);
+	std::vector<uint8_t> matlist, geomBody;
+	PutChunk(matlist, br::rwSTRUCT, mlstruct);
+	matlist.insert(matlist.end(), material.begin(), material.end());
+	PutChunk(geomBody, br::rwSTRUCT, gstruct);
+	PutChunk(geomBody, br::rwMATLIST, matlist);
+	PutChunk(geomBody, br::rwEXTENSION, std::vector<uint8_t>());
+	std::vector<uint8_t> geometry;
+	PutChunk(geometry, br::rwGEOMETRY, geomBody);
+
+	// FrameList: один кадр + NodeName
+	std::vector<uint8_t> fstruct;
+	{ float m[12] = { 1,0,0, 0,1,0, 0,0,1, 0,0,0 }; for(int i = 0; i < 12; i++) PutF32(fstruct, m[i]); }
+	PutU32(fstruct, 0xFFFFFFFFu); PutU32(fstruct, 0);
+	std::vector<uint8_t> nodeName;
+	PutChunk(nodeName, 0x253F2FEu, std::vector<uint8_t>({'r','o','o','t'}));
+	std::vector<uint8_t> frameBody;
+	PutChunk(frameBody, br::rwSTRUCT, fstruct);
+	PutChunk(frameBody, br::rwEXTENSION, nodeName);
+	std::vector<uint8_t> framelist;
+	PutChunk(framelist, br::rwFRAMELIST, frameBody);
+
+	std::vector<uint8_t> glstruct;
+	PutU32(glstruct, 1);
+	std::vector<uint8_t> geomBodyList;
+	PutChunk(geomBodyList, br::rwSTRUCT, glstruct);
+	geomBodyList.insert(geomBodyList.end(), geometry.begin(), geometry.end());
+	std::vector<uint8_t> geomlist;
+	PutChunk(geomlist, br::rwGEOMLIST, geomBodyList);
+
+	std::vector<uint8_t> astruct;
+	PutU32(astruct, 0); PutU32(astruct, 0); PutU32(astruct, 5); PutU32(astruct, 0);
+	std::vector<uint8_t> atomicBody;
+	PutChunk(atomicBody, br::rwSTRUCT, astruct);
+	PutChunk(atomicBody, br::rwEXTENSION, std::vector<uint8_t>());
+	std::vector<uint8_t> atomic;
+	PutChunk(atomic, br::rwATOMIC, atomicBody);
+
+	std::vector<uint8_t> cstruct;
+	PutU32(cstruct, 1); PutU32(cstruct, 0); PutU32(cstruct, 0);
+	std::vector<uint8_t> clumpBody;
+	PutChunk(clumpBody, br::rwSTRUCT, cstruct);
+	clumpBody.insert(clumpBody.end(), framelist.begin(), framelist.end());
+	clumpBody.insert(clumpBody.end(), geomlist.begin(), geomlist.end());
+	clumpBody.insert(clumpBody.end(), atomic.begin(), atomic.end());
+	PutChunk(clumpBody, br::rwEXTENSION, std::vector<uint8_t>());
+	std::vector<uint8_t> dff;
+	PutChunk(dff, br::rwCLUMP, clumpBody);
+
+	// .mod: заголовок + незашифрованный поток (клиент принимает и такой)
+	std::vector<uint8_t> mod;
+	PutU32(mod, br::MOD_MAGIC);
+	PutU32(mod, (uint32_t)dff.size());
+	PutU32(mod, 0);
+	for(int i = 0; i < 4; i++) PutU32(mod, 0);
+	mod.insert(mod.end(), dff.begin(), dff.end());
+	return mod;
+}
+
+static const br::RwNode *FindChild(const br::RwNode &n, uint32_t id)
+{
+	for(size_t i = 0; i < n.kids.size(); i++)
+		if(n.kids[i].id == id) return &n.kids[i];
+	return nullptr;
+}
+
+// Клиентская семантика .mod/Generic по пакету анализа MOD (документы 02, 06, 10).
+static void TestModGenericClientSemantics(void)
+{
+	// 1. Ключ TEA после Mod_KeySetup — точные значения из проверки на образцах
+	uint32_t key[4]; uint32_t rounds = 0;
+	br::modKey(0, key, rounds);
+	Check(rounds == 8, "client TEA uses 8 rounds");
+	Check(key[0] == 0x1a902f89u && key[1] == 0xab921033u && key[2] == 0xe5921033u && key[3] == 0x1a904ab3u,
+		"derived client TEA key matches the analysed key schedule");
+
+	// 2. Полный обход девяти словарей: float/vec4/string/int находятся,
+	//    несмотря на непустые textures2 и vec2 перед ними
+	std::vector<uint8_t> blob = MakeGenericBlob("pbrNormal", "wall.v2");
+	br::GenericParams g;
+	Check(br::parseGenericParams(blob.data(), blob.size(), g), "Generic blob parses");
+	float fv = 0.0f;
+	Check(br::genericFloat(g, "roughness", fv) && fv == 0.25f, "Generic float dict reached past textures2");
+	float v4[4] = { 0, 0, 0, 0 };
+	Check(br::genericVec4(g, "albedoColor", v4) && v4[0] == 1.0f && v4[1] == 0.5f && v4[2] == 0.25f && v4[3] == 1.0f,
+		"Generic vec4 dict reached past the vec2 dict");
+	uint32_t iv = 0;
+	Check(br::genericInt(g, "opacityMode", iv) && iv == 1, "Generic int dict reached (opacityMode)");
+	const std::string *mn = br::genericString(g, "materialName");
+	Check(mn && *mn == "pbrNormal", "Generic string dict reached (materialName)");
+	Check(br::genericTex(g, "diffuseTex") != nullptr, "Generic textures dict indexed");
+
+	// 3. Сквозная конверсия: diffuseTex выносится в Texture-чанк, имя режется
+	//    по первой точке (stripExt=1), цвет материала — из albedoColor
+	{
+		std::vector<uint8_t> mod = MakeMiniMod(MakeGenericBlob("pbrNormal", "wall.v2"));
+		br::RwFixStats st; std::string err;
+		std::vector<uint8_t> dff = br::convertModToDff(mod, st, err);
+		Check(!dff.empty(), "synthetic .mod converts to DFF");
+		Check(st.matfxTexExtracted == 1, "Generic diffuse texture extracted");
+		std::vector<br::RwNode> roots;
+		Check(br::parseChildren(dff.data(), dff.size(), roots, 0) && roots.size() == 1, "converted DFF re-parses");
+		const br::RwNode *geomList = FindChild(roots[0], br::rwGEOMLIST);
+		const br::RwNode *geom = geomList ? FindChild(*geomList, br::rwGEOMETRY) : nullptr;
+		const br::RwNode *matList = geom ? FindChild(*geom, br::rwMATLIST) : nullptr;
+		const br::RwNode *mat = matList ? FindChild(*matList, br::rwMATERIAL) : nullptr;
+		Check(mat != nullptr, "converted DFF has the material");
+		const br::RwNode *tex = mat ? FindChild(*mat, br::rwTEXTURE) : nullptr;
+		Check(tex != nullptr, "material gained a Texture chunk from diffuseTex");
+		const br::RwNode *nameNode = tex ? FindChild(*tex, br::rwSTRING) : nullptr;
+		Check(nameNode && nameNode->data.size() >= 4 &&
+			std::memcmp(nameNode->data.data(), "wall", 4) == 0 &&
+			(nameNode->data.size() == 4 || nameNode->data[4] == 0),
+			"Generic texture name cut at the first dot (wall.v2 -> wall)");
+		const br::RwNode *mstruct = mat ? FindChild(*mat, br::rwSTRUCT) : nullptr;
+		Check(mstruct && mstruct->data.size() >= 28, "material struct present");
+		Check(br::rd32(&mstruct->data[12]) == 1, "material marked textured");
+		Check(mstruct->data[4] == 255 && mstruct->data[5] == 128 && mstruct->data[6] == 64 && mstruct->data[7] == 255,
+			"material color comes from albedoColor (client overwrites the 149-gray)");
+	}
+
+	// 4. pbrTerrain: клиент текстуру материалу НЕ назначает, цвет всё равно ставит
+	{
+		std::vector<uint8_t> mod = MakeMiniMod(MakeGenericBlob("pbrTerrain", "wall.v2"));
+		br::RwFixStats st; std::string err;
+		std::vector<uint8_t> dff = br::convertModToDff(mod, st, err);
+		Check(!dff.empty(), "terrain .mod converts to DFF");
+		std::vector<br::RwNode> roots;
+		Check(br::parseChildren(dff.data(), dff.size(), roots, 0) && roots.size() == 1, "terrain DFF re-parses");
+		const br::RwNode *geomList = FindChild(roots[0], br::rwGEOMLIST);
+		const br::RwNode *geom = geomList ? FindChild(*geomList, br::rwGEOMETRY) : nullptr;
+		const br::RwNode *matList = geom ? FindChild(*geom, br::rwMATLIST) : nullptr;
+		const br::RwNode *mat = matList ? FindChild(*matList, br::rwMATERIAL) : nullptr;
+		Check(mat != nullptr, "terrain DFF has the material");
+		Check(FindChild(*mat, br::rwTEXTURE) == nullptr, "pbrTerrain material gets no diffuse texture (client rule)");
+		const br::RwNode *mstruct = mat ? FindChild(*mat, br::rwSTRUCT) : nullptr;
+		Check(mstruct && mstruct->data[4] == 255 && mstruct->data[5] == 128 && mstruct->data[6] == 64,
+			"albedoColor still applied for pbrTerrain");
+	}
+}
+
 int main(void)
 {
 	TestVirtualBpcAddressing();
 	TestManifestParsersAndPathCandidates();
 	TestXorCommonBpcAndConcurrentPread();
 	TestModPartialHeadTeaDecrypt();
+	TestModGenericClientSemantics();
 	TestClientCatalogueOrder();
 	TestDirectGpuBtxKtxParser();
 	TestMultiWorkerQueueAndFreezeMonitor();

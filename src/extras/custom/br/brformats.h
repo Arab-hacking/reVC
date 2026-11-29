@@ -536,7 +536,8 @@ static inline bool validateClumpForGame(const uint8_t* p, size_t n, std::string&
 // ---------------------------------------------------------------------------
 // RpMatFX (0x120) в material extension. Внутри блоба лежат ВЛОЖЕННЫЕ RW texture-чанки:
 //   стандартные типы 1..6 (bump/env/dual) — по раскладке RW;
-//   BR-тип 10 (PBR): u32 10, u32 ?, u32 nTex, nTex x { u32 keyLen, key, texture-chunk }, затем float/color/string/int списки.
+//   BR-тип 10 (Generic/PBR): u32 effectsType, u32 тип слота, затем девять словарей клиента
+//   (см. parseGenericParams); здесь извлекаем только текстуры первого словаря.
 // Возвращает список (offset, длина с заголовком) вложенных texture-чанков; для типа 10 ещё и ключи (albedoTex/diffuseTex/...).
 struct MatFxTex { size_t off, len; std::string key; };
 static inline uint32_t matfxTextures(const uint8_t* d, size_t n, std::vector<MatFxTex>& out) {
@@ -614,36 +615,142 @@ static inline std::string matfxTexName(const uint8_t* blob, const MatFxTex& t) {
     for (auto& k : nodes[0].kids) if (k.id == rwSTRING && !k.container) return std::string((const char*)k.data.data(), strnlen((const char*)k.data.data(), k.data.size()));
     return "";
 }
-// float-параметр из хвоста блоба типа 10 (секция 0: {u32 len, key, float})
-static inline bool matfx10Float(const uint8_t* d, size_t n, const char* key, float& out) {
-    std::vector<MatFxTex> texs; if (matfxTextures(d, n, texs) != 10) return false;
-    size_t off = texs.empty() ? 12 : texs.back().off + texs.back().len;
-    if (off + 4 > n) return false; off += 4;
-    if (off + 4 > n) return false; uint32_t cnt = rd32(d + off); off += 4; if (cnt > 256) return false;
-    size_t klen = strlen(key);
-    for (uint32_t i = 0; i < cnt; i++) {
-        if (off + 4 > n) return false; uint32_t kl = rd32(d + off); off += 4; if (kl > 64 || off + kl + 4 > n) return false;
-        if (kl == klen && memcmp(d + off, key, kl) == 0) { memcpy(&out, d + off + kl, 4); return true; }
-        off += kl + 4;
-    }
-    return false;
-}
+// ---------------------------------------------------------------------------
+// BR MatFX тип 10 «Generic material» — разбор строго по клиенту
+// (readMaterialMatFX 0x158cd6c; MOD/Анализ/06). Блоб 0x120 целиком:
+//   u32 effectsType (=10), затем два слота { u32 type, данные }; данные
+//   Generic — ДЕВЯТЬ словарей подряд: textures, textures2, float, vec2,
+//   vec3, vec4, mat4, string, int. Элемент: { u32 len, char имя[len],
+//   значение }; у текстур значение — вложенный rwTEXTURE-чанк.
+// Старый разбор хвоста предполагал пустые textures2 и vec2 (так во всех
+// образцах BR) и рассинхронизировался бы на паках, где они заполнены.
+// Дубли ключей: у клиента unordered_map — побеждает последний.
+// ---------------------------------------------------------------------------
+struct GenericTexEntry { std::string key; size_t off = 0, len = 0; };   // rwTEXTURE целиком, с заголовком
+struct GenericParams {
+    std::vector<GenericTexEntry> textures, textures2;
+    std::vector<std::pair<std::string, float> > floats;
+    std::vector<std::pair<std::string, float[4]> > vec4s;
+    std::vector<std::pair<std::string, std::string> > strings;
+    std::vector<std::pair<std::string, uint32_t> > ints;
+};
 
-// vec4-параметр из хвоста блоба типа 10 (после текстур: u32 0, float-список, vec3-список, vec4-список — {u32 len, key, значения})
-static inline bool matfx10Vec4(const uint8_t* d, size_t n, const char* key, float out[4]) {
-    std::vector<MatFxTex> texs; if (matfxTextures(d, n, texs) != 10) return false;
-    size_t off = texs.empty() ? 12 : texs.back().off + texs.back().len;
-    if (off + 4 > n) return false; off += 4;                                   // u32 0 (неизвестно)
-    const size_t valSz[3] = { 4, 12, 16 };
-    for (int sec = 0; sec < 3; sec++) {
-        if (off + 4 > n) return false; uint32_t cnt = rd32(d + off); off += 4; if (cnt > 256) return false;
+static inline bool parseGenericParams(const uint8_t* d, size_t n, GenericParams& g) {
+    g = GenericParams();
+    if (n < 12 || rd32(d) != 10 || rd32(d + 4) != 10) return false;   // effectsType и тип слота 0
+    size_t off = 8;
+    auto rdStr = [&](std::string& out) -> bool {
+        if (off + 4 > n) return false;
+        uint32_t kl = rd32(d + off); off += 4;
+        if (kl > 4096 || off + kl > n) return false;
+        out.assign((const char*)d + off, kl); off += kl; return true;
+    };
+    auto rdTexDict = [&](std::vector<GenericTexEntry>& out) -> bool {
+        if (off + 4 > n) return false;
+        uint32_t cnt = rd32(d + off); off += 4;
+        if (cnt > 4096) return false;
         for (uint32_t i = 0; i < cnt; i++) {
-            if (off + 4 > n) return false; uint32_t kl = rd32(d + off); off += 4; if (kl > 64 || off + kl + valSz[sec] > n) return false;
-            if (sec == 2 && kl == strlen(key) && memcmp(d + off, key, kl) == 0) { memcpy(out, d + off + kl, 16); return true; }
-            off += kl + valSz[sec];
+            GenericTexEntry e;
+            if (!rdStr(e.key)) return false;
+            if (off + 12 > n || rd32(d + off) != rwTEXTURE) return false;
+            uint32_t sz = rd32(d + off + 4);
+            if ((uint64_t)off + 12 + sz > n) return false;
+            e.off = off; e.len = 12 + (size_t)sz; out.push_back(e); off += e.len;
+        }
+        return true;
+    };
+    auto rdVecDict = [&](size_t valSize, bool keepVec4) -> bool {
+        if (off + 4 > n) return false;
+        uint32_t cnt = rd32(d + off); off += 4;
+        if (cnt > 4096) return false;
+        for (uint32_t i = 0; i < cnt; i++) {
+            std::string k;
+            if (!rdStr(k)) return false;
+            if (off + valSize > n) return false;
+            if (keepVec4) { std::pair<std::string, float[4]> e; e.first = k; memcpy(e.second, d + off, 16); g.vec4s.push_back(e); }
+            off += valSize;
+        }
+        return true;
+    };
+    if (!rdTexDict(g.textures)) return false;          // 1: textures
+    if (!rdTexDict(g.textures2)) return false;         // 2: textures2
+    {                                                  // 3: float
+        if (off + 4 > n) return false;
+        uint32_t cnt = rd32(d + off); off += 4;
+        if (cnt > 4096) return false;
+        for (uint32_t i = 0; i < cnt; i++) {
+            std::string k; float v;
+            if (!rdStr(k)) return false;
+            if (off + 4 > n) return false;
+            memcpy(&v, d + off, 4); off += 4;
+            g.floats.push_back(std::make_pair(k, v));
         }
     }
-    return false;
+    if (!rdVecDict(8, false)) return false;            // 4: vec2
+    if (!rdVecDict(12, false)) return false;           // 5: vec3
+    if (!rdVecDict(16, true)) return false;            // 6: vec4
+    if (!rdVecDict(64, false)) return false;           // 7: mat4
+    {                                                  // 8: string
+        if (off + 4 > n) return false;
+        uint32_t cnt = rd32(d + off); off += 4;
+        if (cnt > 4096) return false;
+        for (uint32_t i = 0; i < cnt; i++) {
+            std::string k, v;
+            if (!rdStr(k) || !rdStr(v)) return false;
+            g.strings.push_back(std::make_pair(k, v));
+        }
+    }
+    {                                                  // 9: int
+        if (off + 4 > n) return false;
+        uint32_t cnt = rd32(d + off); off += 4;
+        if (cnt > 4096) return false;
+        for (uint32_t i = 0; i < cnt; i++) {
+            std::string k;
+            if (!rdStr(k)) return false;
+            if (off + 4 > n) return false;
+            uint32_t v = rd32(d + off); off += 4;
+            g.ints.push_back(std::make_pair(k, v));
+        }
+    }
+    return true;
+}
+
+static inline const GenericTexEntry* genericTex(const GenericParams& g, const char* key) {
+    const GenericTexEntry* hit = nullptr;
+    for (auto& e : g.textures) if (e.key == key) hit = &e;
+    return hit;
+}
+static inline bool genericFloat(const GenericParams& g, const char* key, float& out) {
+    bool hit = false;
+    for (auto& e : g.floats) if (e.first == key) { out = e.second; hit = true; }
+    return hit;
+}
+static inline bool genericVec4(const GenericParams& g, const char* key, float out[4]) {
+    bool hit = false;
+    for (auto& e : g.vec4s) if (e.first == key) { memcpy(out, e.second, 16); hit = true; }
+    return hit;
+}
+static inline bool genericInt(const GenericParams& g, const char* key, uint32_t& out) {
+    bool hit = false;
+    for (auto& e : g.ints) if (e.first == key) { out = e.second; hit = true; }
+    return hit;
+}
+static inline const std::string* genericString(const GenericParams& g, const char* key) {
+    const std::string* hit = nullptr;
+    for (auto& e : g.strings) if (e.first == key) hit = &e.second;
+    return hit;
+}
+
+// float-параметр Generic (клиентский словарь №3)
+static inline bool matfx10Float(const uint8_t* d, size_t n, const char* key, float& out) {
+    GenericParams g;
+    return parseGenericParams(d, n, g) && genericFloat(g, key, out);
+}
+
+// vec4-параметр Generic (клиентский словарь №6)
+static inline bool matfx10Vec4(const uint8_t* d, size_t n, const char* key, float out[4]) {
+    GenericParams g;
+    return parseGenericParams(d, n, g) && genericVec4(g, key, out);
 }
 
 // Масштабы слоёв террейна типа 9 (float перед каждым из 4 слоёв)
@@ -730,11 +837,25 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
                 if (type <= 6) fixMatFxBlob(node.kids[extIdx].kids[fxIdx].data, st);
                 else {
                     RwNode extracted; bool got = false;
+                    // Клиентская постобработка Generic: словарь разбираем целиком;
+                    // materialName с «pbrTerrain» запрещает назначать материалу
+                    // diffuse/albedo — там свои слои ландшафта (рецепт ниже).
+                    GenericParams gen; bool genOk = false; bool isTerrainMat = false;
+                    if (type == 10) {
+                        const auto& blob0 = node.kids[extIdx].kids[fxIdx].data;
+                        genOk = parseGenericParams(blob0.data(), blob0.size(), gen);
+                        if (genOk) {
+                            const std::string* mn = genericString(gen, "materialName");
+                            isTerrainMat = (mn && mn->find("pbrTerrain") != std::string::npos);
+                        }
+                    }
                     {
                         const MatFxTex* pick = nullptr;
-                        for (auto& t : texs) { if (t.key == "diffuseTex") pick = &t; }
-                        if (!pick) { for (auto& t : texs) { if (t.key == "albedoTex") pick = &t; } }
-                        if (!pick) { for (auto& t : texs) { if (t.key == "baseColorTex" || t.key == "colorTex") pick = &t; } }
+                        if (!isTerrainMat) {
+                            for (auto& t : texs) { if (t.key == "diffuseTex") pick = &t; }
+                            if (!pick) { for (auto& t : texs) { if (t.key == "albedoTex") pick = &t; } }
+                            if (!pick) { for (auto& t : texs) { if (t.key == "baseColorTex" || t.key == "colorTex") pick = &t; } }
+                        }
                         const MatFxTex* mask = nullptr; const MatFxTex* lay[4] = { nullptr, nullptr, nullptr, nullptr };
                         if (!pick) {
                             // pbrTerrain: диффуза в блобе нет; наружу выносим маску (имя = имя модели), а рецепт запекания отдаём сборщику TXD
@@ -758,7 +879,36 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
                         if (!hasTex && pick) {
                             std::vector<RwNode> nodes; const auto& blob = node.kids[extIdx].kids[fxIdx].data;
                             if (parseChildren(blob.data() + pick->off, pick->len, nodes, 8) && nodes.size() == 1 && nodes[0].container) { extracted = std::move(nodes[0]); got = true; }
+                            if (got && type == 10) {
+                                // Клиент читает текстуры Generic со stripExt=1: имя режется по ПЕРВОЙ точке
+                                for (auto& k : extracted.kids) if (k.id == rwSTRING && !k.container) {
+                                    std::string nm((const char*)k.data.data(), strnlen((const char*)k.data.data(), k.data.size()));
+                                    size_t dot = nm.find('.');
+                                    if (dot != std::string::npos && dot > 0) {
+                                        nm.resize(dot);
+                                        size_t len = (nm.size() + 1 + 3) & ~(size_t)3; if (len < 4) len = 4;
+                                        k.data.assign(len, 0); memcpy(k.data.data(), nm.data(), nm.size());
+                                        st.texNamesFixed++;
+                                    }
+                                    break;
+                                }
+                            }
                         }
+                    }
+                    // Клиент: material->color = round(albedoColor * 255), по умолчанию (1,1,1,1) —
+                    // для КАЖДОГО Generic-материала, есть текстура или нет. Struct-цвет образцов
+                    // (149,149,149) клиентом игнорируется.
+                    bool clientColorSet = false;
+                    if (genOk && structIdx != SIZE_MAX && node.kids[structIdx].data.size() >= 8) {
+                        float c[4] = { 1.f, 1.f, 1.f, 1.f };
+                        genericVec4(gen, "albedoColor", c);
+                        auto& sd = node.kids[structIdx].data;
+                        for (int k = 0; k < 4; k++) {
+                            float v = std::isfinite(c[k]) ? c[k] : 1.f;
+                            v = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+                            sd[4 + k] = (uint8_t)(int)(v * 255.f + 0.5f);
+                        }
+                        clientColorSet = true;
                     }
                     float pbrRefl = -1.f;
                     if (type == 10) {
@@ -793,7 +943,7 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
                         // в SA такой материал рисуется чёрным -> ставим белый и стандартные surface props
                         if (structIdx != SIZE_MAX && node.kids[structIdx].data.size() >= 28) {
                             auto& sd = node.kids[structIdx].data;
-                            if (rd32(&sd[4]) == 0 || sd[7] == 0) wr32(&sd[4], 0xFFFFFFFF);
+                            if (!clientColorSet && (rd32(&sd[4]) == 0 || sd[7] == 0)) wr32(&sd[4], 0xFFFFFFFF);
                             float amb, spec, dif; memcpy(&amb, &sd[16], 4); memcpy(&spec, &sd[20], 4); memcpy(&dif, &sd[24], 4);
                             if (!(amb > 0.f)) { amb = 1.f; memcpy(&sd[16], &amb, 4); } if (!(spec >= 0.f) || spec > 1.f) { spec = 0.f; memcpy(&sd[20], &spec, 4); } if (!(dif > 0.f)) { dif = 1.f; memcpy(&sd[24], &dif, 4); }
                         }
