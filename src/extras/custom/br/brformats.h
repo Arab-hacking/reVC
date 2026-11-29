@@ -636,6 +636,11 @@ struct GenericParams {
     std::vector<std::pair<std::string, uint32_t> > ints;
 };
 
+#ifdef _MSC_VER
+// MSVC: оптимизатор Release падает внутренней ошибкой (C1001) на блоке разбора
+// Generic и конверсии MatFX ниже. Отключаем оптимизации точечно для этих функций.
+#pragma optimize("", off)
+#endif
 static inline bool genReadStr(const uint8_t* d, size_t n, size_t& off, std::string& out) {
     if (off + 4 > n) return false;
     uint32_t kl = rd32(d + off); off += 4;
@@ -788,6 +793,12 @@ static inline void fixMatFxBlob(std::vector<uint8_t>& data, RwFixStats& st) {
 // Конверсия BR MatFX (типы 7..10) одного материала: Generic/terrain-семантика
 // клиента + извлечение текстуры в обычный rwTEXTURE. Отдельной функцией, а не
 // внутри fixTree: MSVC падает внутренней ошибкой (C1001) на разросшемся fixTree.
+#ifdef _MSC_VER
+#pragma optimize("", on)
+#endif
+#ifdef _MSC_VER
+#pragma optimize("", off)
+#endif
 static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx, size_t fxIdx, bool hasTex, uint32_t type, const std::vector<MatFxTex>& texs, RwFixStats& st) {
                     RwNode extracted; bool got = false;
                     // Клиентская постобработка Generic: словарь разбираем целиком;
@@ -903,6 +914,9 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                         size_t at = structIdx == SIZE_MAX ? 0 : structIdx + 1;
                         node.kids.insert(node.kids.begin() + at, std::move(extracted)); st.matfxTexExtracted++;
                     }
+#ifdef _MSC_VER
+#pragma optimize("", on)
+#endif
 }
 
 static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
