@@ -1511,7 +1511,10 @@ re3_log_init(void)
 	if (gLogFile == NULL)
 		return;
 
-	setvbuf(gLogFile, NULL, _IOLBF, 0);	// line buffered, survives a hard crash
+	// Line buffered, and every writer below flushes explicitly. Relying on
+	// exit-time flushing is unsafe here: a crash or _exit() loses the buffer and
+	// the file is then empty, which is exactly as useless as no file at all.
+	setvbuf(gLogFile, NULL, _IOLBF, 0);
 	fflush(gLogFile);
 }
 
@@ -1542,6 +1545,7 @@ re3_log_message(const char *msg)
 	re3_log_stamp(stamp, sizeof(stamp));
 	fputs(stamp, gLogFile);
 	fputs(msg, gLogFile);
+	fflush(gLogFile);
 }
 
 // Writes a line straight to the log, bypassing re3_debug, and flush it
@@ -1710,6 +1714,19 @@ re3_log_install_crash_handler(void)
 	re3_log_init();
 	SetUnhandledExceptionFilter(re3_crash_handler);
 	gLogInstalled = true;
+
+	if (gLogFile == NULL) {
+		// Never fail silently: a missing debug.log is meaningless unless the game
+		// says it could not create one.
+#ifdef _WIN32
+		MessageBoxA(nil,
+			"reVC could not create debug.log, neither in the game folder nor in %TEMP%.\n\n"
+			"The folder is probably read-only. Move the game to a writable location "
+			"(for example out of Program Files) so a crash can be diagnosed.",
+			"reVC", MB_OK | MB_ICONWARNING);
+#endif
+		return;
+	}
 
 	{
 		// Say where the log actually went, so it can be found even when the

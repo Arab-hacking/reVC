@@ -1920,6 +1920,22 @@ windowIconifyCB(GLFWwindow* window, int iconified) {
 /*
  *****************************************************************************
  */
+// Report a fatal, user-visible startup failure. The GLFW skeleton used to call
+// exit()/return without any window or message, which a player sees as "the game
+// does nothing". Log first, then tell the user in a dialog on Windows.
+static void
+ShowFatalStartupError(const char *msg)
+{
+	re3_log_message(msg);
+	re3_log_message("\n");
+	re3_log_flush();
+#ifdef _WIN32
+	MessageBoxA(nil, msg, "reVC", MB_OK | MB_ICONERROR);
+#else
+	fprintf(stderr, "%s\n", msg);
+#endif
+}
+
 #ifdef _WIN32
 int PASCAL
 WinMain(HINSTANCE instance,
@@ -1953,6 +1969,8 @@ main(int argc, char *argv[])
 	// Start the debug log and the crash handler before anything else, so an
 	// early failure still leaves a debug.log behind.
 	re3_log_install_crash_handler();
+	re3_log_message("reVC starting up (GLFW skeleton)\n");
+	re3_log_flush();
 
 #ifdef USE_CUSTOM_ALLOCATOR
 	InitMemoryMgr();
@@ -1976,8 +1994,16 @@ main(int argc, char *argv[])
 	 * Initialize the platform independent data.
 	 * This will in turn initialize the platform specific data...
 	 */
+	re3_log_message("Initialising platform layer (rsINITIALIZE)\n");
+	re3_log_flush();
 	if( RsEventHandler(rsINITIALIZE, nil) == rsEVENTERROR )
 	{
+		// Exiting silently here looked like "the game does not start at all".
+		ShowFatalStartupError(
+			"reVC could not initialise the platform layer.\n\n"
+			"Usually this means the game folder is incomplete or a required DLL "
+			"(OpenAL32.dll, libmpg123-0.dll or the Visual C++ Redistributable) is missing.\n\n"
+			"See debug.log next to reVC.exe for details.");
 		return FALSE;
 	}
 
@@ -2019,8 +2045,18 @@ main(int argc, char *argv[])
 	/* 
 	 * Initialize the 3D (RenderWare) components of the app...
 	 */
+	re3_log_message("Initialising RenderWare and creating the game window (rsRWINITIALIZE)\n");
+	re3_log_flush();
 	if( rsEVENTERROR == RsEventHandler(rsRWINITIALIZE, &openParams) )
 	{
+		// RenderWare could not open the window / device. This used to just exit
+		// with no window at all, which is indistinguishable from a broken exe.
+		ShowFatalStartupError(
+			"reVC could not create the game window (RenderWare initialisation failed).\n\n"
+			"Check that your GPU driver is installed and that the game folder "
+			"contains the original GTA Vice City models and data.\n\n"
+			"See debug.log next to reVC.exe for details.");
+
 		RsEventHandler(rsTERMINATE, nil);
 
 		return 0;
