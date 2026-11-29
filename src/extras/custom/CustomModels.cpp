@@ -672,6 +672,10 @@ MountBpcArchive(const std::string &path, bool allowXor, uint8 &outArchId)
 	std::unique_ptr<CustomZip> zip(new CustomZip);
 	if(!zip->Open(path.c_str(), allowXor))
 		return false;
+	// .bpc archives are read with the original client's catalogue order
+	// (sorted, no directories), so entry indices match the client's
+	// cdPos packing and .tmb preview indices.
+	zip->SortCatalogueLikeClient();
 	outArchId = (uint8)customBpcArchives.size();
 	customBpcArchives.push_back(std::move(zip));
 	return true;
@@ -995,7 +999,13 @@ ScanBpcSystem(void)
 		cdImages = bpcpipeline::ParseConfigCdImages((const char*)configBytes.data(), configBytes.size());
 	}
 
-	// Mount strictly the CDIMAGE mesh/*.bpc archives listed in data/config.dat
+	// Mount strictly the CDIMAGE mesh/*.bpc archives listed in data/config.dat.
+	// Archive priority follows the client (Streaming_LoadCdDirectory): the
+	// FIRST archive in config.dat order that provides a name wins (BugFix/
+	// event archives shadow the base ones). AddIndex keeps the newest mtime,
+	// so .bpc archives get synthetic mtimes that DECREASE along manifest
+	// order; loose files keep their real timestamps and still override
+	// archives, as before.
 	unsigned mountedMesh = 0, missingMesh = 0;
 	for(size_t i = 0; i < cdImages.size(); i++){
 		std::vector<std::string> cands = bpcpipeline::BuildCdImageCandidates(gameRootPath, cdImages[i]);
@@ -1008,7 +1018,7 @@ ScanBpcSystem(void)
 			continue;
 		}
 		BpcIndexCounts c;
-		IndexBpcArchiveAssets(archId, bpcPath, (uint64)(1000u + mountedMesh), false, c);
+		IndexBpcArchiveAssets(archId, bpcPath, (uint64)(100000u - mountedMesh), false, c);
 		totalCounts.mods += c.mods;
 		totalCounts.dffs += c.dffs;
 		totalCounts.btxs += c.btxs;
@@ -1069,11 +1079,11 @@ ScanBpcSystem(void)
 
 		if(tmbMounted){
 			BpcIndexCounts tc;
-			IndexBpcArchiveAssets(tmbArchId, tmbPath, (uint64)(3000u + mountedTmb), true, tc);
+			IndexBpcArchiveAssets(tmbArchId, tmbPath, (uint64)(80000u - mountedTmb), true, tc);
 			totalCounts.btxs += tc.btxs;
 			mountedTmb++;
 			if(fullMounted)
-				PairTexDbFullEntries(archId, bpcPath, (uint64)(2000u + i), tmbArchId, texDbFullKeys);
+				PairTexDbFullEntries(archId, bpcPath, (uint64)(90000u - i), tmbArchId, texDbFullKeys);
 		}
 
 		if(!fullMounted){
@@ -1083,7 +1093,7 @@ ScanBpcSystem(void)
 			mountedTexDb++;
 			if(!tmbMounted){
 				BpcIndexCounts c;
-				IndexBpcArchiveAssets(archId, bpcPath, (uint64)(2000u + mountedTexDb), false, c);
+				IndexBpcArchiveAssets(archId, bpcPath, (uint64)(90000u - i), false, c);
 				totalCounts.btxs += c.btxs;
 				totalCounts.txds += c.txds;
 			}

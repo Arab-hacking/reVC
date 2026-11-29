@@ -3,6 +3,8 @@
 #include "CustomZip.h"
 
 #include <stdio.h>
+#include <ctype.h>
+#include <algorithm>
 #if !defined(_WIN32)
 #include <errno.h>
 #include <fcntl.h>
@@ -392,6 +394,44 @@ static uint64
 GetU64(const uint8 *p)
 {
 	return (uint64)GetU32(p) | ((uint64)GetU32(p+4) << 32);
+}
+
+// mz_zip_path_compare with ignore_case = 1, as used by the client's
+// ZipFS_GetEntries sort: separators '/' and '\\' compare equal, letters
+// compare case-insensitively.
+static int
+ClientZipPathCompare(const char *a, const char *b)
+{
+	for(;; a++, b++){
+		int ca = (uint8)*a, cb = (uint8)*b;
+		if((ca == '\\' || ca == '/') && (cb == '\\' || cb == '/'))
+			continue;
+		ca = tolower(ca);
+		cb = tolower(cb);
+		if(ca != cb || ca == 0)
+			return ca - cb;
+	}
+}
+
+void
+CustomZip::SortCatalogueLikeClient(void)
+{
+	if(!m_opened || m_entries == nil)
+		return;
+	int w = 0;
+	for(int r = 0; r < m_numEntries; r++){
+		size_t len = strlen(m_entries[r].name);
+		if(len > 0 && (m_entries[r].name[len - 1] == '/' || m_entries[r].name[len - 1] == '\\'))
+			continue;   // directory entry: the client drops it
+		if(w != r)
+			m_entries[w] = m_entries[r];
+		w++;
+	}
+	m_numEntries = w;
+	std::stable_sort(m_entries, m_entries + m_numEntries,
+		[](const CustomZipEntry &a, const CustomZipEntry &b){
+			return ClientZipPathCompare(a.name, b.name) < 0;
+		});
 }
 
 bool

@@ -288,6 +288,42 @@ static void TeaEncryptBlock8Rounds(uint32_t &v0, uint32_t &v1, const uint32_t k[
 	}
 }
 
+static void TestClientCatalogueOrder(void)
+{
+	// The original client's ZipFS_GetEntries drops directories and sorts
+	// the catalogue case-insensitively; MountBpcArchive applies that order
+	// to every .bpc so entry indices match the client's cdPos packing.
+	std::vector<ZipTestItem> items(5);
+	items[0].name = "zeta/last.mod";   items[0].data = { 'Z' };
+	items[1].name = "zeta/";           items[1].data = {};
+	items[2].name = "alpha/first.mod"; items[2].data = { 'A' };
+	items[3].name = "Alpha/second.mod"; items[3].data = { 'B' };
+	items[4].name = "mid.mod";         items[4].data = { 'M' };
+	std::vector<uint8_t> zipBytes = BuildSyntheticZip(items);
+
+	const char *path = "test_catalogue_order.bpc";
+	FILE *f = std::fopen(path, "wb");
+	Check(f != nullptr && std::fwrite(zipBytes.data(), 1, zipBytes.size(), f) == zipBytes.size(), "write catalogue zip");
+	std::fclose(f);
+
+	CustomZip zip;
+	Check(zip.Open(path, false), "catalogue zip opens");
+	Check(zip.GetNumEntries() == 5, "plain Open keeps central-directory order and entries");
+	Check(std::strcmp(zip.GetEntry(0)->name, "zeta/last.mod") == 0, "unsorted catalogue is untouched");
+
+	zip.SortCatalogueLikeClient();
+	Check(zip.GetNumEntries() == 4, "directory entry dropped like in the client");
+	Check(std::strcmp(zip.GetEntry(0)->name, "alpha/first.mod") == 0, "sorted[0] = alpha/first.mod");
+	Check(std::strcmp(zip.GetEntry(1)->name, "Alpha/second.mod") == 0, "sorted[1] = Alpha/second.mod (case-insensitive)");
+	Check(std::strcmp(zip.GetEntry(2)->name, "mid.mod") == 0, "sorted[2] = mid.mod");
+	Check(std::strcmp(zip.GetEntry(3)->name, "zeta/last.mod") == 0, "sorted[3] = zeta/last.mod");
+
+	uint8_t out[1];
+	Check(zip.Extract(0, out, 1) && out[0] == 'A', "extract by sorted index 0");
+	Check(zip.Extract(3, out, 1) && out[0] == 'Z', "extract by sorted index 3");
+	std::remove(path);
+}
+
 static void TestModPartialHeadTeaDecrypt(void)
 {
 	// Construct a payload > 0x800 bytes where ONLY the first 1 * 0x800 block is TEA-encrypted
@@ -652,6 +688,7 @@ int main(void)
 	TestManifestParsersAndPathCandidates();
 	TestXorCommonBpcAndConcurrentPread();
 	TestModPartialHeadTeaDecrypt();
+	TestClientCatalogueOrder();
 	TestDirectGpuBtxKtxParser();
 	TestMultiWorkerQueueAndFreezeMonitor();
 	TestMeshOnlyMultiGeomAndCorruptedBinMesh();

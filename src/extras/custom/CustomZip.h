@@ -61,6 +61,15 @@ public:
 	int GetNumEntries(void) const { return m_numEntries; }
 	const CustomZipEntry *GetEntry(int i) const { return i >= 0 && i < m_numEntries ? &m_entries[i] : nil; }
 
+	// Reorders the catalogue the way the original client's ZipFileSystem
+	// does (ZipFS_GetEntries): directory entries are dropped and the rest
+	// is sorted case-insensitively with '/' and '\\' treated as equal.
+	// Afterwards an entry's index is the index the client packs into
+	// cdPos (imageIdx << 24 | entryIdx) and uses for .tmb previews.
+	// Stable: among equal names the central-directory order is kept, so
+	// the first of several duplicates wins, like in the client.
+	void SortCatalogueLikeClient(void);
+
 	// decompresses an entry into dst (which has to be at least uncompressedSize
 	// bytes large); false on error or if the data does not fit
 	bool Extract(int index, uint8 *dst, uint32 dstSize) const;
