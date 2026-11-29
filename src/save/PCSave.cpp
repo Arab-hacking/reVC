@@ -32,6 +32,11 @@ C_PcSave::SetSaveDirectory(const char *path)
 bool
 C_PcSave::DeleteSlot(int32 slot)
 {
+#ifdef USE_SCRIPTLESS_NO_SAVES
+	// Multiplayer build: slot handling is not supported.
+	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	return false;
+#endif
 #ifdef FIX_BUGS
 	char FileName[MAX_PATH];
 #else
@@ -48,6 +53,12 @@ C_PcSave::DeleteSlot(int32 slot)
 int8
 C_PcSave::SaveSlot(int32 slot)
 {
+#ifdef USE_SCRIPTLESS_NO_SAVES
+	// Multiplayer build: single-player saves are not supported.
+	debug("C_PcSave::SaveSlot: saving is disabled in this build\n");
+	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	return false;
+#endif
 	MakeValidSaveName(slot);
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
 	_psGetUserFilesFolder();

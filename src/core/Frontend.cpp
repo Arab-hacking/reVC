@@ -922,6 +922,12 @@ CMenuManager::DoSettingsBeforeStartingAGame()
 
 	SwitchMenuOnAndOff();
 	DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
+#ifdef USE_SCRIPTLESS_NO_SAVES
+	// Multiplayer build: "New Game" always means a fresh session, never a
+	// save restore. Clear any pending load request.
+	m_bWantToLoad = false;
+	b_FoundRecentSavedGameWantToLoad = false;
+#endif
 }
 
 void

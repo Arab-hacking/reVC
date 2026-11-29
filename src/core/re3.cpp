@@ -601,6 +601,11 @@ bool LoadINISettings()
 	}
 #ifdef USE_SCRIPTLESS_MODE
 	ReadIniIfExists("Script", "UseScriptFile", &gUseScriptFile);
+#ifdef USE_SCRIPTLESS_FORCE
+	// Multiplayer build: the ini cannot bring the story back.
+	gUseScriptFile = false;
+	gStartScript = 0;
+#endif
 #endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS

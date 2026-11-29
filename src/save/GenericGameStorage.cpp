@@ -285,6 +285,11 @@ GenericSave(int file)
 bool
 GenericLoad()
 {
+#ifdef USE_SCRIPTLESS_NO_SAVES
+	// Multiplayer build: there is no single-player state to restore.
+	debug("GenericLoad: loading saves is disabled in this build\n");
+	return false;
+#endif
 	uint8 *buf;
 	int32 file;
 	uint32 size;

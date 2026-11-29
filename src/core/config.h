@@ -393,9 +393,22 @@ enum Config {
 
 // Script
 #define USE_DEBUG_SCRIPT_LOADER	// Loads main.scm by default. Hold R for main_freeroam.scm and D for main_d.scm
-// No-script (freeroam/multiplayer) mode: [Script] UseScriptFile=0 in reVC.ini
-// loads no .scm at all and spawns the player natively from CGame::Initialise.
+// No-script (multiplayer) build: no .scm is ever loaded, the story is gone and
+// the player is spawned natively from CGame::Initialise.
+//
+// While this is defined the build is hard-wired to freeroam:
+//   - no script file is opened (USE_SCRIPTLESS_FORCE below overrides the ini)
+//   - save games are disabled in the engine and in the frontend
+//   - the story/load/delete entries are stripped from the menus
+//   - New Game goes straight into free roam
+// Undefine it to get the stock story build back.
 #define USE_SCRIPTLESS_MODE
+#ifdef USE_SCRIPTLESS_MODE
+// Ignore [Script] UseScriptFile=1 and always run without a script.
+#define USE_SCRIPTLESS_FORCE
+// Hard-disable saving/loading of single-player saves.
+#define USE_SCRIPTLESS_NO_SAVES
+#endif
 #ifdef USE_SCRIPTLESS_MODE
 // Native spawn point used when no script is running: Starfish Island mansion.
 // The ground Z is resolved from the loaded map at spawn time.
