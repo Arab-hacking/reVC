@@ -391,6 +391,10 @@ void CGame::SpawnPlayerWithoutScript()
 		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
 	pos.z += CWorld::Players[index].m_pPed->GetDistanceFromCentreOfMassToBaseOfModel();
 	CWorld::Players[index].m_pPed->SetPosition(pos);
+	// Same order as COMMAND_CREATE_PLAYER: free the spawn point of props/peds
+	// before the player is reactivated, otherwise the ped can be spawned inside
+	// a parked car or a wall and the game crashes on the first collision pass.
+	CTheScripts::ClearSpaceForMissionEntity(pos, CWorld::Players[index].m_pPed);
 	CPlayerPed::ReactivatePlayerPed(index);
 
 	float heading = DEGTORAD(gSpawnHeading);
@@ -399,7 +403,10 @@ void CGame::SpawnPlayerWithoutScript()
 	CWorld::Players[index].m_pPed->SetHeading(heading);
 
 	// Point the camera at the player instead of the script-driven intro shot.
-	TheCamera.Init();
+	// NOTE: never call TheCamera.Init() here. It does memset(this, 0, sizeof(CCamera)),
+	// which wipes m_pRwCamera (bound earlier via SetRwCamera) and the attached view
+	// matrix. The next frame then dereferences a null RwCamera and crashes.
+	// RestoreWithJumpCut() alone is what the CAMERA_ON script command does.
 	TheCamera.RestoreWithJumpCut();
 
 	debug("CGame::Initialise: scriptless mode, player spawned at %.1f %.1f %.1f\n", pos.x, pos.y, pos.z);

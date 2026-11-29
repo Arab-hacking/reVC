@@ -1,5 +1,11 @@
 #include <csignal>
 #include <ctime>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 #define WITHWINDOWS
 #include "common.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
@@ -1407,6 +1413,56 @@ static bool  gLogInstalled = false;
 
 #define RE3_LOG_NAME "debug.log"
 
+// The log has to land next to reVC.exe, not in whatever directory the game was
+// started from (shortcuts and launchers often start it in another folder, and
+// then the file "disappears"). Resolve the executable path once, up front.
+static const char *
+re3_log_path(void)
+{
+	static char path[1024];
+	static bool resolved = false;
+
+	if (resolved)
+		return path;
+	resolved = true;
+
+#ifdef _WIN32
+	if (GetModuleFileNameA(NULL, path, (DWORD)sizeof(path)) != 0) {
+		// Strip the file name, keep the trailing backslash.
+		char *slash = strrchr(path, '\\');
+		if (slash != NULL) {
+			slash[1] = '\0';
+			if (strlen(path) + strlen(RE3_LOG_NAME) < sizeof(path)) {
+				strcat(path, RE3_LOG_NAME);
+				return path;
+			}
+		}
+	}
+#else
+#if defined(__linux__)
+	{
+		char exe[1024];
+		ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+		if (n > 0) {
+			exe[n] = '\0';
+			char *slash = strrchr(exe, '/');
+			if (slash != NULL) {
+				slash[1] = '\0';
+				if (strlen(exe) + strlen(RE3_LOG_NAME) < sizeof(path)) {
+					snprintf(path, sizeof(path), "%s%s", exe, RE3_LOG_NAME);
+					return path;
+				}
+			}
+		}
+	}
+#endif
+#endif
+
+	// Fallback: the current working directory.
+	snprintf(path, sizeof(path), "%s", RE3_LOG_NAME);
+	return path;
+}
+
 static void
 re3_log_stamp(char *out, size_t outSize)
 {
@@ -1431,7 +1487,27 @@ re3_log_init(void)
 		return;
 
 	// "w" truncates: one run per file, so the tail is always the last run.
-	gLogFile = fopen(RE3_LOG_NAME, "w");
+	gLogFile = fopen(re3_log_path(), "w");
+	if (gLogFile == NULL) {
+		// Next to the exe may be read-only (e.g. Program Files). Fall back to a
+		// per-user writable location so we still get a trace.
+#ifdef _WIN32
+		char tmp[MAX_PATH];
+		DWORD n = GetTempPathA(sizeof(tmp), tmp);
+		if (n != 0 && n < (DWORD)sizeof(tmp)) {
+			char alt[MAX_PATH];
+			snprintf(alt, sizeof(alt), "%s%s", tmp, RE3_LOG_NAME);
+			gLogFile = fopen(alt, "w");
+		}
+#else
+		char alt[1024];
+		const char *tmp = getenv("TMPDIR");
+		if (tmp == NULL)
+			tmp = "/tmp";
+		snprintf(alt, sizeof(alt), "%s/%s", tmp, RE3_LOG_NAME);
+		gLogFile = fopen(alt, "w");
+#endif
+	}
 	if (gLogFile == NULL)
 		return;
 
@@ -1635,7 +1711,13 @@ re3_log_install_crash_handler(void)
 	SetUnhandledExceptionFilter(re3_crash_handler);
 	gLogInstalled = true;
 
-	re3_log_message("Crash handler installed (debug.log)\n");
+	{
+		// Say where the log actually went, so it can be found even when the
+		// working directory differs from the game folder.
+		static char where[1200];
+		sprintf_s(where, sizeof(where), "Crash handler installed (log: %s)\n", re3_log_path());
+		re3_log_message(where);
+	}
 	re3_log_flush();
 }
 

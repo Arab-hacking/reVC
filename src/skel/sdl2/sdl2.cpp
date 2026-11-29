@@ -1377,6 +1377,9 @@ main(int argc, char *argv[])
     RwV2d pos;
     RwInt32 i;
 
+    // Start the debug log before anything else so an early failure is recorded.
+    re3_log_install_crash_handler();
+
 #ifdef USE_CUSTOM_ALLOCATOR
     InitMemoryMgr();
 #endif

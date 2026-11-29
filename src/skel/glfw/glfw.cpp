@@ -1950,6 +1950,10 @@ main(int argc, char *argv[])
 	RwV2d pos;
 	RwInt32 i;
 
+	// Start the debug log and the crash handler before anything else, so an
+	// early failure still leaves a debug.log behind.
+	re3_log_install_crash_handler();
+
 #ifdef USE_CUSTOM_ALLOCATOR
 	InitMemoryMgr();
 #endif
