@@ -210,6 +210,26 @@ AssocGroupId CAnimManager::GetAnimationGroupIdByName(const char *name)
 	return ANIM_GROUP_NONE;
 }
 
+AssocGroupId CAnimManager::FindAnimationGroupIdByName(const char *name)
+{
+	if (!name || !name[0])
+		return ANIM_GROUP_NONE;
+	if (ms_numAnimAssocDefinitions > 0) {
+		for (uint32 i = 0; i < ms_numAnimAssocDefinitions; i++) {
+			if (ms_aAnimAssocDefinitions[i].GroupName[0] &&
+			    !CGeneral::faststricmp(ms_aAnimAssocDefinitions[i].GroupName, name))
+				return (AssocGroupId)i;
+		}
+		return ANIM_GROUP_NONE;
+	}
+	for (uint32 i = 0; i < NUM_ANIM_ASSOC_GROUPS; i++) {
+		if (ms_aAnimAssocDefinitionsStatic[i].GroupName[0] &&
+		    !CGeneral::faststricmp(ms_aAnimAssocDefinitionsStatic[i].GroupName, name))
+			return (AssocGroupId)i;
+	}
+	return ANIM_GROUP_NONE;
+}
+
 // 0x4D3A40
 CAnimBlendAssociation *CAnimManager::CreateAnimAssociation(AssocGroupId groupId, AnimationId animId)
 {

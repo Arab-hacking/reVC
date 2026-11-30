@@ -33,6 +33,7 @@ enum
 
 class CWeaponInfo {
 	static char ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32];
+	static int FindWeaponTypeStrict(const char *name);
 public:
 	// SA CWeaponInfo::tAnimAimOffsets (0xC8A8A8). Where the muzzle sits relative
 	// to the ped's origin when aiming, in the ped's right/up axes, separately for
@@ -85,10 +86,11 @@ public:
 	// with. Every weapon defaults to 0, as in SA's CWeaponInfo::Initialise.
 	uint16 m_nAimOffsetIndex;
 
-	const tAnimAimOffsets &GetAimingOffset(void) const { return ms_WeaponAimOffsets[m_nAimOffsetIndex]; }
+	const tAnimAimOffsets &GetAimingOffset(void) const;
 
 	static void Initialise(void);
 	static void LoadWeaponData(void);
+	static bool ParseWeaponData(const char *data, size_t size);
 	static CWeaponInfo *GetWeaponInfo(eWeaponType weaponType);
 	static eWeaponFire FindWeaponFireType(char *name);
 	static eWeaponType FindWeaponType(char *name);

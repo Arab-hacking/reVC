@@ -70,6 +70,7 @@ public:
 	// fitting code reads.
 	static void ApplyVehicleUpgradesToModels(void);
 	static void SetSourceModelResolver(int32 (*resolver)(int32));
+	static int32 ResolveSourceModelId(int32 sourceId);
 	static bool GetVehicleUpgradeSpec(int32 vehicleModel, int32 upgradeModel, brvehicle::Upgrade &out);
 	static void GetVehicleUpgrades(int32 vehicle, std::vector<brvehicle::Upgrade> &out);
 	static bool RequestVehicleUpgrade(int32 vehicle, int32 uniqueId);

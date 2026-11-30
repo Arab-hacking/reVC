@@ -2,6 +2,8 @@
 #include "common.h"
 #include <ctype.h>
 #include <rpmatfx.h>
+#include <string>
+#include <unordered_map>
 
 #include "RwHelper.h"
 #include "General.h"
@@ -25,9 +27,9 @@
 #include "CustomCarPlateMgr.h"
 #include "custompipes.h"
 #include "VehicleMaterialClassify.h"
+#include "CommonCarcols.h"
 #ifdef CUSTOM_MODELS
 #include "CustomModels.h"
-#include "CommonCarcols.h"
 #endif
 
 // Defined below SetClump; declared here because SetClump is the only caller and
@@ -367,6 +369,8 @@ CVehicleModelInfo::CVehicleModelInfo(void)
 		m_positions[i].z = 0.0f;
 	}
 	m_numColours = 0;
+	m_lastColorVariation = 0;
+	m_hasFourColours = false;
 	m_animFileIndex = -1;
 	// A model starts with no plate of its own: it wears whatever the map region
 	// gives it, and it has no material remembered until its clump is walked.
@@ -385,6 +389,12 @@ CVehicleModelInfo::CVehicleModelInfo(void)
 	for(i = 0; i < NUM_MODEL_REMAPS; i++)
 		m_anRemapTxds[i] = -1;
 	m_nNumUpgrades = 0;
+	m_materials1[0] = nil;
+	m_materials2[0] = nil;
+	m_materials3[0] = nil;
+	m_materials4[0] = nil;
+	m_currentColour1 = -1;
+	m_currentColour2 = -1;
 	m_currentColour3 = -1;
 	m_currentColour4 = -1;
 	m_nNumRemapEntries = 0;
@@ -1922,7 +1932,10 @@ CVehicleModelInfo::FindEditableMaterialList(void)
 	m_materials3[cbdata.numMats3] = nil;
 	m_materials4[cbdata.numMats4] = nil;
 	m_currentColour1 = -1;
+	m_currentColour1 = -1;
 	m_currentColour2 = -1;
+	m_currentColour3 = -1;
+	m_currentColour4 = -1;
 }
 
 void
@@ -1952,26 +1965,38 @@ CVehicleModelInfo::SetVehicleColour(uint8 c1, uint8 c2)
 		}
 		m_currentColour2 = c2;
 	}
+
+	ms_currentCol[0] = c1;
+	ms_currentCol[1] = c2;
 }
 
-// Explicit four-channel entry point for model/material clients. The existing
-// two-colour gameplay API deliberately does not overwrite channels 3 and 4.
 void
 CVehicleModelInfo::SetVehicleColour(uint8 c1, uint8 c2, uint8 c3, uint8 c4)
 {
 	SetVehicleColour(c1, c2);
-	RpMaterial **lists[] = { m_materials3, m_materials4 };
-	const uint8 colours[] = { c3, c4 };
-	for(int i = 0; i < 2; ++i){
-		const RwRGBA &colour = ms_vehicleColourTable[colours[i]];
-		for(RpMaterial **p = lists[i]; *p; ++p){
+	if(c3 != m_currentColour3){
+		const RwRGBA &colour = ms_vehicleColourTable[c3];
+		for(RpMaterial **p = m_materials3; *p; ++p){
 			RwRGBA value = *RpMaterialGetColor(*p);
 			value.red = colour.red;
 			value.green = colour.green;
 			value.blue = colour.blue;
 			RpMaterialSetColor(*p, &value);
 		}
+		m_currentColour3 = c3;
 	}
+	if(c4 != m_currentColour4){
+		const RwRGBA &colour = ms_vehicleColourTable[c4];
+		for(RpMaterial **p = m_materials4; *p; ++p){
+			RwRGBA value = *RpMaterialGetColor(*p);
+			value.red = colour.red;
+			value.green = colour.green;
+			value.blue = colour.blue;
+			RpMaterialSetColor(*p, &value);
+		}
+		m_currentColour4 = c4;
+	}
+	SetCurrentColours(c1, c2, c3, c4);
 }
 
 void
@@ -2066,6 +2091,75 @@ CreateCarColourTexture(uint8 r, uint8 g, uint8 b)
 	return tex;
 }
 
+bool
+CVehicleModelInfo::LoadVehicleColoursFromMemory(const uint8 *bytes, size_t size)
+{
+	commoncarcols::Data data;
+	if(!commoncarcols::Parse(bytes, size, data))
+		return false;
+
+	for(size_t n = 0; n < data.palette.size(); n++){
+		ms_vehicleColourTable[n].red = data.palette[n].r;
+		ms_vehicleColourTable[n].green = data.palette[n].g;
+		ms_vehicleColourTable[n].blue = data.palette[n].b;
+		ms_vehicleColourTable[n].alpha = 0xFF;
+	}
+	for(size_t n = data.palette.size(); n < 256; n++){
+		if(ms_vehicleColourTable[n].alpha == 0)
+			ms_vehicleColourTable[n].alpha = 0xFF;
+	}
+
+	int appliedVehicles = 0;
+	int skippedVehicles = 0;
+	if(!data.vehicles.empty()){
+		std::unordered_map<std::string, CVehicleModelInfo*> vehiclesByName;
+		for(int id = 0; id < MODELINFOSIZE; id++){
+			CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+			if(base && base->GetModelType() == MITYPE_VEHICLE && base->GetModelName()[0] != '\0'){
+				std::string key = base->GetModelName();
+				for(size_t k = 0; k < key.size(); k++)
+					key[k] = (char)tolower((unsigned char)key[k]);
+				vehiclesByName.emplace(key, (CVehicleModelInfo*)base);
+			}
+		}
+		for(size_t e = 0; e < data.vehicles.size(); e++){
+			const commoncarcols::VehicleColours &vc = data.vehicles[e];
+			if(vc.combinations.empty())
+				continue;
+			std::string key = vc.modelName;
+			for(size_t k = 0; k < key.size(); k++)
+				key[k] = (char)tolower((unsigned char)key[k]);
+			std::unordered_map<std::string, CVehicleModelInfo*>::const_iterator it = vehiclesByName.find(key);
+			if(it == vehiclesByName.end()){
+				skippedVehicles++;
+				continue;
+			}
+			CVehicleModelInfo *mi = it->second;
+			size_t count = vc.combinations.size();
+			if(count > NUM_VEHICLE_COLOURS)
+				count = NUM_VEHICLE_COLOURS;
+			mi->m_numColours = (uint8)count;
+			mi->m_lastColorVariation = 0;
+			mi->m_hasFourColours = vc.isFourColour;
+			for(size_t c = 0; c < count; c++){
+				mi->m_colours1[c] = vc.combinations[c].c1;
+				mi->m_colours2[c] = vc.combinations[c].c2;
+				mi->m_colours3[c] = vc.combinations[c].c3;
+				mi->m_colours4[c] = vc.combinations[c].c4;
+			}
+			appliedVehicles++;
+		}
+	}
+#ifdef CUSTOM_MODELS
+	CUSTOM_LOG("data/carcols.dat: applied %u RGB colours, %d vehicle entries (%d skipped)\n",
+		(unsigned)data.palette.size(), appliedVehicles, skippedVehicles);
+#else
+	if(skippedVehicles)
+		REVC_LOG_INFO("LoadVehicleColoursFromMemory: %d carcols entry/entries named a vehicle with no model info", skippedVehicles);
+#endif
+	return true;
+}
+
 void
 CVehicleModelInfo::LoadVehicleColours(void)
 {
@@ -2077,11 +2171,12 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	enum {
 		NONE,
 		COLOURS,
-		CARS
+		CARS,
+		CARS4
 	};
 	int r, g, b;
 	char name[64];
-	int colors[16];
+	int colors[NUM_VEHICLE_COLOURS * 4];
 	int n;
 	int skipped = 0;
 
@@ -2089,9 +2184,10 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	// CARCOLS.DAT on disk is a Vice City file: its `car` section names 100+ VC
 	// vehicles. Without GTA_VC.DAT those IDEs are never read, so none of those
 	// names resolves and the per-car loop below would walk a nil model info.
-	// The archive ships the palette only, so the file is not opened at all.
+	// The archive ships the palette and car/car4 table, so native CARCOLS.DAT
+	// is not opened at all.
 	fd = -1;
-	CUSTOM_LOG("data/carcols.dat: palette comes from the archive; native CARCOLS.DAT not read\n");
+	CUSTOM_LOG("data/carcols.dat: palette and vehicle colours come from the archive; native CARCOLS.DAT not read\n");
 #else
 	CFileMgr::ChangeDir("\\DATA\\");
 	fd = CFileMgr::OpenFile("CARCOLS.DAT", "r");
@@ -2119,50 +2215,74 @@ CVehicleModelInfo::LoadVehicleColours(void)
 		line[end] = '\0';
 
 		// empty line
-		if(line[start] == '#' || line[start] == '\0')
+		if(line[start] == '#' || line[start] == ';' || line[start] == '\0')
 			continue;
 
 		if(section == NONE){
 			if(line[start] == 'c' && line[start + 1] == 'o' && line[start + 2] == 'l')
 				section = COLOURS;
-			if(line[start] == 'c' && line[start + 1] == 'a' && line[start + 2] == 'r')
+			else if(line[start] == 'c' && line[start + 1] == 'a' && line[start + 2] == 'r' && line[start + 3] == '4')
+				section = CARS4;
+			else if(line[start] == 'c' && line[start + 1] == 'a' && line[start + 2] == 'r')
 				section = CARS;
 		}else if(line[start] == 'e' && line[start + 1] == 'n' && line[start + 2] == 'd'){
 			section = NONE;
 		}else if(section == COLOURS){
-			sscanf(&line[start],	// BUG: games doesn't add start
-				"%d %d %d", &r, &g, &b);
-			ms_vehicleColourTable[numCols].red = r;
-			ms_vehicleColourTable[numCols].green = g;
-			ms_vehicleColourTable[numCols].blue = b;
-			ms_vehicleColourTable[numCols].alpha = 0xFF;
-			numCols++;
-		}else if(section == CARS){
-			n = sscanf(&line[start],	// BUG: games doesn't add start
-				"%s %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
-				name,
-				&colors[0], &colors[1],
-				&colors[2], &colors[3],
-				&colors[4], &colors[5],
-				&colors[6], &colors[7],
-				&colors[8], &colors[9],
-				&colors[10], &colors[11],
-				&colors[12], &colors[13],
-				&colors[14], &colors[15]);
+			if(numCols < 256 && sscanf(&line[start], "%d %d %d", &r, &g, &b) == 3){
+				ms_vehicleColourTable[numCols].red = r;
+				ms_vehicleColourTable[numCols].green = g;
+				ms_vehicleColourTable[numCols].blue = b;
+				ms_vehicleColourTable[numCols].alpha = 0xFF;
+				numCols++;
+			}
+		}else if(section == CARS || section == CARS4){
+			const char *p = &line[start];
+			if(sscanf(p, "%63s", name) != 1)
+				continue;
+			while(*p != '\0' && *p <= ' ') p++;
+			while(*p != '\0' && *p > ' ') p++;
+			n = 0;
+			int maxInts = (section == CARS4) ? (NUM_VEHICLE_COLOURS * 4) : (NUM_VEHICLE_COLOURS * 2);
+			while(*p != '\0' && n < maxInts){
+				while(*p != '\0' && *p <= ' ') p++;
+				if(*p == '\0') break;
+				char *next = nil;
+				long val = strtol(p, &next, 10);
+				if(next == p) break;
+				colors[n++] = (int)val;
+				p = next;
+			}
 			CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(name, nil);
-			// A carcols entry may name a vehicle whose IDE was never read (the
-			// native map IDEs are gone). Skip it: one stale line must not abort
-			// startup, and the model keeps the colours its IDE assigned.
 			if(mi == nil || mi->GetModelType() != MITYPE_VEHICLE){
 				skipped++;
 				continue;
 			}
-			// A line with only a name parses once; (n-1)/2 then yields 0, which
-			// would leave a car with no colours at all. Never go negative either.
-			mi->m_numColours = n > 1 ? (n-1)/2 : 0;
-			for(i = 0; i < mi->m_numColours; i++){
-				mi->m_colours1[i] = colors[i*2 + 0];
-				mi->m_colours2[i] = colors[i*2 + 1];
+			if(section == CARS4){
+				int count = n / 4;
+				if(count > 0){
+					mi->m_numColours = (uint8)count;
+					mi->m_lastColorVariation = 0;
+					mi->m_hasFourColours = true;
+					for(i = 0; i < count; i++){
+						mi->m_colours1[i] = colors[i*4 + 0];
+						mi->m_colours2[i] = colors[i*4 + 1];
+						mi->m_colours3[i] = colors[i*4 + 2];
+						mi->m_colours4[i] = colors[i*4 + 3];
+					}
+				}
+			}else{
+				int count = n / 2;
+				if(count > 0){
+					mi->m_numColours = (uint8)count;
+					mi->m_lastColorVariation = 0;
+					mi->m_hasFourColours = false;
+					for(i = 0; i < count; i++){
+						mi->m_colours1[i] = colors[i*2 + 0];
+						mi->m_colours2[i] = colors[i*2 + 1];
+						mi->m_colours3[i] = colors[i*2 + 0];
+						mi->m_colours4[i] = colors[i*2 + 1];
+					}
+				}
 			}
 		}
 	}
@@ -2173,24 +2293,10 @@ CVehicleModelInfo::LoadVehicleColours(void)
 		REVC_LOG_INFO("LoadVehicleColours: %d carcols entry/entries named a vehicle with no model info", skipped);
 
 #ifdef CUSTOM_MODELS
-	// The SA table in common.zip only supplies RGB palette entries (no VC
-	// `car` section): every car keeps the colour pair its own IDE gave it.
-	// A malformed archive must not change any palette entry or prevent
-	// loading the game's stock colours.
 	std::vector<uint8> bytes;
 	if(CCustomModels::ReadDataFile("data/carcols.dat", bytes)) {
-		std::vector<commoncarcols::RGB> palette;
-		if(commoncarcols::Parse(bytes.data(), bytes.size(), palette)) {
-			for(size_t n = 0; n < palette.size(); n++) {
-				ms_vehicleColourTable[n].red = palette[n].r;
-				ms_vehicleColourTable[n].green = palette[n].g;
-				ms_vehicleColourTable[n].blue = palette[n].b;
-				ms_vehicleColourTable[n].alpha = 0xFF;
-			}
-			CUSTOM_LOG("common.zip data/carcols.dat: applied %u RGB colours; per-car IDE combinations untouched\n",
-				(unsigned)palette.size());
-		} else
-			CUSTOM_LOG("common.zip data/carcols.dat: invalid palette; IDE colour defaults retained\n");
+		if(!LoadVehicleColoursFromMemory(bytes.data(), bytes.size()))
+			CUSTOM_LOG("common.zip data/carcols.dat: invalid carcols table; IDE colour defaults retained\n");
 	}
 #endif
 }
@@ -2939,15 +3045,16 @@ CVehicleModelInfo::ChooseVehicleColour(uint8 &col1, uint8 &col2, uint8 &col3, ui
 		return;
 	}
 
+	if(variationShift < 0)
+		variationShift = 0;
 	m_lastColorVariation = (m_lastColorVariation + variationShift) % m_numColours;
 	col1 = m_colours1[m_lastColorVariation];
 	col2 = m_colours2[m_lastColorVariation];
 
-	// The second pair comes from the following entry when the model has one.
-	// Consecutive entries of one model's carcols line are the alternative
-	// paints of the same car, so this keeps a two-colour entry from leaving the
-	// extra slots black.
-	if(m_numColours > 1){
+	if(m_hasFourColours){
+		col3 = m_colours3[m_lastColorVariation];
+		col4 = m_colours4[m_lastColorVariation];
+	}else if(m_numColours > 1){
 		int32 second = (m_lastColorVariation + 1) % m_numColours;
 		col3 = m_colours1[second];
 		col4 = m_colours2[second];
@@ -2959,13 +3066,21 @@ CVehicleModelInfo::ChooseVehicleColour(uint8 &col1, uint8 &col2, uint8 &col3, ui
 	// Never hand the player a car painted exactly like the one they are in.
 	if(m_numColours > 1){
 		CVehicle *veh = FindPlayerVehicle();
-		if(veh && CModelInfo::GetModelInfo(veh->GetModelIndex()) == this &&
-		   veh->m_currentColour1 == col1 && veh->m_currentColour2 == col2){
-			m_lastColorVariation = (m_lastColorVariation + variationShift) % m_numColours;
+		bool sameAsPlayer = veh && CModelInfo::GetModelInfo(veh->GetModelIndex()) == this &&
+		                    veh->m_currentColour1 == col1 && veh->m_currentColour2 == col2 &&
+		                    (!m_hasFourColours || (veh->m_currentColour3 == col3 && veh->m_currentColour4 == col4));
+		if(sameAsPlayer){
+			m_lastColorVariation = (m_lastColorVariation + (variationShift ? variationShift : 1)) % m_numColours;
 			col1 = m_colours1[m_lastColorVariation];
 			col2 = m_colours2[m_lastColorVariation];
-			col3 = col1;
-			col4 = col2;
+			if(m_hasFourColours){
+				col3 = m_colours3[m_lastColorVariation];
+				col4 = m_colours4[m_lastColorVariation];
+			}else{
+				int32 second = (m_lastColorVariation + 1) % m_numColours;
+				col3 = m_colours1[second];
+				col4 = m_colours2[second];
+			}
 		}
 	}
 }

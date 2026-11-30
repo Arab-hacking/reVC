@@ -52,6 +52,7 @@ public:
 	static const char *GetAnimGroupName(AssocGroupId groupId);
 	static const char *GetAnimBlockName(AssocGroupId groupId);
 	static AssocGroupId GetAnimationGroupIdByName(const char *name);
+	static AssocGroupId FindAnimationGroupIdByName(const char *name);
 	static CAnimBlendStaticAssociation *GetAnimAssociation(AssocGroupId groupId, AnimationId animId);
 	static CAnimBlendStaticAssociation *GetAnimAssociation(AssocGroupId groupId, const char *animName);
 	static CAnimBlendAssociation *AddAnimationToClump(RpClump *clump, CAnimBlendAssociation *anim); // Internal

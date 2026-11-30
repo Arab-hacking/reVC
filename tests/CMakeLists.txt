@@ -552,6 +552,37 @@ if(TARGET custom_archive_integration_tests)
     target_link_options(particle_cfg_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(particle_cfg_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME particle_cfg_tests COMMAND particle_cfg_tests)
+
+    add_executable(vehicle_carcols_tests
+        VehicleCarcolsTests.cpp
+        ../src/modelinfo/VehicleModelInfo.cpp
+        ../src/core/KeyGen.cpp)
+    target_include_directories(vehicle_carcols_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(vehicle_carcols_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(vehicle_carcols_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(vehicle_carcols_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(vehicle_carcols_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME vehicle_carcols_tests COMMAND vehicle_carcols_tests)
+
+    add_executable(weapon_data_tests
+        WeaponDataTests.cpp
+        ../src/weapons/WeaponInfo.cpp
+        ../src/modelinfo/WeaponModelInfo.cpp
+        ../src/animation/AnimManager.cpp
+        ../src/animation/AnimAssocDefinitions.cpp
+        ../src/core/KeyGen.cpp)
+    target_include_directories(weapon_data_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(weapon_data_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(weapon_data_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(weapon_data_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(weapon_data_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME weapon_data_tests COMMAND weapon_data_tests)
 endif()
 
 add_executable(duck_movement_tests DuckMovementTests.cpp)

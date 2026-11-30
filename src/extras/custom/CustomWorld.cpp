@@ -750,16 +750,19 @@ void CCustomWorld::LoadIde(void)
             vehicle->m_frequency = (int16)m.frequency;
             if(vehicle->m_vehicleClass >= 0)
                 CCarCtrl::AddToCarArray(slot, vehicle->m_vehicleClass);
-            // SA/BR carcols.dat has no VC 'car' assignments; give custom cars
-            // a varied default colour palette instead of spawning pure black.
-            static const uint8 defaultColours[NUM_VEHICLE_COLOURS][2] = {
+            // SA/BR carcols.dat defaults; overridden per-model by data/carcols.dat
+            // when LoadVehicleColours runs.
+            static const uint8 defaultColours[8][2] = {
                 { 1, 1 }, { 3, 1 }, { 79, 1 }, { 6, 0 },
                 { 8, 8 }, { 0, 0 }, { 86, 1 }, { 2, 1 }
             };
-            vehicle->m_numColours = NUM_VEHICLE_COLOURS;
-            for(int c = 0; c < NUM_VEHICLE_COLOURS; c++) {
+            vehicle->m_numColours = (uint8)ARRAY_SIZE(defaultColours);
+            vehicle->m_hasFourColours = false;
+            for(int c = 0; c < (int)ARRAY_SIZE(defaultColours); c++) {
                 vehicle->m_colours1[c] = defaultColours[c][0];
                 vehicle->m_colours2[c] = defaultColours[c][1];
+                vehicle->m_colours3[c] = defaultColours[c][0];
+                vehicle->m_colours4[c] = defaultColours[c][1];
             }
             std::snprintf(vehicle->m_gameName, sizeof(vehicle->m_gameName), "%.9s", m.gameName.c_str());
             // The archive row names the animation bank (SA vehicles.ide

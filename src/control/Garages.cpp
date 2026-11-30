@@ -460,17 +460,22 @@ void CGarage::Update()
 #else
 					if (!((CAutomobile*)(FindPlayerVehicle()))->bFixedColour) {
 #endif
-						uint8 colour1, colour2;
+						uint8 colour1, colour2, colour3, colour4;
 						uint16 attempt;
-						FindPlayerVehicle()->GetModelInfo()->ChooseVehicleColour(colour1, colour2);
+						FindPlayerVehicle()->GetModelInfo()->ChooseVehicleColour(colour1, colour2, colour3, colour4, 1);
 						for (attempt = 0; attempt < 10; attempt++) {
-							if (colour1 != FindPlayerVehicle()->m_currentColour1 || colour2 != FindPlayerVehicle()->m_currentColour2)
+							if (colour1 != FindPlayerVehicle()->m_currentColour1 ||
+							    colour2 != FindPlayerVehicle()->m_currentColour2 ||
+							    colour3 != FindPlayerVehicle()->m_currentColour3 ||
+							    colour4 != FindPlayerVehicle()->m_currentColour4)
 								break;
-							FindPlayerVehicle()->GetModelInfo()->ChooseVehicleColour(colour1, colour2);
+							FindPlayerVehicle()->GetModelInfo()->ChooseVehicleColour(colour1, colour2, colour3, colour4, 1);
 						}
 						bChangedColour = (attempt < 10);
 						FindPlayerVehicle()->m_currentColour1 = colour1;
 						FindPlayerVehicle()->m_currentColour2 = colour2;
+						FindPlayerVehicle()->m_currentColour3 = colour3;
+						FindPlayerVehicle()->m_currentColour4 = colour4;
 						if (bChangedColour) {
 							for (int i = 0; i < NUM_PARTICLES_IN_RESPRAY; i++) {
 								CVector pos;

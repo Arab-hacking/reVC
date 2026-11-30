@@ -329,6 +329,10 @@ CCarGenerator::DoInternalProcessing()
 	if(m_nPrimaryColor != -1 && m_nSecondaryColor != -1){
 		vehicle->m_currentColour1 = m_nPrimaryColor;
 		vehicle->m_currentColour2 = m_nSecondaryColor;
+		if(vehicle->GetModelInfo() && !vehicle->GetModelInfo()->m_hasFourColours){
+			vehicle->m_currentColour3 = m_nPrimaryColor;
+			vehicle->m_currentColour4 = m_nSecondaryColor;
+		}
 	}else if(m_nModelId < -1){
 		// Remember the colour the chosen random model actually got, so the next
 		// respawn of this generator reuses it.

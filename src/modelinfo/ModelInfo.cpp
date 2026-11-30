@@ -213,6 +213,11 @@ CModelInfo::AddVehicleModel(int id)
 	modelinfo->m_animFileIndex = -1; // separate CVehicleModelInfo anim union
 	modelinfo->m_numColours = 0;
 	modelinfo->m_lastColorVariation = 0;
+	modelinfo->m_hasFourColours = false;
+	modelinfo->m_currentColour1 = (uint8)-1;
+	modelinfo->m_currentColour2 = (uint8)-1;
+	modelinfo->m_currentColour3 = (uint8)-1;
+	modelinfo->m_currentColour4 = (uint8)-1;
 	modelinfo->m_bSAWheelMesh = false;
 #ifdef SA_VEHICLE_MODELS
 	modelinfo->m_bHasEmbeddedColModel = false;
@@ -225,6 +230,8 @@ CModelInfo::AddVehicleModel(int id)
 	modelinfo->m_numDoors = 0;
 	modelinfo->m_materials1[0] = nil;
 	modelinfo->m_materials2[0] = nil;
+	modelinfo->m_materials3[0] = nil;
+	modelinfo->m_materials4[0] = nil;
 	modelinfo->m_bikeSteerAngle = 999.99f;
 	return modelinfo;
 }

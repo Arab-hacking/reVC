@@ -17,7 +17,7 @@ enum {
 	NUM_FIRST_MATERIALS = 24,
 	NUM_SECOND_MATERIALS = 20,
 #endif
-	NUM_VEHICLE_COLOURS = 8,
+	NUM_VEHICLE_COLOURS = 32,
 };
 
 // SA eVehicleUpgradePosn (VehicleModelInfo.h). The index of an attach slot of
@@ -233,8 +233,11 @@ public:
 	RpMaterial *m_materials4[NUM_FIRST_MATERIALS];
 	uint8 m_colours1[NUM_VEHICLE_COLOURS];
 	uint8 m_colours2[NUM_VEHICLE_COLOURS];
+	uint8 m_colours3[NUM_VEHICLE_COLOURS];
+	uint8 m_colours4[NUM_VEHICLE_COLOURS];
 	uint8 m_numColours;
 	uint8 m_lastColorVariation;
+	bool m_hasFourColours;
 	uint8 m_currentColour1;
 	uint8 m_currentColour2;
 	// SA CVehicleModelInfo::m_nCurrentTertiaryColor / QuaternaryColor. The
@@ -603,6 +606,7 @@ public:
 	void ChooseVehicleColour(uint8 &col1, uint8 &col2, uint8 &col3, uint8 &col4, int32 variationShift);
 	void AvoidSameVehicleColour(uint8 *col1, uint8 *col2);
 	static void LoadVehicleColours(void);
+	static bool LoadVehicleColoursFromMemory(const uint8 *bytes, size_t size);
 	static void DeleteVehicleColourTextures(void);
 
 	static RpAtomic *SetEnvironmentMapCB(RpAtomic *atomic, void *data);

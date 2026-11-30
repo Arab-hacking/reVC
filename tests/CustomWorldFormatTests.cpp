@@ -342,6 +342,43 @@ static void TestCommonCatalogAndTypes()
     assert(!commoncarcols::Parse((const uint8_t*)badColors.data(), badColors.size(), palette));
     const std::string noColors = "car\nvehicle, 1, 2\nend\n";
     assert(!commoncarcols::Parse((const uint8_t*)noColors.data(), noColors.size(), palette));
+
+    // Full col + car + car4 parsing: BOM, ;/#/comments, trailing commas, >8
+    // combinations, >512 byte lines, empty vehicle name line, and duplicate override.
+    std::string fullCarcols = "\xEF\xBB\xBF"
+        "; comment\r\n"
+        "col\r\n"
+        "10,20,30 # c0\r\n"
+        "40,50,60 ; c1\r\n"
+        "70,80,90 // c2\r\n"
+        "100,110,120\r\n"
+        "end\r\n"
+        "car\r\n"
+        "emptycar,\r\n"
+        "admiral, 0,1, 1,2,\r\n"
+        "admiral, 2,3, 3,0, 0,1, 1,2, 2,0, 0,2, 1,3, 3,1, 2,1, 0,3,\r\n"
+        "end\r\n"
+        "car4\r\n"
+        "camper, 0,1,2,3, 3,2,1,0,\r\n"
+        "end\r\n";
+    commoncarcols::Data parsedCarcols;
+    assert(commoncarcols::Parse((const uint8_t*)fullCarcols.data(), fullCarcols.size(), parsedCarcols));
+    assert(parsedCarcols.palette.size() == 4 && parsedCarcols.palette[2].g == 80);
+    assert(parsedCarcols.vehicles.size() == 2);
+    assert(parsedCarcols.vehicles[0].modelName == "admiral" && !parsedCarcols.vehicles[0].isFourColour);
+    assert(parsedCarcols.vehicles[0].combinations.size() == 10);
+    assert(parsedCarcols.vehicles[0].combinations[9].c1 == 0 && parsedCarcols.vehicles[0].combinations[9].c2 == 3);
+    assert(parsedCarcols.vehicles[1].modelName == "camper" && parsedCarcols.vehicles[1].isFourColour);
+    assert(parsedCarcols.vehicles[1].combinations.size() == 2);
+    assert(parsedCarcols.vehicles[1].combinations[0].c1 == 0 && parsedCarcols.vehicles[1].combinations[0].c2 == 1 &&
+           parsedCarcols.vehicles[1].combinations[0].c3 == 2 && parsedCarcols.vehicles[1].combinations[0].c4 == 3);
+    assert(parsedCarcols.vehicles[1].combinations[1].c1 == 3 && parsedCarcols.vehicles[1].combinations[1].c4 == 0);
+
+    // Malformed car / car4 lines must be rejected cleanly.
+    const std::string oddCar = "col\n0,0,0\nend\ncar\nbadcar, 0, 1, 2\nend\n";
+    assert(!commoncarcols::Parse((const uint8_t*)oddCar.data(), oddCar.size(), parsedCarcols));
+    const std::string badCar4 = "col\n0,0,0\nend\ncar4\nbadcamper, 0, 1, 2\nend\n";
+    assert(!commoncarcols::Parse((const uint8_t*)badCar4.data(), badCar4.size(), parsedCarcols));
 }
 
 static void TestCollision()

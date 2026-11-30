@@ -766,6 +766,7 @@ int main() {
             "20 0 2 0 0 0 0  20 10 2 0 0 0 0  "
             "0 0 2 0 0 0 0  0 10 2 0 0 0 0  1\n") },
         { "data/carcols.dat", Bytes("col\n2,3,4\nend\n") },
+        { "data/weapon.dat", Bytes("$ PISTOL INSTANT_HIT 25 35 346 -1 2 colt45 17 25 0 0 0 1 0 1.0 1.0 6 17 7 6 17 7 99 3033\n") },
         { "data/lods.info", Bytes("43316,43326\n35621,35622,35623\n") },
         { "data/features/physics.json", Bytes("{\"ok\":1}") },
         { "audio/ignored.bin", Bytes("ignored") }
@@ -773,20 +774,23 @@ int main() {
     assert(CCustomModels::IsActive() && !CCustomModels::HasWorldFiles());
     assert(CCustomModels::ReadDataFile("data/water.dat", selected, &fromCommon) && fromCommon);
     assert(CCustomModels::ReadDataFile("data/carcols.dat", selected, &fromCommon) && fromCommon);
+    assert(CCustomModels::ReadDataFile("data/weapon.dat", selected, &fromCommon) && fromCommon);
     assert(CCustomModels::ReadDataFile("data/lods.info", selected, &fromCommon) && fromCommon);
     assert(CCustomModels::ReadDataFile("data/features/physics.json", selected, &fromCommon) && fromCommon);
     assert(!CCustomModels::ReadDataFile("audio/ignored.bin", selected));
     CCustomModels::Shutdown();
     // Overlarge tables must not be inflated into the game: the entry cap for
-    // water/palette/lods is lower than the generic 64 MiB map-file cap.
+    // water/palette/lods/weapon is lower than the generic 64 MiB map-file cap.
     Zip("custom/common.zip", {
         { "data/water.dat", Bytes(std::string(1024*1024+1, 'w')) },
         { "data/lods.info", Bytes(std::string(1024*1024+1, 'l')) },
-        { "data/carcols.dat", Bytes(std::string(64*1024+1, 'c')) }
+        { "data/carcols.dat", Bytes(std::string(1024*1024+1, 'c')) },
+        { "data/weapon.dat", Bytes(std::string(1024*1024+1, 'x')) }
     });
     assert(!CCustomModels::ReadDataFile("data/water.dat", selected));
     assert(!CCustomModels::ReadDataFile("data/lods.info", selected));
     assert(!CCustomModels::ReadDataFile("data/carcols.dat", selected));
+    assert(!CCustomModels::ReadDataFile("data/weapon.dat", selected));
     CCustomModels::Shutdown();
     assert(std::remove("custom/common.zip") == 0);
 
@@ -844,6 +848,7 @@ int main() {
         { "data/lods.info", Bytes("bpc_model,bpc_lod\n") },
         { "data/carmods-legacy.dat", Bytes("mods\n400, wheel_gn1\nend\n") },
         { "data/particle.cfg", Bytes("SPARK 1 1 1\n;the end\n") },
+        { "data/weapon.dat", Bytes("% colt45 0.25 0.12 0.2 0.05 12 27 12 27\nENDWEAPONDATA\n") },
         { "data/maps/bpc.ide", Bytes("objs\nend\n") }
     });
     Zip("custom/zip/mesh/world.bpc", {
@@ -874,6 +879,8 @@ int main() {
                config == Bytes("mods\n400, wheel_gn1\nend\n"));
         assert(CCustomModels::ReadCommonDataFile("data/particle.cfg", config) &&
                config == Bytes("SPARK 1 1 1\n;the end\n"));
+        assert(CCustomModels::ReadCommonDataFile("data/weapon.dat", config) &&
+               config == Bytes("% colt45 0.25 0.12 0.2 0.05 12 27 12 27\nENDWEAPONDATA\n"));
         assert(CCustomModels::GetCollisionBlock("bpcOnly", selected));
         assert(CCustomModels::CanServe(STREAM_OFFSET_COL));
         assert(CCustomModels::Load(STREAM_OFFSET_COL));
