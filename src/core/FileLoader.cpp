@@ -1751,7 +1751,8 @@ CFileLoader::LoadPedObject(const char *line)
 	CPedModelInfo *mi;
 
 	// SA writes the masks as hex and without a sign, so they are read as one.
-	// Accept 10..14 fields (older/BR tables may omit radio2 or trailing voice fields).
+	// Accept 10..14 fields (older/BR tables may omit radio2 or trailing voice fields,
+	// or carry a per-ped float feetOffset in field 12).
 	int fields = sscanf(line, "%d %23s %23s %23s %23s %23s %x %x %15s %d %d %15s %55s %59s",
 	                    &id, model, txd,
 	                    pedType, pedStats, animGroup, &carsCanDrive, &pedFlags,
@@ -1759,12 +1760,71 @@ CFileLoader::LoadPedObject(const char *line)
 	                    pedVoiceType, voiceMin, voiceMax);
 	if(fields < 10)
 		return;
-	if(fields < 11)
-		radio2 = -1;
-	if(fields < 14){
-		pedVoiceType[0] = '\0';
-		voiceMin[0] = '\0';
-		voiceMax[0] = '\0';
+	float perPedFeetOffset = -1.0f;
+	if(fields == 10 || fields == 11){
+		char opt1[16] = "", opt2[56] = "", opt3[60] = "", opt4[32] = "";
+		int alt = sscanf(line, "%*d %*23s %*23s %*23s %*23s %*23s %*x %*x %*15s %*d %15s %55s %59s %31s",
+		                 opt1, opt2, opt3, opt4);
+		if(fields == 10 && alt >= 1 && strncasecmp(opt1, "PED_TYPE_", 9) == 0){
+			radio2 = -1;
+			strncpy(pedVoiceType, opt1, sizeof(pedVoiceType) - 1);
+			pedVoiceType[sizeof(pedVoiceType) - 1] = '\0';
+			if(alt >= 2){
+				strncpy(voiceMin, opt2, sizeof(voiceMin) - 1);
+				voiceMin[sizeof(voiceMin) - 1] = '\0';
+			}
+			if(alt >= 3){
+				char *end = nil;
+				float f = strtof(opt3, &end);
+				if(alt == 3 && end != opt3 && *end == '\0' && f > 0.0f && f < 5.0f){
+					perPedFeetOffset = f;
+				}else{
+					strncpy(voiceMax, opt3, sizeof(voiceMax) - 1);
+					voiceMax[sizeof(voiceMax) - 1] = '\0';
+				}
+			}
+			if(alt >= 4){
+				char *end = nil;
+				float f = strtof(opt4, &end);
+				if(end != opt4 && *end == '\0' && f > 0.0f && f < 5.0f)
+					perPedFeetOffset = f;
+			}
+		}else if(alt == 1 && strchr(opt1, '.') != nil){
+			char *end = nil;
+			float f = strtof(opt1, &end);
+			if(end != opt1 && *end == '\0' && f > 0.0f && f < 5.0f){
+				radio2 = -1;
+				perPedFeetOffset = f;
+			}
+		}else if(fields == 10){
+			radio2 = -1;
+		}
+		if(perPedFeetOffset <= 0.0f && fields == 11){
+			pedVoiceType[0] = '\0';
+			voiceMin[0] = '\0';
+			voiceMax[0] = '\0';
+		}
+	}else{
+		if(fields == 12){
+			char *end = nil;
+			float f = strtof(pedVoiceType, &end);
+			if(end != pedVoiceType && *end == '\0' && f > 0.0f && f < 5.0f){
+				perPedFeetOffset = f;
+				pedVoiceType[0] = '\0';
+			}
+			voiceMin[0] = '\0';
+			voiceMax[0] = '\0';
+		}else if(fields == 13){
+			voiceMax[0] = '\0';
+		}else if(fields >= 14){
+			char opt5[32] = "";
+			if(sscanf(line, "%*d %*23s %*23s %*23s %*23s %*23s %*x %*x %*15s %*d %*d %*15s %*55s %*59s %31s", opt5) == 1){
+				char *end = nil;
+				float f = strtof(opt5, &end);
+				if(end != opt5 && *end == '\0' && f > 0.0f && f < 5.0f)
+					perPedFeetOffset = f;
+			}
+		}
 	}
 
 	mi = CModelInfo::AddPedModel(id);
@@ -1773,8 +1833,12 @@ CFileLoader::LoadPedObject(const char *line)
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
+	if(perPedFeetOffset > 0.0f)
+		mi->SetModelFeetOffset(perPedFeetOffset);
 	mi->SetColModel(&CTempColModels::ms_colModelPed1);
 	mi->m_pedType = CPedType::FindPedType(pedType);
+	if(mi->m_pedType == NUM_PEDTYPES)
+		mi->m_pedType = PEDTYPE_CIVMALE;
 	// The stats array is indexed by this value later, so an unknown name has to
 	// fall back to a real entry instead of running off the end of it.
 	mi->m_pedStatType = CPedStats::GetPedStatType(pedStats);

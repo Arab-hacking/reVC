@@ -2647,7 +2647,7 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 			} else {
 				zBlend = 1.0f - seatPosMult;
 			}
-			float curZ = veh->GetPosition().z + FEET_OFFSET;
+			float curZ = veh->GetPosition().z + GetFeetOffset();
 			neededPos.z = ((curZ - autoZPos.z) - veh->GetHeightAboveRoad()) * zBlend + autoZPos.z;
 		} else if (multExtractedFromAnim) {
 			neededPos.z += (autoZPos.z - neededPos.z) * zBlend;
@@ -3698,7 +3698,7 @@ CPed::PositionPedOutOfCollision(void)
 	if (veh->IsOnItsSide()) {
 		// Top of the veh.
 		newPos = vehPos;
-		newPos.z = FEET_OFFSET + vehCol->boundingBox.max.x + vehPos.z;
+		newPos.z = GetFeetOffset() + vehCol->boundingBox.max.x + vehPos.z;
 		GetMatrix().SetTranslate(newPos);
 		if (!CheckCollision()) {
 			if (CWorld::GetIsLineOfSightClear(vehPos, newPos, true, false, false, true, false, false, false))
@@ -3786,7 +3786,7 @@ CPed::PositionPedOutOfCollision(void)
 		// Top of veh.
 		if (veh->IsAutomobile()) {
 			newPos = vehCol->boundingBox.max.z * veh->GetUp() + vehPos;
-			newPos.z += FEET_OFFSET;
+			newPos.z += GetFeetOffset();
 			GetMatrix().SetTranslate(newPos);
 			if (!CheckCollision()) {
 				if (CWorld::GetIsLineOfSightClear(vehPos, newPos, true, false, false, true, false, false, false))

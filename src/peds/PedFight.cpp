@@ -2506,7 +2506,7 @@ CPed::LoadFightData(void)
 
 	CAnimBlendStaticAssociation *animAssoc;
 
-	size_t bp, buflen;
+	ssize_t bp, buflen;
 	int lp, linelen;
 
 	// The melee table is data/melee.dat and lives in the game archive. Vice City
@@ -2520,16 +2520,16 @@ CPed::LoadFightData(void)
 		if(CCustomModels::ReadCommonDataFile("data/melee.dat", archived) &&
 		   archived.size() > 0 && archived.size() <= sizeof(work_buff)){
 			memcpy(work_buff, archived.data(), archived.size());
-			buflen = archived.size();
+			buflen = (ssize_t)archived.size();
 		}
 	}
 #endif
-	if(buflen == 0){
+	if(buflen <= 0){
 		CFileMgr::SetDir("DATA");
 		buflen = CFileMgr::LoadFile("MELEE.DAT", work_buff, sizeof(work_buff), "r");
 		CFileMgr::SetDir("");
 	}
-	if(buflen == 0){
+	if(buflen <= 0){
 		REVC_LOG_ERROR("melee table: no MELEE.DAT in the archive or in DATA; keeping the built-in move table");
 		return;
 	}
@@ -2546,13 +2546,26 @@ CPed::LoadFightData(void)
 		line[linelen] = '\0';
 
 		// skip white space
-		for (lp = 0; line[lp] <= ' ' && line[lp] != '\0'; lp++);
+		for (lp = 0; line[lp] != '\0' && (uint8)line[lp] <= ' '; lp++);
 
 		if (line[lp] == '\0' ||
 			line[lp] == '#')
 			continue;
 
-		sscanf(
+		moveName[0] = '\0';
+		animName[0] = '\0';
+		startFireTime = 0.0f;
+		endFireTime = 0.0f;
+		comboFollowOnTime = 0.0f;
+		strikeRadius = 0.0f;
+		extendReachMultiplier = 0.0f;
+		hitLevel = 'N';
+		damage = 0;
+		flags = 0;
+		animLoop = 0.0f;
+		animChain = 0.0f;
+
+		int parsed = sscanf(
 			&line[lp],
 			"%31s %f %f %f %f %f %c %31s %d %d %f %f",
 			moveName,
@@ -2570,6 +2583,8 @@ CPed::LoadFightData(void)
 
 		if (strncmp(moveName, "ENDWEAPONDATA", 13) == 0)
 			return;
+		if (parsed < 10)
+			continue;
 		// A row belongs to the move it names, not to the row's position: the
 		// data file is free to reorder its rows or omit one, and indexing by
 		// position would then hand every later move the parameters of its

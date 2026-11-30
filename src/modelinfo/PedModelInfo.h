@@ -25,6 +25,7 @@ public:
 	int16 m_nVoiceId;
 	bool m_bSAAnimationModel;
 	uint32 m_clumpStreamVersion;
+	float m_fFeetOffset;
 	// Set once a VC-skeleton ped has been stood in for by an SA model, so every
 	// later instance of this slot gets the same body instead of resolving the
 	// replacement again, and a ped that is hidden mid-game does not come back
@@ -47,6 +48,8 @@ public:
 	static float &FeetOffsetStorage(void) { static float s_feetOffset = 1.04f; return s_feetOffset; }
 	static float GetFeetOffset(void) { return FeetOffsetStorage(); }
 	static void SetFeetOffset(float offset) { if(offset > 0.0f && offset < 5.0f) FeetOffsetStorage() = offset; }
+	float GetModelFeetOffset(void) const { return m_fFeetOffset > 0.0f ? m_fFeetOffset : FeetOffsetStorage(); }
+	void SetModelFeetOffset(float offset) { if(offset > 0.0f && offset < 5.0f) m_fFeetOffset = offset; }
 
 	CPedModelInfo(void) : CClumpModelInfo(MITYPE_PED)
 	{
@@ -65,6 +68,7 @@ public:
 		m_nVoiceId = -1;
 		m_bSAAnimationModel = false;
 		m_clumpStreamVersion = 0;
+		m_fFeetOffset = -1.0f;
 		m_saReplacementModel = -1;
 	}
 	~CPedModelInfo(void) { delete m_hitColModel; }

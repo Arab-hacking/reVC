@@ -57,6 +57,9 @@ CPedType::LoadPedData(void)
 	int type;
 	uint32 flags;
 	float f1, f2, f3, f4, f5;
+	bool emergencyBoth = false;
+	bool hasExplicitMedic = false;
+	bool hasExplicitFireman = false;
 
 	type = NUM_PEDTYPES;
 	buf = new char[16 * 1024];
@@ -103,14 +106,16 @@ CPedType::LoadPedData(void)
 		line[linelen] = '\0';
 
 		// skip white space
-		for(lp = 0; line[lp] != '\0' && line[lp] <= ' '; lp++);
+		for(lp = 0; line[lp] != '\0' && (uint8)line[lp] <= ' '; lp++);
 
 		if(lp >= linelen ||		// FIX: game uses == here, but this is safer if we have empty lines
 		   line[lp] == '#')
 			continue;
 
 		// Game uses just "line" here since sscanf already trims whitespace, but this is safer
-		sscanf(&line[lp], "%31s", word);
+		word[0] = '\0';
+		if(sscanf(&line[lp], "%31s", word) != 1)
+			continue;
 
 		// A relation list is only readable against a type this build has. An
 		// unknown type line leaves type at NUM_PEDTYPES and its lists are
@@ -118,7 +123,7 @@ CPedType::LoadPedData(void)
 		if(strncmp(word, "Hate", 4) == 0 || strncmp(word, "Dislike", 7) == 0 ||
 		   strncmp(word, "Like", 4) == 0 || strncmp(word, "Respect", 7) == 0 ||
 		   strncmp(word, "Threat", 6) == 0 || strncmp(word, "Avoid", 5) == 0){
-			if(type >= NUM_PEDTYPES)
+			if(type >= NUM_PEDTYPES && !emergencyBoth)
 				continue;
 			// Which mask the list belongs to has to be decided now: the
 			// scan below overwrites word, and testing the raw line again
@@ -130,7 +135,7 @@ CPedType::LoadPedData(void)
 			                  strncmp(word, "Threat", 6) == 0;
 			flags = 0;
 			lp += (int)strlen(word);
-			while(sscanf(&line[lp], "%31s", word) == 1 && lp <= linelen){
+			while(lp <= linelen && sscanf(&line[lp], "%31s", word) == 1){
 				flags |= FindPedFlag(word);
 				// skip word
 				while(line[lp] != ' ' && line[lp] != '\n' && line[lp] != '\0')
@@ -139,18 +144,70 @@ CPedType::LoadPedData(void)
 				while(line[lp] == ' ')
 					lp++;
 			}
-			if(threatList)
-				ms_apPedType[type]->m_threats |= flags;
-			else
-				ms_apPedType[type]->m_avoid |= flags;
+			if(emergencyBoth){
+				if(!hasExplicitMedic){
+					if(threatList)
+						ms_apPedType[PEDTYPE_MEDIC]->m_threats |= flags;
+					else
+						ms_apPedType[PEDTYPE_MEDIC]->m_avoid |= flags;
+				}
+				if(!hasExplicitFireman){
+					if(threatList)
+						ms_apPedType[PEDTYPE_FIREMAN]->m_threats |= flags;
+					else
+						ms_apPedType[PEDTYPE_FIREMAN]->m_avoid |= flags;
+				}
+			}else{
+				if(threatList)
+					ms_apPedType[type]->m_threats |= flags;
+				else
+					ms_apPedType[type]->m_avoid |= flags;
+			}
 		}else{
-			sscanf(line, "%31s %f %f %f %f %f", word, &f1, &f2, &f3, &f4, &f5);
+			emergencyBoth = false;
+			if(sscanf(&line[lp], "%31s %f %f %f %f %f", word, &f1, &f2, &f3, &f4, &f5) != 6){
+				type = NUM_PEDTYPES;
+				continue;
+			}
+			if(strcmp(word, "EMERGENCY") == 0){
+				emergencyBoth = true;
+				type = PEDTYPE_MEDIC;
+				if(!hasExplicitMedic){
+					ms_apPedType[PEDTYPE_MEDIC]->m_flag = PED_FLAG_MEDIC;
+					ms_apPedType[PEDTYPE_MEDIC]->m_threats = 0;
+					ms_apPedType[PEDTYPE_MEDIC]->m_avoid = 0;
+					ms_apPedType[PEDTYPE_MEDIC]->unknown1 = f1 / 50.0f;
+					ms_apPedType[PEDTYPE_MEDIC]->unknown2 = f2 / 50.0f;
+					ms_apPedType[PEDTYPE_MEDIC]->unknown3 = f3 / 50.0f;
+					ms_apPedType[PEDTYPE_MEDIC]->unknown4 = f4;
+					ms_apPedType[PEDTYPE_MEDIC]->unknown5 = f5;
+				}
+				if(!hasExplicitFireman){
+					ms_apPedType[PEDTYPE_FIREMAN]->m_flag = PED_FLAG_FIREMAN;
+					ms_apPedType[PEDTYPE_FIREMAN]->m_threats = 0;
+					ms_apPedType[PEDTYPE_FIREMAN]->m_avoid = 0;
+					ms_apPedType[PEDTYPE_FIREMAN]->unknown1 = f1 / 50.0f;
+					ms_apPedType[PEDTYPE_FIREMAN]->unknown2 = f2 / 50.0f;
+					ms_apPedType[PEDTYPE_FIREMAN]->unknown3 = f3 / 50.0f;
+					ms_apPedType[PEDTYPE_FIREMAN]->unknown4 = f4;
+					ms_apPedType[PEDTYPE_FIREMAN]->unknown5 = f5;
+				}
+				continue;
+			}
 			type = FindPedType(word);
 			// A type line this build has no type for leaves nothing to fill in;
 			// its relation lines are skipped by the same test.
-			if(type >= NUM_PEDTYPES || type < 0)
+			if(type >= NUM_PEDTYPES || type < 0){
+				type = NUM_PEDTYPES;
 				continue;
+			}
+			if(type == PEDTYPE_MEDIC)
+				hasExplicitMedic = true;
+			else if(type == PEDTYPE_FIREMAN)
+				hasExplicitFireman = true;
 			ms_apPedType[type]->m_flag = FindPedFlag(word);
+			ms_apPedType[type]->m_threats = 0;
+			ms_apPedType[type]->m_avoid = 0;
 			// unknown values
 			ms_apPedType[type]->unknown1 = f1 / 50.0f;
 			ms_apPedType[type]->unknown2 = f2 / 50.0f;
@@ -214,6 +271,10 @@ FindPedTypeQuietly(const char *type)
 ePedType
 CPedType::FindPedType(const char *type)
 {
+	if(type == nil)
+		return NUM_PEDTYPES;
+	if(strcmp(type, "EMERGENCY") == 0)
+		return PEDTYPE_MEDIC;
 	ePedType found = FindPedTypeQuietly(type);
 	if(found != NUM_PEDTYPES)
 		return found;
@@ -241,6 +302,10 @@ CPedType::GetPedFlag(ePedType type)
 uint32
 CPedType::FindPedFlag(const char *type)
 {
+	if(type == nil)
+		return 0;
+	if(strcmp(type, "EMERGENCY") == 0)
+		return PED_FLAG_MEDIC | PED_FLAG_FIREMAN;
 	static const struct { const char *name; ePedThreatFlags flag; } aThreats[] = {
 		{ "GUN",		PED_THREAT_GUN },
 		{ "COP_CAR",	PED_THREAT_COP_CAR },
@@ -318,7 +383,7 @@ CPedStats::LoadPedStats(void)
 	{
 		std::vector<uint8> archived;
 		if(CCustomModels::ReadCommonDataFile("data/pedstats.dat", archived) &&
-		   archived.size() < 16 * 1024){
+		   archived.size() > 0 && archived.size() < 16 * 1024){
 			memcpy(buf, archived.data(), archived.size());
 			buflen = (ssize_t)archived.size();
 		}
@@ -350,7 +415,7 @@ CPedStats::LoadPedStats(void)
 		line[linelen] = '\0';
 
 		// skip white space
-		for(lp = 0; line[lp] != '\0' && line[lp] <= ' '; lp++);
+		for(lp = 0; line[lp] != '\0' && (uint8)line[lp] <= ' '; lp++);
 
 		if(lp >= linelen ||		// FIX: game uses == here, but this is safer if we have empty lines
 		   line[lp] == '#')
@@ -360,7 +425,7 @@ CPedStats::LoadPedStats(void)
 		// already stored in m_flags) and the default decision maker.
 		shootingRate = 0;
 		defaultDecisionMaker = 0;
-		sscanf(&line[lp], "%31s %f %f %d %d %d %d %f %f %d %d",
+		if(sscanf(&line[lp], "%31s %f %f %d %d %d %d %f %f %d %d",
 			name,
 			&fleeDist,
 			&headingChangeRate,
@@ -371,7 +436,8 @@ CPedStats::LoadPedStats(void)
 			&attackStrength,
 			&defendWeakness,
 			&shootingRate,
-			&defaultDecisionMaker);
+			&defaultDecisionMaker) < 9)
+			continue;
 		ms_apPedStats[type]->m_nId = (uint32)type;
 		// Leave room for the terminator: GetPedStatType compares this field with
 		// a whole-string comparison, so a full-width copy that fills all 24

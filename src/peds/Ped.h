@@ -979,6 +979,7 @@ public:
 	void SetStoredObjective(void);
 	void SetLeader(CEntity* leader);
 	void SetPedStats(ePedStats);
+	float GetFeetOffset(void) const;
 	bool IsGangMember(void) const;
 	void Die(void);
 	void SetPedPositionInTrain(void);

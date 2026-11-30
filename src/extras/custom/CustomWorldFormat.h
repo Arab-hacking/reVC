@@ -33,8 +33,11 @@ struct Model {
     // Only the SA IDE fields that can be mapped safely to a VC model-info.
     // The game's handling.cfg/physics.json are deliberately NOT parsed.
     std::string subtype, handling, gameName, pedStats, animGroup, vehicleClass;
+    std::string pedVoiceType, voiceMin, voiceMax;
     unsigned driveMask;
     int radio1, radio2;
+    bool hasPedFeetOffset = false;
+    float pedFeetOffset = 0.0f;
     float wheelScale;
     // vehicles.ide traffic fields. Without them a vehicle model exists but
     // traffic generation can never pick it.
@@ -276,11 +279,12 @@ inline bool ParseModel(const std::vector<std::string> &t, Model &m)
     return m.distance > 0.0f && m.distance < 100000.0f;
 }
 
-// SA/BR peds have three extra metadata fields after the radio channels.
-// Read only the common subset; voice IDs do not exist in the VC audio bank.
+// SA/BR peds have optional radio2, per-ped feetOffset (12th column float),
+// or SA voice metadata fields after the radio channels (plus possible extra
+// trailing tokens in BR exports).
 inline bool ParsePed(const std::vector<std::string> &t, Model &m)
 {
-    if(t.size() < 10 || t.size() > 14 || !Int(t[0], m.id) || m.id < 0) return false;
+    if(t.size() < 10 || !Int(t[0], m.id) || m.id < 0) return false;
     m.name = ModelName(t[1]);
     m.txd = ModelName(t[2]);
     m.subtype = t[3];
@@ -288,13 +292,81 @@ inline bool ParsePed(const std::vector<std::string> &t, Model &m)
     m.animGroup = t[5];
     m.anim = t[8];
     m.radio2 = -1;
+    m.hasPedFeetOffset = false;
+    m.pedFeetOffset = 0.0f;
+    m.pedVoiceType.clear();
+    m.voiceMin.clear();
+    m.voiceMax.clear();
     if(!Name(m.name, MAX_IDE_MODEL_NAME_LEN) || !Name(m.txd, MAX_IDE_TXD_NAME_LEN) || !Name(m.subtype, 24) ||
        !Name(m.pedStats, 31) || !Name(m.animGroup, 31) || !Name(m.anim, 63) ||
-       !Hex(t[6], m.driveMask) || !UInt(t[7], m.flags) ||
+       !Hex(t[6], m.driveMask) || !Hex(t[7], m.flags) ||
        !Int(t[9], m.radio1) || m.radio1 < -1 || m.radio1 > 255)
         return false;
-    if(t.size() > 10 && (!Int(t[10], m.radio2) || m.radio2 < -1 || m.radio2 > 255))
-        return false;
+    if(t.size() > 10) {
+        if(Int(t[10], m.radio2)) {
+            if(m.radio2 < -1 || m.radio2 > 255)
+                return false;
+            if(t.size() == 12) {
+                float f = 0.0f;
+                if(Float(t[11], f) && f > 0.0f && f < 5.0f) {
+                    m.hasPedFeetOffset = true;
+                    m.pedFeetOffset = f;
+                } else {
+                    m.pedVoiceType = t[11];
+                }
+            } else if(t.size() >= 13) {
+                m.pedVoiceType = t[11];
+                m.voiceMin = t[12];
+                if(t.size() >= 14) {
+                    float f = 0.0f;
+                    if(t.size() == 14 && Float(t[13], f) && f > 0.0f && f < 5.0f) {
+                        m.hasPedFeetOffset = true;
+                        m.pedFeetOffset = f;
+                    } else {
+                        m.voiceMax = t[13];
+                    }
+                }
+                if(t.size() >= 15) {
+                    float f = 0.0f;
+                    if(Float(t[14], f) && f > 0.0f && f < 5.0f) {
+                        m.hasPedFeetOffset = true;
+                        m.pedFeetOffset = f;
+                    }
+                }
+            }
+        } else if(Lower(t[10]).compare(0, 9, "ped_type_") == 0) {
+            m.radio2 = -1;
+            m.pedVoiceType = t[10];
+            if(t.size() > 11) m.voiceMin = t[11];
+            if(t.size() > 12) {
+                float f = 0.0f;
+                if(t.size() == 13 && Float(t[12], f) && f > 0.0f && f < 5.0f) {
+                    m.hasPedFeetOffset = true;
+                    m.pedFeetOffset = f;
+                } else {
+                    m.voiceMax = t[12];
+                }
+            }
+            if(t.size() >= 14) {
+                float f = 0.0f;
+                if(Float(t[13], f) && f > 0.0f && f < 5.0f) {
+                    m.hasPedFeetOffset = true;
+                    m.pedFeetOffset = f;
+                }
+            }
+        } else if(t.size() == 11) {
+            float f = 0.0f;
+            if(Float(t[10], f) && f > 0.0f && f < 5.0f) {
+                m.radio2 = -1;
+                m.hasPedFeetOffset = true;
+                m.pedFeetOffset = f;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
     return true;
 }
 

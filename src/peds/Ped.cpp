@@ -493,7 +493,7 @@ CPed::SetModelIndex(uint32 mi)
 		CModelInfo::GetModelInfo((int)mi) != nil);
 	CEntity::SetModelIndex(mi);
 	REVC_LOG_INFO("[spawn] CPed::SetModelIndex after CEntity, clump=%p", (void*)GetClump());
-	if(GetClump() == nil){
+	if(GetClump() == nil && CModelInfo::GetModelInfo((int)mi) != nil){
 		CStreaming::RequestModel(mi, STREAMFLAGS_PRIORITY | STREAMFLAGS_KEEP_IN_MEMORY);
 		CStreaming::LoadAllRequestedModels(true);
 		if(!CStreaming::HasModelLoaded(mi))
@@ -501,6 +501,8 @@ CPed::SetModelIndex(uint32 mi)
 		CEntity::SetModelIndex(mi);
 	}
 	CPedModelInfo *modelInfo = (CPedModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
+	if(modelInfo && modelInfo->GetModelType() != MITYPE_PED)
+		modelInfo = nil;
 	// The ped animation set is SA only, so a VC skeleton would never animate.
 	// Swap such a ped for an SA model instead of leaving it frozen. A candidate
 	// can only be judged once its clump is resident, so each one is loaded
@@ -526,6 +528,41 @@ CPed::SetModelIndex(uint32 mi)
 		modelInfo->m_saReplacementModel = saModel;
 		CEntity::SetModelIndex(saModel);
 		modelInfo = saInfo;
+	}
+	// If the requested model wasn't registered or couldn't load (e.g. an unpinned
+	// VC cop/emergency/vice slot or a missing asset), fall back to MI_MALE01 or
+	// the first usable SA ped so the entity never stays clump-less.
+	if(GetClump() == nil){
+		int32 fallbackCandidates[3] = { MI_MALE01, CPedModelInfo::FindSAReplacementModel(-1), -1 };
+		if(fallbackCandidates[2] < 0){
+			for(int32 id = 0; id < CPedModelInfo::ms_lastPedSlot; id++){
+				CBaseModelInfo *cand = CModelInfo::GetModelInfo(id);
+				if(cand && cand->GetModelType() == MITYPE_PED && id != (int32)mi){
+					fallbackCandidates[2] = id;
+					break;
+				}
+			}
+		}
+		for(int k = 0; k < 3 && GetClump() == nil; k++){
+			int32 fb = fallbackCandidates[k];
+			if(fb < 0 || (uint32)fb == GetModelIndex())
+				continue;
+			CBaseModelInfo *fbBase = CModelInfo::GetModelInfo(fb);
+			if(fbBase == nil || fbBase->GetModelType() != MITYPE_PED)
+				continue;
+			if(fbBase->GetRwObject() == nil){
+				CStreaming::RequestModel(fb, STREAMFLAGS_PRIORITY | STREAMFLAGS_KEEP_IN_MEMORY);
+				CStreaming::LoadAllRequestedModels(true);
+				if(!CStreaming::HasModelLoaded(fb))
+					CStreaming::LoadAllRequestedModels(false);
+			}
+			if(fbBase->GetRwObject() != nil){
+				REVC_LOG_WARNING("CPed::SetModelIndex(%u): falling back to ped model %d (%s)",
+					mi, fb, fbBase->GetModelName());
+				CEntity::SetModelIndex((uint32)fb);
+				modelInfo = (CPedModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
+			}
+		}
 	}
 	if(modelInfo){
 		SetPedStats(modelInfo->m_pedStatType);
@@ -562,6 +599,15 @@ CPed::SetModelIndex(uint32 mi)
 		//m_pRTShadow->Create(m_rwObject, 8, 0, 0, 0);
 	}
 #endif
+}
+
+float
+CPed::GetFeetOffset(void) const
+{
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(GetModelIndex());
+	if(mi && mi->GetModelType() == MITYPE_PED)
+		return ((const CPedModelInfo *)mi)->GetModelFeetOffset();
+	return CPedModelInfo::FeetOffsetStorage();
 }
 
 void
@@ -1752,7 +1798,7 @@ CPed::UpdatePosition(void)
 
 			// It seems R* didn't like m_vecOffsetFromPhysSurface for boats
 			CVector offsetToSurface = GetPosition() - m_pCurrentPhysSurface->GetPosition();
-			offsetToSurface.z -= FEET_OFFSET;
+			offsetToSurface.z -= GetFeetOffset();
 
 			CVector surfaceMoveVelocity = m_pCurrentPhysSurface->m_vecMoveSpeed;
 			CVector surfaceTurnVelocity = CrossProduct(m_pCurrentPhysSurface->m_vecTurnSpeed, offsetToSurface);
@@ -2717,7 +2763,7 @@ CPed::ProcessControl(void)
 							obstacleForFlyingOtherDirZ = 501.0f;
 						}
 						int16 flyDir = 0;
-						float feetZ = GetPosition().z - FEET_OFFSET;
+						float feetZ = GetPosition().z - GetFeetOffset();
 #ifdef FIX_BUGS
 						if (obstacleForFlyingZ > feetZ && obstacleForFlyingZ < 500.0f)
 							flyDir = 1;
@@ -2732,7 +2778,7 @@ CPed::ProcessControl(void)
 
 						if (flyDir > 0 && !bHeadStuckInCollision) {
 							GetMatrix().SetTranslateOnly(flyDir == 2 ? obstacleForFlyingOtherDir.point : obstacleForFlying.point);
-							GetMatrix().GetPosition().z += FEET_OFFSET;
+							GetMatrix().GetPosition().z += GetFeetOffset();
 							GetMatrix().UpdateRW();
 							SetLanding();
 							bIsStanding = true;
@@ -2831,9 +2877,9 @@ CPed::ProcessControl(void)
 					offsetToCheck = GetPosition();
 					offsetToCheck.z += 0.5f;
 
-					if (CWorld::ProcessVerticalLine(offsetToCheck, GetPosition().z - FEET_OFFSET, foundCol, foundEnt, true, true, false, true, false, false, nil)) {
-						if (!bHeadStuckInCollision || FEET_OFFSET + foundCol.point.z < GetPosition().z) {
-							GetMatrix().GetPosition().z = FEET_OFFSET + foundCol.point.z;
+					if (CWorld::ProcessVerticalLine(offsetToCheck, GetPosition().z - GetFeetOffset(), foundCol, foundEnt, true, true, false, true, false, false, nil)) {
+						if (!bHeadStuckInCollision || GetFeetOffset() + foundCol.point.z < GetPosition().z) {
+							GetMatrix().GetPosition().z = GetFeetOffset() + foundCol.point.z;
 							GetMatrix().UpdateRW();
 							if (bHeadStuckInCollision)
 								bHeadStuckInCollision = false;
@@ -3254,15 +3300,15 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 				bHitSteepSlope = false;
 			} else {
 				CVector pos = GetPosition();
-				float potentialGroundZ = GetPosition().z - FEET_OFFSET;
+				float potentialGroundZ = GetPosition().z - GetFeetOffset();
 				if (bWasStanding) {
 					pos.z += -0.25f;
 					potentialGroundZ += gravityEffect;
 				}
 				if (CCollision::IsStoredPolyStillValidVerticalLine(pos, potentialGroundZ, intersectionPoint, &m_collPoly)) {
 					bStillOnValidPoly = true;
-					if(!bHeadStuckInCollision || FEET_OFFSET + intersectionPoint.point.z < GetPosition().z) {
-						GetMatrix().GetPosition().z = FEET_OFFSET + intersectionPoint.point.z;
+					if(!bHeadStuckInCollision || GetFeetOffset() + intersectionPoint.point.z < GetPosition().z) {
+						GetMatrix().GetPosition().z = GetFeetOffset() + intersectionPoint.point.z;
 						if (bHeadStuckInCollision)
 							bHeadStuckInCollision = false;
 					}
@@ -3293,7 +3339,7 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 			if (sq(totalRadiusWhenCollided) > (potentialCenter - collidingEnt->GetBoundCentre()).MagnitudeSqr()) {
 				ourLine.p0 = GetPosition();
 				ourLine.p1 = GetPosition();
-				ourLine.p1.z = GetPosition().z - FEET_OFFSET;
+				ourLine.p1.z = GetPosition().z - GetFeetOffset();
 				if (bWasStanding) {
 					ourLine.p1.z = ourLine.p1.z + gravityEffect;
 					ourLine.p0.z = ourLine.p0.z + -0.25f;
@@ -3310,7 +3356,7 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 				}
 				if (belowTorsoCollided) {
 						if (!bIsStanding
-							|| FEET_OFFSET + intersectionPoint.point.z > GetPosition().z
+							|| GetFeetOffset() + intersectionPoint.point.z > GetPosition().z
 							|| collidedWithBoat && 3.12f + intersectionPoint.point.z > GetPosition().z) {
 
 							if (!collidingEnt->IsVehicle() && !collidingEnt->IsObject()) {
@@ -3332,8 +3378,8 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 								}
 							}
 
-							if (!bHeadStuckInCollision || FEET_OFFSET + intersectionPoint.point.z < GetPosition().z) {
-								GetMatrix().GetPosition().z = FEET_OFFSET + intersectionPoint.point.z;
+							if (!bHeadStuckInCollision || GetFeetOffset() + intersectionPoint.point.z < GetPosition().z) {
+								GetMatrix().GetPosition().z = GetFeetOffset() + intersectionPoint.point.z;
 								if (bHeadStuckInCollision)
 									bHeadStuckInCollision = false;
 							}
@@ -5335,7 +5381,7 @@ CPed::CheckIfInTheAir(void)
 	bool foundGround = CWorld::ProcessVerticalLine(pos, startZ, foundColPoint, foundEntity, true, true, false, true, false, false, nil);
 	if (!foundGround && m_nPedState != PED_JUMP)
 	{
-		pos.z -= FEET_OFFSET;
+		pos.z -= GetFeetOffset();
 		if (CWorld::TestSphereAgainstWorld(pos, 0.15f, this, true, false, false, false, false, false))
 			foundGround = true;
 	}

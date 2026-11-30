@@ -21,13 +21,40 @@
 #include "PedPlacement.h"
 #include "Ropes.h"
 #include "Stinger.h"
+#include "ModelInfo.h"
+
+static uint32
+ResolveCopPedModelIndex(int32 primaryMi)
+{
+	CBaseModelInfo *primary = (primaryMi >= 0) ? CModelInfo::GetModelInfo(primaryMi) : nil;
+	if (primary && primary->GetModelType() == MITYPE_PED)
+		return (uint32)primaryMi;
+
+	static const char *const kCopAliases[] = { "lapd1", "sfpd1", "lvpd1", "csher", "dsher" };
+	for (int i = 0; i < (int)ARRAY_SIZE(kCopAliases); i++) {
+		int idx = -1;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(kCopAliases[i], &idx);
+		if (mi && mi->GetModelType() == MITYPE_PED && idx >= 0)
+			return (uint32)idx;
+	}
+
+	CBaseModelInfo *copSlot = CModelInfo::GetModelInfo(MI_COP);
+	if (copSlot && copSlot->GetModelType() == MITYPE_PED)
+		return MI_COP;
+
+	CBaseModelInfo *male01 = CModelInfo::GetModelInfo(MI_MALE01);
+	if (male01 && male01->GetModelType() == MITYPE_PED)
+		return MI_MALE01;
+
+	return (primaryMi >= 0) ? (uint32)primaryMi : MI_COP;
+}
 
 CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 {
 	m_nCopType = copType;
 	switch (copType) {
 	case COP_STREET:
-		SetModelIndex(MI_COP);
+		SetModelIndex(ResolveCopPedModelIndex(MI_COP));
 		GiveWeapon(WEAPONTYPE_NIGHTSTICK, 1000, true);
 		GiveDelayedWeapon(WEAPONTYPE_COLT45, 1000);
 		m_currentWeapon = WEAPONTYPE_UNARMED;
@@ -36,7 +63,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		m_wepAccuracy = 60;
 		break;
 	case COP_FBI:
-		SetModelIndex(MI_FBI);
+		SetModelIndex(ResolveCopPedModelIndex(MI_FBI));
 		GiveDelayedWeapon(WEAPONTYPE_MP5, 1000);
 		SetCurrentWeapon(WEAPONTYPE_MP5);
 		m_fArmour = 100.0f;
@@ -45,7 +72,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		break;
 	case COP_SWAT:
 	case COP_HELI_SWAT:
-		SetModelIndex(MI_SWAT);
+		SetModelIndex(ResolveCopPedModelIndex(MI_SWAT));
 		GiveDelayedWeapon(WEAPONTYPE_UZI, 1000);
 		SetCurrentWeapon(WEAPONTYPE_UZI);
 		m_fArmour = 50.0f;
@@ -53,7 +80,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		m_wepAccuracy = 68;
 		break;
 	case COP_ARMY:
-		SetModelIndex(MI_ARMY);
+		SetModelIndex(ResolveCopPedModelIndex(MI_ARMY));
 		GiveDelayedWeapon(WEAPONTYPE_MP5, 1000);
 		SetCurrentWeapon(WEAPONTYPE_MP5);
 		m_fArmour = 100.0f;
@@ -62,15 +89,15 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		break;
 	case COP_MIAMIVICE:
 		switch (modifier) {
-		case 0: SetModelIndex(MI_VICE1); break;
-		case 1: SetModelIndex(MI_VICE2); break;
-		case 2: SetModelIndex(MI_VICE3); break;
-		case 3: SetModelIndex(MI_VICE4); break;
-		case 4: SetModelIndex(MI_VICE5); break;
-		case 5: SetModelIndex(MI_VICE6); break;
-		case 6: SetModelIndex(MI_VICE7); break;
-		case 7: SetModelIndex(MI_VICE8); break;
-		default: assert(0); break;
+		case 0: SetModelIndex(ResolveCopPedModelIndex(MI_VICE1)); break;
+		case 1: SetModelIndex(ResolveCopPedModelIndex(MI_VICE2)); break;
+		case 2: SetModelIndex(ResolveCopPedModelIndex(MI_VICE3)); break;
+		case 3: SetModelIndex(ResolveCopPedModelIndex(MI_VICE4)); break;
+		case 4: SetModelIndex(ResolveCopPedModelIndex(MI_VICE5)); break;
+		case 5: SetModelIndex(ResolveCopPedModelIndex(MI_VICE6)); break;
+		case 6: SetModelIndex(ResolveCopPedModelIndex(MI_VICE7)); break;
+		case 7: SetModelIndex(ResolveCopPedModelIndex(MI_VICE8)); break;
+		default: assert(0); SetModelIndex(ResolveCopPedModelIndex(MI_COP)); break;
 		}
 		GiveDelayedWeapon(WEAPONTYPE_UZI, 1000);
 		SetCurrentWeapon(WEAPONTYPE_UZI);

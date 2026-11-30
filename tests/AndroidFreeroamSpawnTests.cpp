@@ -38,6 +38,7 @@
 #include "TempColModels.h"
 #include "Streaming.h"
 #include "PedType.h"
+#include "PedVoice.h"
 #include "AnimManager.h"
 #include "cHandlingDataMgr.h"
 #include "Game.h"
@@ -139,7 +140,10 @@ void CBaseModelInfo::DeleteCollisionModel(void) {}
 void CBaseModelInfo::SetTexDictionary(const char *) {}
 void CSimpleModelInfo::SetLodDistances(float *) {}
 const char *CAnimManager::GetAnimGroupName(AssocGroupId) { return "man"; }
-ePedStats CPedStats::GetPedStatType(char *) { return (ePedStats)0; }
+ePedStats CPedStats::GetPedStatType(const char *) { return (ePedStats)0; }
+eAudioPedType CPedVoice::GetAudioPedType(const char *) { return PED_TYPE_UNK; }
+int16 CPedVoice::GetVoice(const char *, eAudioPedType) { return VOICE_UNK; }
+void CClumpModelInfo::SetAnimFile(const char *) {}
 int32 cHandlingDataMgr::GetHandlingId(const char *) { return 0; }
 void *CColModel::operator new(size_t sz) throw() { return ::operator new(sz); }
 void CColModel::operator delete(void *p, size_t) throw() { ::operator delete(p); }

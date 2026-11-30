@@ -365,6 +365,8 @@ void CAnimManager::AddAnimToAssocDefinition(AnimAssocDefinition *def, const char
 // 0x4D3CC0
 void CAnimManager::CreateAnimAssocGroups()
 {
+	CBaseModelInfo *fallbackRefPed = nil;
+	bool searchedFallbackRefPed = false;
 	for (uint32 i = 0; i < ms_numAnimAssocDefinitions; i++) {
 		CAnimBlendAssocGroup &group = GetAssocGroups()[i];
 		AnimAssocDefinition *def = &ms_aAnimAssocDefinitions[i];
@@ -374,7 +376,32 @@ void CAnimManager::CreateAnimAssocGroups()
 
 		RpClump *clump = nil;
 		if (def->ModelIndex != -1) {
-			clump = (RpClump *)CModelInfo::GetModelInfo(def->ModelIndex)->CreateInstance();
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(def->ModelIndex);
+			if (mi != nil)
+				clump = (RpClump *)mi->CreateInstance();
+			if (clump == nil) {
+				if (!searchedFallbackRefPed) {
+					searchedFallbackRefPed = true;
+					CBaseModelInfo *anyPed = nil;
+					for (int32 id = 0; id < MODELINFOSIZE; id++) {
+						CBaseModelInfo *cand = CModelInfo::GetModelInfo(id);
+						if (cand && cand->GetModelType() == MITYPE_PED && cand->GetRwObject() != nil) {
+							if (((CPedModelInfo *)cand)->UsesSAAnimations()) {
+								fallbackRefPed = cand;
+								break;
+							}
+							if (anyPed == nil)
+								anyPed = cand;
+						}
+					}
+					if (fallbackRefPed == nil)
+						fallbackRefPed = anyPed;
+				}
+				if (fallbackRefPed != nil)
+					clump = (RpClump *)fallbackRefPed->CreateInstance();
+			}
+			if (clump == nil)
+				continue;
 			RpAnimBlendClumpInit(clump);
 		}
 
@@ -708,6 +735,16 @@ void CAnimManager::LoadAnimFiles()
 		if (!loaded)
 			debug("CAnimManager::LoadAnimFiles: custom ped animation bank is invalid, skipped\n");
 	}
+	if (!loaded) {
+		// On Desktop common.zip holds anim/ped.ani in the common catalog without
+		// routing arbitrary common.zip entries into LoadAnimFileFromCustom.
+		static const char *const kCommonPedAnims[] = { "anim/ped.ani", "anim/ped.ifp" };
+		for (int i = 0; i < (int)ARRAY_SIZE(kCommonPedAnims) && !loaded; i++) {
+			customAnims.clear();
+			if (CCustomModels::ReadCommonDataFile(kCommonPedAnims[i], customAnims) && customAnims.size() >= 12)
+				loaded = LoadCustomAnimBank(customAnims);
+		}
+	}
 #endif
 	if (!loaded) {
 		RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, (void *)"ANIM\\PED.IFP");
@@ -740,9 +777,25 @@ bool CAnimManager::TryLoadAnimBlockFromCustom(int32 blockIndex)
 	char filename[32];
 	snprintf(filename, sizeof(filename), "ANIM\\%s.IFP", block.Name);
 	std::vector<uint8> bank;
-	if (!CCustomModels::LoadAnimFileFromCustom(filename, bank))
-		return false;
-	if (!LoadCustomAnimBank(bank))
+	bool loaded = false;
+	if (CCustomModels::LoadAnimFileFromCustom(filename, bank) && bank.size() >= 12)
+		loaded = LoadCustomAnimBank(bank);
+	if (!loaded) {
+		char lowerName[MAX_ANIM_BLOCK_NAME];
+		size_t n = 0;
+		for (; block.Name[n] != '\0' && n + 1 < sizeof(lowerName); n++)
+			lowerName[n] = (char)tolower((unsigned char)block.Name[n]);
+		lowerName[n] = '\0';
+		static const char *const kExts[] = { "ani", "ifp" };
+		for (int i = 0; i < (int)ARRAY_SIZE(kExts) && !loaded; i++) {
+			char rel[64];
+			snprintf(rel, sizeof(rel), "anim/%s.%s", lowerName, kExts[i]);
+			bank.clear();
+			if (CCustomModels::ReadCommonDataFile(rel, bank) && bank.size() >= 12)
+				loaded = LoadCustomAnimBank(bank);
+		}
+	}
+	if (!loaded)
 		return false;
 	if (ms_aAnimAssocGroups != nil)
 		CreateAnimAssocGroups();

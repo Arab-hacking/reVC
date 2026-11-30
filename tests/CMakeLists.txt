@@ -583,6 +583,84 @@ if(TARGET custom_archive_integration_tests)
     target_link_options(weapon_data_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(weapon_data_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME weapon_data_tests COMMAND weapon_data_tests)
+
+    foreach(compat_target ped_subsystem_compat_tests android_ped_subsystem_compat_tests)
+        add_executable(${compat_target}
+            PedSubsystemCompatTests.cpp
+            ../src/peds/Population.cpp
+            ../src/peds/PedFight.cpp
+            ../src/peds/PedType.cpp
+            ../src/core/FileLoader.cpp
+            ../src/extras/custom/CustomWorld.cpp
+            ../src/modelinfo/PedModelInfo.cpp
+            ../src/modelinfo/ModelIndices.cpp
+            ../src/core/KeyGen.cpp)
+        if(compat_target STREQUAL "android_ped_subsystem_compat_tests")
+            target_include_directories(${compat_target} PRIVATE
+                android_shim
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${compat_target} PRIVATE
+                ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        else()
+            target_include_directories(${compat_target} PRIVATE
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${compat_target} PRIVATE
+                LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        endif()
+        target_compile_options(${compat_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+        target_link_options(${compat_target} PRIVATE -Wl,--gc-sections)
+        set_target_properties(${compat_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${compat_target} COMMAND ${compat_target})
+    endforeach()
+
+    add_executable(common_zip_ped_anim_tests
+        CommonZipPedAnimTests.cpp
+        ../src/extras/custom/CustomModels.cpp
+        ../src/extras/custom/CustomZip.cpp
+        ../src/extras/custom/CustomCol.cpp
+        ../src/rw/TxdStore.cpp
+        ../src/core/KeyGen.cpp
+        ../src/extras/custom/br/third_party/astc_decomp.cpp
+        ../src/animation/AnimManager.cpp
+        ../src/animation/AnimAssocDefinitions.cpp
+        ../src/animation/AnimBlendHierarchy.cpp
+        ../src/animation/AnimBlendSequence.cpp
+        ../src/math/Quaternion.cpp)
+    target_include_directories(common_zip_ped_anim_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(common_zip_ped_anim_tests PRIVATE
+        REVC_BPC_CPU_ONLY LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(common_zip_ped_anim_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+    target_link_options(common_zip_ped_anim_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(common_zip_ped_anim_tests PRIVATE Threads::Threads)
+    set_target_properties(common_zip_ped_anim_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME common_zip_ped_anim_tests COMMAND common_zip_ped_anim_tests)
+
+    add_executable(ped_spawn_fallback_tests
+        PedSpawnFallbackTests.cpp
+        ../src/peds/Ped.cpp
+        ../src/peds/CopPed.cpp
+        ../src/peds/EmergencyPed.cpp
+        ../src/modelinfo/PedModelInfo.cpp
+        ../src/modelinfo/ModelIndices.cpp
+        ../src/core/KeyGen.cpp
+        ../src/math/Matrix.cpp
+        ../src/math/Vector.cpp
+        ../src/math/Rect.cpp
+        ../src/core/Placeable.cpp
+        ../src/animation/AnimBlendClumpData.cpp)
+    target_include_directories(ped_spawn_fallback_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+        ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+    target_compile_definitions(ped_spawn_fallback_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(ped_spawn_fallback_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+    target_link_options(ped_spawn_fallback_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(ped_spawn_fallback_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME ped_spawn_fallback_tests COMMAND ped_spawn_fallback_tests)
 endif()
 
 add_executable(duck_movement_tests DuckMovementTests.cpp)

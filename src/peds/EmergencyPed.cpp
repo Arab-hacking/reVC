@@ -8,17 +8,41 @@
 #include "General.h"
 #include "CarCtrl.h"
 #include "Accident.h"
+#include "ModelInfo.h"
+
+static uint32
+ResolveEmergencyPedModelIndex(int32 primaryMi, const char *const *aliases, int numAliases)
+{
+	CBaseModelInfo *primary = CModelInfo::GetModelInfo(primaryMi);
+	if (primary && primary->GetModelType() == MITYPE_PED)
+		return (uint32)primaryMi;
+
+	for (int i = 0; i < numAliases; i++) {
+		int idx = -1;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(aliases[i], &idx);
+		if (mi && mi->GetModelType() == MITYPE_PED && idx >= 0)
+			return (uint32)idx;
+	}
+
+	CBaseModelInfo *male01 = CModelInfo::GetModelInfo(MI_MALE01);
+	if (male01 && male01->GetModelType() == MITYPE_PED)
+		return MI_MALE01;
+
+	return (uint32)primaryMi;
+}
 
 CEmergencyPed::CEmergencyPed(uint32 type) : CPed(type)
 {
+	static const char *const kMedicAliases[] = { "laemt1", "lvemt1", "sfemt1" };
+	static const char *const kFireAliases[] = { "lafd1", "lvfd1", "sffd1" };
 	switch (type){
 		case PEDTYPE_MEDIC:
-			SetModelIndex(MI_MEDIC);
+			SetModelIndex(ResolveEmergencyPedModelIndex(MI_MEDIC, kMedicAliases, ARRAY_SIZE(kMedicAliases)));
 			m_pRevivedPed = nil;
 			field_1360 = 0;
 			break;
 		case PEDTYPE_FIREMAN:
-			SetModelIndex(MI_FIREMAN);
+			SetModelIndex(ResolveEmergencyPedModelIndex(MI_FIREMAN, kFireAliases, ARRAY_SIZE(kFireAliases)));
 			m_pRevivedPed = nil;
 			break;
 		default:

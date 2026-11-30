@@ -562,7 +562,11 @@ ScanCommonZip(void)
 				   (key == "data/lods.info" && ent->uncompressedSize > 1024*1024) ||
 				   (key == "data/carcols.dat" && ent->uncompressedSize > 1024*1024) ||
 				   (key == "data/carmods.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/weapon.dat" && ent->uncompressedSize > 1024*1024)) {
+				   (key == "data/weapon.dat" && ent->uncompressedSize > 1024*1024) ||
+				   (key == "data/ped.dat" && ent->uncompressedSize > 1024*1024) ||
+				   (key == "data/melee.dat" && ent->uncompressedSize > 1024*1024) ||
+				   (key == "data/pedstats.dat" && ent->uncompressedSize > 1024*1024) ||
+				   (key == "data/pedgrp.dat" && ent->uncompressedSize > 1024*1024)) {
 					CUSTOM_LOG("common.zip: %s exceeds data table size limit\n", key.c_str());
 					continue;
 				}
@@ -576,7 +580,9 @@ ScanCommonZip(void)
 					commonZipDataFiles.insert(std::make_pair(key, src));
 				if(pass == 0 && (key == "data/config.dat" || key == "data/timecyc.json" ||
 			                 key == "data/water.dat" || key == "data/carcols.dat" || key == "data/carmods.dat" ||
-			                 key == "data/weapon.dat" || key == "data/lods.info" ||
+			                 key == "data/weapon.dat" || key == "data/ped.dat" || key == "data/melee.dat" ||
+			                 key == "data/pedstats.dat" || key == "data/pedgrp.dat" ||
+			                 key == "data/lods.info" ||
 			                 key == "models/generic/vehicle.txd" || key == "models/vehicle.txd")) {
 					commonZipDataFiles.insert(std::make_pair(key, src));
 					continue;
@@ -1015,7 +1021,11 @@ ScanBpcSystem(void)
 				   (key == "data/colorcycle.dat" && ent->uncompressedSize > 64 * 1024) ||
 				   (key == "data/carcols.dat" && ent->uncompressedSize > 1024 * 1024) ||
 				   (key == "data/carmods.dat" && ent->uncompressedSize > 1024 * 1024) ||
-				   (key == "data/weapon.dat" && ent->uncompressedSize > 1024 * 1024))
+				   (key == "data/weapon.dat" && ent->uncompressedSize > 1024 * 1024) ||
+				   (key == "data/ped.dat" && ent->uncompressedSize > 1024 * 1024) ||
+				   (key == "data/melee.dat" && ent->uncompressedSize > 1024 * 1024) ||
+				   (key == "data/pedstats.dat" && ent->uncompressedSize > 1024 * 1024) ||
+				   (key == "data/pedgrp.dat" && ent->uncompressedSize > 1024 * 1024))
 					continue;
 
 				CustomSource src = MakeSource(mtime, commonPath.c_str(), ent->name);
@@ -1045,7 +1055,9 @@ ScanBpcSystem(void)
 				                 key == "data/timecyc.json" || key == "data/colorcycle.dat" ||
 				                 key == "data/water.dat" ||
 				                 key == "data/carcols.dat" || key == "data/carmods.dat" ||
-				                 key == "data/weapon.dat" || key == "data/lods.info" ||
+				                 key == "data/weapon.dat" || key == "data/ped.dat" ||
+				                 key == "data/melee.dat" || key == "data/pedstats.dat" ||
+				                 key == "data/pedgrp.dat" || key == "data/lods.info" ||
 				                 key == "models/generic/vehicle.txd" || key == "models/vehicle.txd")){
 					commonZipDataFiles[key] = src;
 					continue;
@@ -1267,6 +1279,20 @@ ScanBpcSystem(void)
 }
 #endif // CUSTOM_BPC_ARCHIVES
 
+static bool
+HasCommonAnimBank(void)
+{
+	for(std::map<std::string, CustomSource>::const_iterator it = commonFiles.begin();
+	    it != commonFiles.end(); ++it){
+		if(it->first.compare(0, 5, "anim/") != 0)
+			continue;
+		const std::string ext = Extension(it->first);
+		if(ext == "ani" || ext == "ifp")
+			return true;
+	}
+	return false;
+}
+
 static void
 EnsureInitialised(void)
 {
@@ -1292,12 +1318,13 @@ EnsureInitialised(void)
 	               !customTxdFiles.empty() || !customBpcClsEntries.empty() ||
 	               !customBpcColEntries.empty() || !customAnims.empty() ||
 	               !customIdeFiles.empty() || !customIplFiles.empty() ||
-	               !commonZipDataFiles.empty();
+	               !commonZipDataFiles.empty() || HasCommonAnimBank();
 	CUSTOM_LOG("==== custom folder (BPC + IMG): %s (game root '%s' searched first) ====\n", customFolderPath.c_str(), gameRootPath.c_str());
 #else
 	ScanCommonZip();
 	customActive = !customAnims.empty() || !customIdeFiles.empty() ||
-	               !customIplFiles.empty() || !commonZipDataFiles.empty();
+	               !customIplFiles.empty() || !commonZipDataFiles.empty() ||
+	               HasCommonAnimBank();
 	CUSTOM_LOG("==== custom folder: %s (IMG/DIR; loose anim/maps; common.zip fully catalogued except audio; other ZIPs, collision/, game-root img/ and common/ disabled)\n", customFolderPath.c_str());
 #endif
 	CUSTOM_LOG("scan: %d loose .ifp (%u names), %d loose IDE / %d loose IPL; %u total IDE / %u total IPL path(s); IMG collisions indexed at mount\n",
@@ -1503,10 +1530,11 @@ CCustomModels::ResetImageMounts(void)
 	               !customTxdFiles.empty() || !customBpcClsEntries.empty() ||
 	               !customBpcColEntries.empty() || !customAnims.empty() ||
 	               !customIdeFiles.empty() || !customIplFiles.empty() ||
-	               !commonZipDataFiles.empty();
+	               !commonZipDataFiles.empty() || HasCommonAnimBank();
 #else
 	customActive = !customAnims.empty() || !customIdeFiles.empty() ||
-	               !customIplFiles.empty() || !commonZipDataFiles.empty();
+	               !customIplFiles.empty() || !commonZipDataFiles.empty() ||
+	               HasCommonAnimBank();
 #endif
 }
 
@@ -5496,11 +5524,25 @@ CCustomModels::ForEachAnimBank(AnimBankCallback callback, void *context)
 	if(callback == nil)
 		return;
 	EnsureInitialised();
-	if(!customActive || customAnims.empty())
+	if(!customActive || (customAnims.empty() && commonFiles.empty()))
 		return;
+	std::set<std::string> emitted;
 	for(std::map<std::string, CustomSource>::const_iterator it = customAnims.begin();
-	    it != customAnims.end(); ++it)
-		callback(it->first.c_str(), context);
+	    it != customAnims.end(); ++it){
+		if(emitted.insert(it->first).second)
+			callback(it->first.c_str(), context);
+	}
+	for(std::map<std::string, CustomSource>::const_iterator it = commonFiles.begin();
+	    it != commonFiles.end(); ++it){
+		if(it->first.compare(0, 5, "anim/") != 0)
+			continue;
+		const std::string ext = Extension(it->first);
+		if(ext != "ani" && ext != "ifp")
+			continue;
+		const std::string stem = ToLower(Stem(it->first));
+		if(!stem.empty() && emitted.insert(stem).second)
+			callback(stem.c_str(), context);
+	}
 }
 
 static void

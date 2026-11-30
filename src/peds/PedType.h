@@ -135,13 +135,13 @@ public:
 	// The flag of a type is the bit of its index; used by the relation lists.
 	static uint32 GetPedFlag(ePedType type);
 
-	static uint32 GetFlag(int type) { return ms_apPedType[type]->m_flag; }
-	static uint32 GetAvoid(int type) { return ms_apPedType[type]->m_avoid; }
-	static uint32 GetThreats(int type) { return ms_apPedType[type]->m_threats; }
-	static void SetThreats(int type, uint32 threat) { ms_apPedType[type]->m_threats = threat; }
-	static void AddThreat(int type, int threat) { ms_apPedType[type]->m_threats |= threat; }
-	static void RemoveThreat(int type, int threat) { ms_apPedType[type]->m_threats &= ~threat; }
-	static bool IsThreat(int type, int threat) { return ms_apPedType[type]->m_threats & threat; }
+	static uint32 GetFlag(int type) { return (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ? ms_apPedType[type]->m_flag : 0; }
+	static uint32 GetAvoid(int type) { return (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ? ms_apPedType[type]->m_avoid : 0; }
+	static uint32 GetThreats(int type) { return (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ? ms_apPedType[type]->m_threats : 0; }
+	static void SetThreats(int type, uint32 threat) { if (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ms_apPedType[type]->m_threats = threat; }
+	static void AddThreat(int type, int threat) { if (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ms_apPedType[type]->m_threats |= threat; }
+	static void RemoveThreat(int type, int threat) { if (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ms_apPedType[type]->m_threats &= ~threat; }
+	static bool IsThreat(int type, int threat) { return (type >= 0 && type < NUM_PEDTYPES && ms_apPedType[type]) ? (ms_apPedType[type]->m_threats & threat) != 0 : false; }
 };
 
 VALIDATE_SIZE(CPedType, 0x20);

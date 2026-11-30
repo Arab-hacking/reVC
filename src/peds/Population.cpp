@@ -186,8 +186,11 @@ SafePedModelInfo(int32 modelId)
 // Parses one ped-group line into ms_pPedGroups. Shared by the archive copy and
 // the DATA fallback so both sources go through exactly the same reader.
 static bool
-ParsePedGroupLine(char *line, int *nextPedGroup, char *modelName)
+ParsePedGroupLine(char *line, int *nextPedGroup, char *modelName, size_t modelNameSize)
 {
+	if (modelNameSize == 0 || *nextPedGroup < 0 || *nextPedGroup >= NUMPEDGROUPS)
+		return false;
+
 	int end;
 	// find end of line; a last line without a newline ends at its NUL, and
 	// scanning past it would walk the caller's stack buffer
@@ -201,15 +204,15 @@ ParsePedGroupLine(char *line, int *nextPedGroup, char *modelName)
 	int cursor = 0;
 	int i;
 	for (i = 0; i < NUMMODELSPERPEDGROUP; i++) {
-		while (line[cursor] <= ' ' && line[cursor] != '\0')
+		while (line[cursor] != '\0' && (uint8)line[cursor] <= ' ')
 			++cursor;
 
-		if (line[cursor] == '#')
+		if (line[cursor] == '#' || line[cursor] == '\0')
 			break;
 
 		// find next whitespace
 		int nextWhitespace;
-		for (nextWhitespace = cursor; line[nextWhitespace] > ' '; ++nextWhitespace)
+		for (nextWhitespace = cursor; (uint8)line[nextWhitespace] > ' '; ++nextWhitespace)
 			;
 
 		if (cursor == nextWhitespace)
@@ -217,17 +220,16 @@ ParsePedGroupLine(char *line, int *nextPedGroup, char *modelName)
 
 		// read until next whitespace
 		int nameLen = nextWhitespace - cursor;
-		if (nameLen > (int)sizeof(modelName) - 1)
-			nameLen = sizeof(modelName) - 1;
+		if (nameLen > (int)modelNameSize - 1)
+			nameLen = (int)modelNameSize - 1;
 		memcpy(modelName, &line[cursor], nameLen);
 		modelName[nameLen] = '\0';
-		// modelName is a 256-byte buffer handed in by the caller.
 		CModelInfo::GetModelInfo(modelName, &CPopulation::ms_pPedGroups[*nextPedGroup].models[i]);
 		cursor = nextWhitespace;
 	}
 	// The zone table indexes groups by number, and ms_pPedGroups is fixed
 	// size; a file with more groups than the build has must stop here.
-	if (i == NUMMODELSPERPEDGROUP){
+	if (i > 0){
 		if (*nextPedGroup + 1 >= NUMPEDGROUPS){
 			REVC_LOG_WARNING("ped groups: more than %d groups, ignoring the rest", NUMPEDGROUPS);
 			return false;
@@ -301,7 +303,7 @@ CPopulation::LoadPedGroups()
 				q += len;
 				if(line[0] == '#' || line[0] == '\0')
 					continue;
-				if(!ParsePedGroupLine(line, &nextPedGroup, modelName))
+				if(!ParsePedGroupLine(line, &nextPedGroup, modelName, sizeof(modelName)))
 					break;
 			}
 			REVC_LOG_INFO("common.bpc data/pedgrp.dat: %d ped groups read", nextPedGroup);
@@ -312,13 +314,15 @@ CPopulation::LoadPedGroups()
 	CFileMgr::ChangeDir("\\DATA\\");
 	fd = CFileMgr::OpenFile("PEDGRP.DAT", "r");
 	CFileMgr::ChangeDir("\\");
-	while (CFileMgr::ReadLine(fd, line, sizeof(line))) {
-		if(line[0] == '#' || line[0] == '\0')
-			continue;
-		if(!ParsePedGroupLine(line, &nextPedGroup, modelName))
-			break;
+	if (fd != 0) {
+		while (CFileMgr::ReadLine(fd, line, sizeof(line))) {
+			if(line[0] == '#' || line[0] == '\0')
+				continue;
+			if(!ParsePedGroupLine(line, &nextPedGroup, modelName, sizeof(modelName)))
+				break;
+		}
+		CFileMgr::CloseFile(fd);
 	}
-	CFileMgr::CloseFile(fd);
 }
 
 void

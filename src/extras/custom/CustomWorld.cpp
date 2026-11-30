@@ -25,6 +25,7 @@
 #include "ModelInfo.h"
 #include "TimeModelInfo.h"
 #include "PedType.h"
+#include "PedVoice.h"
 #include "Population.h"
 #include "CarCtrl.h"
 #include "AnimManager.h"
@@ -567,7 +568,7 @@ void LogUnresolved(const char *reason, const std::map<std::string, unsigned> &co
 // so the archive rows take those slots over by name. Anything else keeps
 // getting an ordinary free slot above the native range.
 static int
-PinnedSlot(const std::string &key)
+PinnedSlot(const std::string &key, bool hasCop, bool hasMedic, bool hasFireman)
 {
     static const struct { const char *name; int slot; } kPinned[] = {
         { "player",   MI_PLAYER },
@@ -581,7 +582,39 @@ PinnedSlot(const std::string &key)
     };
     for(size_t i = 0; i < sizeof(kPinned)/sizeof(kPinned[0]); i++)
         if(key == kPinned[i].name) return kPinned[i].slot;
+    // SA/BR peds.ide names emergency services as lapd1/laemt1/lafd1 rather
+    // than VC's cop/medic/fireman. Pin them when the VC names are absent so
+    // CStreaming / CCopPed / CEmergencyPed find valid SA models at MI_COP..MI_FIREMAN.
+    if(!hasCop && (key == "lapd1" || key == "sfpd1" || key == "lvpd1"))
+        return MI_COP;
+    if(!hasMedic && (key == "laemt1" || key == "lvemt1" || key == "sfemt1"))
+        return MI_MEDIC;
+    if(!hasFireman && (key == "lafd1" || key == "lvfd1" || key == "sffd1"))
+        return MI_FIREMAN;
     return -1;
+}
+
+static void
+ApplyPedModelFields(CPedModelInfo *ped, const customworld::Model &m)
+{
+    ped->m_pedType = SafePedType(m.subtype);
+    ped->m_animGroup = SafePedAnimGroup(m.animGroup);
+    std::string stat = m.pedStats;
+    for(char &c : stat) c = (char)std::toupper((unsigned char)c);
+    ped->m_pedStatType = CPedStats::GetPedStatType(&stat[0]);
+    if(ped->m_pedStatType == PEDSTAT_NONE) ped->m_pedStatType = PEDSTAT_STD_MISSION;
+    ped->m_nPedFlags = (uint16)m.flags;
+    if(m.hasPedFeetOffset)
+        ped->SetModelFeetOffset(m.pedFeetOffset);
+    if(ped->GetAnimFileIndex() == -1 && !m.anim.empty())
+        ped->SetAnimFile(m.anim.c_str());
+    if(!m.pedVoiceType.empty()){
+        eAudioPedType audioType = CPedVoice::GetAudioPedType(m.pedVoiceType.c_str());
+        ped->m_nPedAudioType = (int16)audioType;
+        ped->m_nVoiceMin = !m.voiceMin.empty() ? CPedVoice::GetVoice(m.voiceMin.c_str(), audioType) : -1;
+        ped->m_nVoiceMax = !m.voiceMax.empty() ? CPedVoice::GetVoice(m.voiceMax.c_str(), audioType) : -1;
+        ped->m_nVoiceId = ped->m_nVoiceMin;
+    }
 }
 
 void CCustomWorld::LoadIde(void)
@@ -619,6 +652,9 @@ void CCustomWorld::LoadIde(void)
                                                   const customworld::Model *b) {
         return a->id != b->id ? a->id < b->id : customworld::Lower(a->name) < customworld::Lower(b->name);
     });
+    const bool hasExplicitCop = ctx.definitions.count("cop") != 0;
+    const bool hasExplicitMedic = ctx.definitions.count("medic") != 0;
+    const bool hasExplicitFireman = ctx.definitions.count("fireman") != 0;
     unsigned reusedNative = 0, incompatible = 0, unsupported = 0, noAsset = 0, fallbackHandling = 0;
     unsigned pedsSeen = 0, pedsInstalled = 0, pedsNoAsset = 0;
     unsigned noAssetPed = 0;
@@ -644,12 +680,7 @@ void CCustomWorld::LoadIde(void)
             // such peds animating like the standard male set. Take the actor
             // fields from the archive row, keep everything else native.
             if(type == MITYPE_PED) {
-                CPedModelInfo *ped = (CPedModelInfo *)mi;
-                ped->m_animGroup = SafePedAnimGroup(m.animGroup);
-                std::string stat = m.pedStats;
-                for(char &c : stat) c = (char)std::toupper((unsigned char)c);
-                ped->m_pedStatType = CPedStats::GetPedStatType(&stat[0]);
-                if(ped->m_pedStatType == PEDSTAT_NONE) ped->m_pedStatType = PEDSTAT_STD_MISSION;
+                ApplyPedModelFields((CPedModelInfo *)mi, m);
                 reusedNative++;
                 nameSlots[key] = old->second;
                 continue;
@@ -680,7 +711,7 @@ void CCustomWorld::LoadIde(void)
         // rows; that IDE is gone, so the archive row is pinned here instead.
         // Without this CPlayerPed::SetModelIndex(0) finds no model info and
         // dereferences nil once the first frame is rendered.
-        int slot = PinnedSlot(key);
+        int slot = PinnedSlot(key, hasExplicitCop, hasExplicitMedic, hasExplicitFireman);
         if(slot < 0 || CModelInfo::GetModelInfo(slot) != nil){
             while(next < MODELINFOSIZE && CModelInfo::GetModelInfo(next) != nil) next++;
             slot = next;
@@ -707,17 +738,13 @@ void CCustomWorld::LoadIde(void)
         } else if(type == MITYPE_PED) {
             CPedModelInfo *ped = CModelInfo::AddPedModel(slot);
             if(ped == nil) { full++; continue; }
-            ped->m_pedType = SafePedType(m.subtype);
-            // SA skeletons select the separate custom animation bank when
-            // their DFF is loaded; VC skeletons keep the VC bank. No raw SA
-            // stat/group/animation indices are passed to the engine.
-            std::string stat = m.pedStats;
-            for(char &c : stat) c = (char)std::toupper((unsigned char)c);
-            ped->m_pedStatType = CPedStats::GetPedStatType(&stat[0]);
-            if(ped->m_pedStatType == PEDSTAT_NONE) ped->m_pedStatType = PEDSTAT_STD_MISSION;
-            ped->m_animGroup = SafePedAnimGroup(m.animGroup);
             ped->m_carsCanDrive = 0; // SA vehicle-category mask != VC mask
             ped->radio1 = ped->radio2 = -1;
+            ped->m_nPedAudioType = -1;
+            ped->m_nVoiceMin = -1;
+            ped->m_nVoiceMax = -1;
+            ped->m_nVoiceId = -1;
+            ApplyPedModelFields(ped, m);
             // Race drives the voice set the ped picks, and SA derives it from
             // the model name, so an archive row gets the same treatment as an
             // ide row instead of staying on RACE_DEFAULT.
