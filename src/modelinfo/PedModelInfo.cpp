@@ -132,9 +132,11 @@ IsFemaleAnimGroup(uint32 group)
 	case ANIM_GROUP_SHOPPING:
 	case ANIM_GROUP_BUSYWOMAN:
 	case ANIM_GROUP_SEXYWOMAN:
+	case ANIM_GROUP_PRO:
 	case ANIM_GROUP_OLDWOMAN:
 	case ANIM_GROUP_FATWOMAN:
 	case ANIM_GROUP_JOGWOMAN:
+	case ANIM_GROUP_OLDFATWOMAN:
 		return true;
 	default:
 		return false;

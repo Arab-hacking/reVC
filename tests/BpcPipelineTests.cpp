@@ -153,7 +153,9 @@ static void TestManifestParsersAndPathCandidates(void)
 		"CDIMAGE mesh/world_0.bpc\r\n"
 		"CDIMAGE ../evil.bpc\r\n"
 		"CDIMAGE models/gta3.img\r\n"
-		"IDE data\\maps\\city\\center.ide\r\n";
+		"IDE data\\maps\\city\\center.ide\r\n"
+		"EXIT\r\n"
+		"CDIMAGE mesh\\after_exit.bpc\r\n";
 
 	std::vector<std::string> cds = bpcpipeline::ParseConfigCdImages(configText, std::strlen(configText));
 	Check(cds.size() == 2, "expected 2 deduplicated valid .bpc CDIMAGE entries");

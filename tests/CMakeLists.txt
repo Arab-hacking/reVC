@@ -529,15 +529,29 @@ if(TARGET custom_archive_integration_tests)
             set(handling_source HandlingDataMgrTests.cpp)
         endif()
         add_executable(${handling_target} ${handling_source}
-            ../src/vehicles/cTransmission.cpp ../src/vehicles/cHandlingDataMgr.cpp)
+            ../src/vehicles/cTransmission.cpp ../src/vehicles/cHandlingDataMgr.cpp
+            ../src/vehicles/VehicleAnimGroupData.cpp)
         target_include_directories(${handling_target} PRIVATE
             $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
         target_compile_definitions(${handling_target} PRIVATE
             LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
-        target_compile_options(${handling_target} PRIVATE -Wno-write-strings -Wno-multichar)
+        target_compile_options(${handling_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+        target_link_options(${handling_target} PRIVATE -Wl,--gc-sections)
         set_target_properties(${handling_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
         add_test(NAME ${handling_target} COMMAND ${handling_target})
     endforeach()
+
+    add_executable(particle_cfg_tests ParticleCfgTests.cpp ../src/renderer/ParticleMgr.cpp)
+    target_include_directories(particle_cfg_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(particle_cfg_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(particle_cfg_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(particle_cfg_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(particle_cfg_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME particle_cfg_tests COMMAND particle_cfg_tests)
 endif()
 
 add_executable(duck_movement_tests DuckMovementTests.cpp)

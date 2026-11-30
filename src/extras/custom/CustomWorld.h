@@ -13,6 +13,7 @@ public:
     static void LoadCollisions(void);  // after native collision has been loaded
     static void LoadIpl(void);         // after native IPLs
     static bool OwnsModelSlot(int slot); // for normal RW eviction of BR LODs
+    static int ResolveSourceModelId(int sourceId);
     static bool ResolveSpawnPosition(CVector &pos, float *outHeading = 0);
     static bool ResolveRestartPosition(const CVector &refPos, CVector &inOutRestartPos, float *inOutHeading = 0);
     static void Shutdown(void);

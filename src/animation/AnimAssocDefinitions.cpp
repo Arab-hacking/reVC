@@ -125,6 +125,27 @@ const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitionsStatic[NUM_ANIM_
     { "learplaneanims",     "shamal",        MI_MALE01,  awc(aLearPlaneAnimations),          aCarAnimDescs1         },
     { "harrplaneanims",     "rustler",       MI_MALE01,  awc(aHarrPlaneAnimations),          aCarAnimDescs1         },
     { "stdcarupright",      "ped",           MI_MALE01,  awc(aStdCarAnimations),             aCarAnimDescs2         },
-    { "nvadaplaneanims",    "nevada",        MI_MALE01,  awc(aNevadaPlaneAnimations),        aCarAnimDescs1         }
+    { "nvadaplaneanims",    "nevada",        MI_MALE01,  awc(aNevadaPlaneAnimations),        aCarAnimDescs1         },
+    { "man",                "ped",           MI_MALE01,  awc(aManAnimations),                aPedWalkAnimDescs      },
+    { "shuffle",            "ped",           MI_MALE01,  awc(aShuffleAnimations),            aPedWalkAnimDescs      },
+    { "oldman",             "ped",           MI_MALE01,  awc(aOldmanAnimations),             aPedWalkAnimDescs      },
+    { "gang1",              "ped",           MI_MALE01,  awc(aGang1Animations),              aPedWalkAnimDescs      },
+    { "gang2",              "ped",           MI_MALE01,  awc(aGang2Animations),              aPedWalkAnimDescs      },
+    { "oldfatman",          "ped",           MI_MALE01,  awc(aOldfatmanAnimations),          aPedWalkAnimDescs      },
+    { "fatman",             "ped",           MI_MALE01,  awc(aFatmanAnimations),             aPedWalkAnimDescs      },
+    { "jogger",             "ped",           MI_MALE01,  awc(aJoggerAnimations),             aPedWalkAnimDescs      },
+    { "drunkman",           "ped",           MI_MALE01,  awc(aDrunkmanAnimations),           aPedWalkAnimDescs      },
+    { "blindman",           "ped",           MI_MALE01,  awc(aBlindmanAnimations),           aPedWalkAnimDescs      },
+    { "swat",               "ped",           MI_MALE01,  awc(aSwatAnimations),               aPedWalkAnimDescs      },
+    { "woman",              "ped",           MI_MALE01,  awc(aWomanAnimations),              aPedWalkAnimDescs      },
+    { "shopping",           "ped",           MI_MALE01,  awc(aShoppingAnimations),           aPedWalkAnimDescs      },
+    { "busywoman",          "ped",           MI_MALE01,  awc(aBusywomanAnimations),          aPedWalkAnimDescs      },
+    { "sexywoman",          "ped",           MI_MALE01,  awc(aSexywomanAnimations),          aPedWalkAnimDescs      },
+    { "pro",                "ped",           MI_MALE01,  awc(aProAnimations),                aPedWalkAnimDescs      },
+    { "oldwoman",           "ped",           MI_MALE01,  awc(aOldwomanAnimations),           aPedWalkAnimDescs      },
+    { "fatwoman",           "ped",           MI_MALE01,  awc(aFatwomanAnimations),           aPedWalkAnimDescs      },
+    { "jogwoman",           "ped",           MI_MALE01,  awc(aJogwomanAnimations),           aPedWalkAnimDescs      },
+    { "oldfatwoman",        "ped",           MI_MALE01,  awc(aOldfatwomanAnimations),        aPedWalkAnimDescs      },
+    { "skate",              "ped",           MI_MALE01,  awc(aSkateAnimations),              aPedWalkAnimDescs      }
 };
 #undef awc

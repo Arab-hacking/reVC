@@ -69,6 +69,8 @@ public:
 	// write CVehicleModelInfo::m_anUpgrades, which is the single table the
 	// fitting code reads.
 	static void ApplyVehicleUpgradesToModels(void);
+	static void SetSourceModelResolver(int32 (*resolver)(int32));
+	static bool GetVehicleUpgradeSpec(int32 vehicleModel, int32 upgradeModel, brvehicle::Upgrade &out);
 	static void GetVehicleUpgrades(int32 vehicle, std::vector<brvehicle::Upgrade> &out);
 	static bool RequestVehicleUpgrade(int32 vehicle, int32 uniqueId);
 	// Nonblocking. Returns a cloned RW object and pins its model until Release.

@@ -1630,7 +1630,12 @@ CFileLoader::LoadVehicleObject(const char *line)
 	// The type column names the runtime class. The SA spelling of every class the
 	// engine instantiates is accepted, so a converted data set does not have to be
 	// translated into the VC subset first.
-	if(strcmp(type, "car") == 0){
+	if(strcmp(type, "car") == 0 || strcmp(type, "van") == 0){
+		mi->m_nVehicleType = VEHICLE_TYPE_AUTOMOBILE;
+		mi->m_wheelId = misc;
+		mi->m_wheelScale = wheelScale;
+	}else if(strcmp(type, "truck") == 0){
+		REVC_LOG_INFO("LoadVehicleObject: vehicle %d (%s) subtype 'truck' mapped to 'van'", id, model);
 		mi->m_nVehicleType = VEHICLE_TYPE_AUTOMOBILE;
 		mi->m_wheelId = misc;
 		mi->m_wheelScale = wheelScale;
@@ -1726,21 +1731,41 @@ CFileLoader::LoadVehicleObject(const char *line)
 void
 CFileLoader::LoadPedObject(const char *line)
 {
+	if(strncasecmp(line, "FEET_OFFSET", 11) == 0 &&
+	   (line[11] == '\0' || line[11] == '=' || (uint8)line[11] <= ' ')){
+		const char *p = line + 11;
+		while(*p && (*p == '=' || (uint8)*p <= ' '))
+			p++;
+		float feetOffset = 0.0f;
+		if(sscanf(p, "%f", &feetOffset) == 1)
+			CPedModelInfo::SetFeetOffset(feetOffset);
+		return;
+	}
+
 	int id;
 	char model[24], txd[24];
 	char pedType[24], pedStats[24], animGroup[24], animFile[16];
-	char pedVoiceType[16], voiceMin[56], voiceMax[60];
-	int32 carsCanDrive, pedFlags;
-	int32 radio1, radio2;
+	char pedVoiceType[16] = "", voiceMin[56] = "", voiceMax[60] = "";
+	int32 carsCanDrive = 0, pedFlags = 0;
+	int32 radio1 = -1, radio2 = -1;
 	CPedModelInfo *mi;
 
 	// SA writes the masks as hex and without a sign, so they are read as one.
-	if(sscanf(line, "%d %23s %23s %23s %23s %23s %x %x %15s %d %d %15s %55s %59s",
-	          &id, model, txd,
-	          pedType, pedStats, animGroup, &carsCanDrive, &pedFlags,
-	          animFile, &radio1, &radio2,
-	          pedVoiceType, voiceMin, voiceMax) != 14)
+	// Accept 10..14 fields (older/BR tables may omit radio2 or trailing voice fields).
+	int fields = sscanf(line, "%d %23s %23s %23s %23s %23s %x %x %15s %d %d %15s %55s %59s",
+	                    &id, model, txd,
+	                    pedType, pedStats, animGroup, &carsCanDrive, &pedFlags,
+	                    animFile, &radio1, &radio2,
+	                    pedVoiceType, voiceMin, voiceMax);
+	if(fields < 10)
 		return;
+	if(fields < 11)
+		radio2 = -1;
+	if(fields < 14){
+		pedVoiceType[0] = '\0';
+		voiceMin[0] = '\0';
+		voiceMax[0] = '\0';
+	}
 
 	mi = CModelInfo::AddPedModel(id);
 	if(mi == nil)

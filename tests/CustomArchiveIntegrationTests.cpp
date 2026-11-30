@@ -341,7 +341,8 @@ int main() {
     std::vector<uint8> ifp = Bytes("ANPK12345678"); // only the indexing/reader is under test
     Write("custom/anim/userbank.ifp", ifp);
     Write("custom/anim/bad.ifp", Bytes("short"));
-    Write("custom/anim/old.ani", ifp); // wrong extension in the right directory
+    Write("custom/anim/userbank_extra.ani", ifp);
+    Write("custom/anim/wrong.txt", ifp); // wrong extension in the right directory
 
     std::vector<uint8> twoBlocks = Col("house3");
     std::vector<uint8> override = Col("house1");
@@ -475,7 +476,8 @@ int main() {
     assert(!CCustomModels::GetCollisionBlock("badOffset", selected));
     assert(CCustomModels::LoadAnimFileFromCustom("USERBANK.IFP", selected) && selected == ifp);
     assert(!CCustomModels::LoadAnimFileFromCustom("zipbank.ifp", selected));
-    assert(!CCustomModels::LoadAnimFileFromCustom("old.ani", selected));
+    assert(CCustomModels::LoadAnimFileFromCustom("userbank_extra.ani", selected) && selected == ifp);
+    assert(!CCustomModels::LoadAnimFileFromCustom("wrong.txt", selected));
     assert(!CCustomModels::LoadAnimFileFromCustom("old.ifp", selected));
     assert(!CCustomModels::LoadAnimFileFromCustom("bad.ifp", selected));
     bool fromCommon = true;
@@ -516,6 +518,8 @@ int main() {
         { "maps/ide/test.ide", Bytes("objs\n1 alias_duplicate bad 100 0\nend\n") },
         { "data/maps/ide/archive.ide", Bytes("objs\n9 archive_model r3 100 0\nend\n"), true },
         { "MAPS\\IDE\\alias.IDE", Bytes("objs\n8 alias_model r3 100 0\nend\n") },
+        { "data/maps/ide/disabled.ide", Bytes("objs\n10 disabled_model r3 100 0\nend\n") },
+        { "data/maps/ide/after_exit.ide", Bytes("objs\n11 after_exit_model r3 100 0\nend\n") },
         { "DATA\\PEDS.IDE", Bytes("peds\n24, WBDYG1, WBDYG1, CIVMALE, STAT_TOUGH_GUY, man, 170F, 1, man, 10, 11, PED_TYPE_GEN, VOICE_GEN, VOICE_GEN\nend\n"), true },
         { "data/vehicles.ide", Bytes("cars\n400, landstal, landstal, car, LANDSTAL, LANDSTK, null, normal, 7, 0, 0, -1, 0.75, 0.75, 0\nend\n"), true },
         { "data/misc.ide", Bytes("objs\n2 misc r3 100 0\nend\n") },
@@ -527,10 +531,16 @@ int main() {
         { "data/maps/level_events/disabled.ipl", Bytes("inst\n8 alias_model 0 8 0 0 0 0 0 1 -1\nend\n") },
         { "data/config.dat", Bytes("IDE DATA\\PEDS.IDE\n"
                                    "IDE DATA\\VEHICLES.IDE\n"
+                                   "IDE data/maps/ide/test.ide\n"
                                    "IDE data/maps/ide/archive.ide\n"
+                                   "IDE data/maps/ide/alias.ide\n"
+                                   "#IDE data/maps/ide/disabled.ide\n"
                                    "IPL data/maps/level_events/test.ipl\n"
                                    "IPL data/maps/level_events/zip_scene.ipl\n"
-                                   "#IPL data/maps/level_events/disabled.ipl\n"), true },
+                                   "#IPL data/maps/level_events/disabled.ipl\n"
+                                   "EXIT\n"
+                                   "IDE data/maps/ide/after_exit.ide\n"
+                                   "IPL data/maps/level_events/disabled.ipl\n"), true },
         { "data/timecyc.json", Bytes("{\"ambient\":2}"), true },
         { "DATA/WATER.DAT", Bytes("processed\n"
             "-2800 2000 1 0 0 0 0  -2800 2100 1 0 0 0 0  "
@@ -566,7 +576,9 @@ int main() {
            ide.count("data/peds.ide") && ide.count("data/vehicles.ide") &&
            ide.count("data/weapons.ide"));
     assert(!ide.count("data/misc.ide") && !ide.count("data/vehicle.ide") &&
-           !ide.count("data/features/ignored.ide"));
+           !ide.count("data/features/ignored.ide") &&
+           !ide.count("data/maps/ide/disabled.ide") &&
+           !ide.count("data/maps/ide/after_exit.ide"));
     std::vector<customworld::Model> actorModels;
     const std::string &pedIde = ide.at("data/peds.ide");
     customworld::Stats pedStats = customworld::ParseIde(
@@ -611,8 +623,9 @@ int main() {
            waterStats.accepted == 1 && waterStats.invalid == 0);
     float waterHeight = 0;
     assert(commonwater::Sample(quads, -2900, 2050, waterHeight) && waterHeight == 1.0f);
-    assert(!CCustomModels::ReadDataFile("data/config.dat", selected));
-    assert(!CCustomModels::ReadDataFile("data/features/ignored.ide", selected));
+    assert(CCustomModels::ReadDataFile("data/config.dat", selected, &fromCommon) && fromCommon);
+    assert(CCustomModels::ReadDataFile("data/features/ignored.ide", selected, &fromCommon) && fromCommon);
+    assert(!CCustomModels::ReadDataFile("audio/ignored.ipl", selected));
     assert(CCustomModels::ReadDataFile("data/timecyc.json", selected, &fromCommon));
     assert(fromCommon && std::string(selected.begin(), selected.end()) == "{\"ambient\":2}");
     Write("custom/data/timecyc.json", Bytes("{\"ambient\":3}"));
@@ -669,19 +682,21 @@ int main() {
     assert(!CCustomModels::ReadDataFile("data/carcols.dat", selected));
     CCustomModels::Shutdown(); CTxdStore::Shutdown();
 
-    // Root ped/vehicle/weapon IDEs work even without loose map files or IPLs.
+    // Root ped/vehicle/weapon/misc IDEs work even without loose map files or IPLs,
+    // while arbitrary root IDE files outside that allowlist remain ignored.
     Zip("custom/common.zip", {
         { "data/peds.ide", Bytes("peds\n3, ANDRE, ANDRE, CIVMALE, STAT_SENSIBLE_GUY, man, 0, 0, man, 1, 4, PED_TYPE_GEN, VOICE_GEN, VOICE_GEN\nend\n"), true },
         { "data/vehicles.ide", Bytes("cars\n400, landstal, landstal, car, LANDSTAL, LANDSTK, null, normal, 7, 0, 0, -1, 0.75, 0.75, 0\nend\n"), true },
         { "data/weapons.ide", Bytes("weap\n321, weapon_only, 50\nend\n"), true },
-        { "data/misc.ide", Bytes("objs\n1 unwanted bad 100 0\nend\n") }
+        { "data/misc.ide", Bytes("objs\n2 wheel_only r3 100 0\nend\n"), true },
+        { "data/unwanted_root.ide", Bytes("objs\n1 unwanted bad 100 0\nend\n") }
     });
     assert(CCustomModels::HasWorldFiles());
     ide.clear(); ipl.clear();
     CCustomModels::ForEachWorldFile(true, WorldFile, &ide);
     CCustomModels::ForEachWorldFile(false, WorldFile, &ipl);
-    assert(ide.size() == 3 && ide.count("data/peds.ide") && ide.count("data/vehicles.ide") &&
-           ide.count("data/weapons.ide") && ipl.empty());
+    assert(ide.size() == 4 && ide.count("data/peds.ide") && ide.count("data/vehicles.ide") &&
+           ide.count("data/weapons.ide") && ide.count("data/misc.ide") && ipl.empty());
     CCustomModels::Shutdown(); CTxdStore::Shutdown();
 
     // A corrupt entry with a valid central directory must not mask the loose
@@ -752,13 +767,15 @@ int main() {
             "0 0 2 0 0 0 0  0 10 2 0 0 0 0  1\n") },
         { "data/carcols.dat", Bytes("col\n2,3,4\nend\n") },
         { "data/lods.info", Bytes("43316,43326\n35621,35622,35623\n") },
-        { "data/features/physics.json", Bytes("ignored") }
+        { "data/features/physics.json", Bytes("{\"ok\":1}") },
+        { "audio/ignored.bin", Bytes("ignored") }
     });
     assert(CCustomModels::IsActive() && !CCustomModels::HasWorldFiles());
     assert(CCustomModels::ReadDataFile("data/water.dat", selected, &fromCommon) && fromCommon);
     assert(CCustomModels::ReadDataFile("data/carcols.dat", selected, &fromCommon) && fromCommon);
     assert(CCustomModels::ReadDataFile("data/lods.info", selected, &fromCommon) && fromCommon);
-    assert(!CCustomModels::ReadDataFile("data/features/physics.json", selected));
+    assert(CCustomModels::ReadDataFile("data/features/physics.json", selected, &fromCommon) && fromCommon);
+    assert(!CCustomModels::ReadDataFile("audio/ignored.bin", selected));
     CCustomModels::Shutdown();
     // Overlarge tables must not be inflated into the game: the entry cap for
     // water/palette/lods is lower than the generic 64 MiB map-file cap.
@@ -825,6 +842,8 @@ int main() {
         { "data/config.dat", Bytes("CDIMAGE mesh/world.bpc\n") },
         { "data/texdb.dat", Bytes("TEXDB textures/roads\n") },
         { "data/lods.info", Bytes("bpc_model,bpc_lod\n") },
+        { "data/carmods-legacy.dat", Bytes("mods\n400, wheel_gn1\nend\n") },
+        { "data/particle.cfg", Bytes("SPARK 1 1 1\n;the end\n") },
         { "data/maps/bpc.ide", Bytes("objs\nend\n") }
     });
     Zip("custom/zip/mesh/world.bpc", {
@@ -851,6 +870,10 @@ int main() {
         std::vector<uint8> config;
         assert(CCustomModels::ReadDataFile("data/lods.info", config));
         assert(config == Bytes("bpc_model,bpc_lod\n"));
+        assert(CCustomModels::ReadCommonDataFile("data/carmods-legacy.dat", config) &&
+               config == Bytes("mods\n400, wheel_gn1\nend\n"));
+        assert(CCustomModels::ReadCommonDataFile("data/particle.cfg", config) &&
+               config == Bytes("SPARK 1 1 1\n;the end\n"));
         assert(CCustomModels::GetCollisionBlock("bpcOnly", selected));
         assert(CCustomModels::CanServe(STREAM_OFFSET_COL));
         assert(CCustomModels::Load(STREAM_OFFSET_COL));

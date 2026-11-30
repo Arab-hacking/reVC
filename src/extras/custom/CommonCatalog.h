@@ -54,16 +54,22 @@ inline Catalog Parse(const unsigned char *bytes, size_t size)
         start = end + (end < size);
         // Some exports prepend more than one UTF-8 BOM.
         while(line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
-        size_t comment = line.find('#');
-        if(comment != std::string::npos) line.resize(comment);
+        for(size_t ci = 0; ci < line.size(); ci++) {
+            if(line[ci] == '#' || line[ci] == ';' ||
+               (line[ci] == '/' && ci + 1 < line.size() && line[ci + 1] == '/')) {
+                line.resize(ci);
+                break;
+            }
+        }
         size_t first = line.find_first_not_of(" \t\r");
         if(first == std::string::npos) continue;
         line.erase(0, first);
         size_t space = line.find_first_of(" \t\r");
-        if(space == std::string::npos) continue;
-        std::string directive = line.substr(0, space);
+        std::string directive = space == std::string::npos ? line : line.substr(0, space);
         for(size_t i = 0; i < directive.size(); i++)
             directive[i] = (char)std::toupper((unsigned char)directive[i]);
+        if(directive == "EXIT") break;
+        if(space == std::string::npos) continue;
         if(directive != "IDE" && directive != "IPL") continue;
         size_t p = line.find_first_not_of(" \t\r", space);
         if(p == std::string::npos) { result.invalid++; continue; }

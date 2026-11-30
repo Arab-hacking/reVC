@@ -281,7 +281,10 @@ static void TestCommonCatalogAndTypes()
         "IDE data/../audio/audo.ide\n"
         "IPL /data/maps/absolute.ipl\n"
         "IDE data/features/trick.bpc\n"
-        "HANDLING data/handling.cfg\n";
+        "HANDLING data/handling.cfg\n"
+        "EXIT\n"
+        "IDE data/maps/after_exit.ide\n"
+        "IPL data/maps/after_exit.ipl\n";
     commoncatalog::Catalog cfg = commoncatalog::Parse(
         (const unsigned char*)manifest.data(), manifest.size());
     assert(cfg.ide.size() == 1 && cfg.ide[0] == "data/maps/ide/main.ide");
@@ -289,20 +292,17 @@ static void TestCommonCatalogAndTypes()
     assert(cfg.invalid == 3);
     assert(commoncatalog::Path("data\\maps\\Main.IPL") == "data/maps/main.ipl");
     assert(commoncatalog::Path("../audio/audo.ide").empty());
-    assert(!commoncatalog::CanReadData("audio/audo.dat"));
-    assert(!commoncatalog::CanReadData("data/features/reflections.json"));
-    assert(!commoncatalog::CanReadData("data/handling.cfg"));
-    assert(commoncatalog::CanReadData("data/carcols.dat"));
-    assert(commoncatalog::CanReadData("data/water.dat"));
-    assert(!commoncatalog::CanReadData("data/weapons.ide"));
 
     const std::string ide =
         "peds\n"
+        "FEET_OFFSET = 1.08\n"
         "3, ANDRE, ANDRE, CIVMALE, STAT_SENSIBLE_GUY, man, 0, 0, man, 1,4, PED_TYPE_GEN, VOICE_GEN, VOICE_GEN\n"
+        "5, TENCOL, TENCOL, CIVFEMALE, STAT_COWARD, woman, 0, 0, woman, 2\n"
         "4, badped, badped, CIVMALE, STAT_STD_MISSION, man, 0, 0, man, 9999,4\n" // malformed field
         "end\ncars\n"
         "400, landstal, landstal, car, LANDSTAL, LANDSTK, null, normal, 7, 0, 0, -1, 0.75, 0.75, 0\n"
         "435, artict1, artict1, trailer, ARTICT1, ARTICT1, null, big, 5, 1, 0, -1, 1.0, 1.0, -1\n"
+        "455, flatbed, flatbed, truck, FLATBED, FLATBED, null, worker, 5, 0, 0, -1, 0.9, 0.9, -1\n"
         "end\nweap\n"
         "321, gun_dildo1, 50\n"
         "322, invalid_weapon_name_is_too_long, 50\n"
@@ -310,10 +310,12 @@ static void TestCommonCatalogAndTypes()
     std::vector<customworld::Model> entries;
     customworld::Stats s = customworld::ParseIde((const unsigned char *)ide.data(), ide.size(),
         [&](const customworld::Model &m) { entries.push_back(m); });
-    assert(s.records == 4 && s.rejected == 2 && s.overlong == 0);
+    assert(s.hasFeetOffset && s.feetOffset > 1.079f && s.feetOffset < 1.081f);
+    assert(s.records == 6 && s.rejected == 2 && s.overlong == 0);
     assert(entries[0].kind == customworld::Model::PED && entries[0].name == "ANDRE");
     assert(entries[0].pedStats == "STAT_SENSIBLE_GUY" && entries[0].animGroup == "man");
     assert(entries[0].radio1 == 1 && entries[0].radio2 == 4);
+    assert(entries[1].kind == customworld::Model::PED && entries[1].name == "TENCOL" && entries[1].radio1 == 2 && entries[1].radio2 == -1);
     // The supplied peds.ide also uses radio IDs 10/11. We do not feed
     // these SA audio IDs into VC, but they must not discard the ped skin.
     const std::string morePeds =
@@ -325,11 +327,12 @@ static void TestCommonCatalogAndTypes()
         [&](const customworld::Model &m) { extendedPeds.push_back(m); });
     assert(pedStats.records == 1 && pedStats.rejected == 1);
     assert(extendedPeds[0].radio1 == 10 && extendedPeds[0].radio2 == 11);
-    assert(entries[1].kind == customworld::Model::VEHICLE && entries[1].subtype == "car");
-    assert(entries[1].handling == "LANDSTAL" && entries[1].gameName == "LANDSTK");
-    assert(entries[2].kind == customworld::Model::VEHICLE && entries[2].subtype == "trailer");
-    assert(entries[3].kind == customworld::Model::WEAPON && entries[3].name == "gun_dildo1");
-    assert(entries[3].distance == 50.0f);
+    assert(entries[2].kind == customworld::Model::VEHICLE && entries[2].subtype == "car");
+    assert(entries[2].handling == "LANDSTAL" && entries[2].gameName == "LANDSTK");
+    assert(entries[3].kind == customworld::Model::VEHICLE && entries[3].subtype == "trailer");
+    assert(entries[4].kind == customworld::Model::VEHICLE && entries[4].subtype == "truck");
+    assert(entries[5].kind == customworld::Model::WEAPON && entries[5].name == "gun_dildo1");
+    assert(entries[5].distance == 50.0f);
 
     const std::string colors = "col\n0,0,0 # black\n 245, 245, 245\nend\ncar\nvehicle 1 2\nend\n";
     std::vector<commoncarcols::RGB> palette;

@@ -140,9 +140,30 @@ inline void StripLineComment(std::string &line)
 	}
 }
 
+inline std::string ExtractFirstKeyword(const std::string &rawLine)
+{
+	std::string line(rawLine);
+	while(line.size() >= 3 && (unsigned char)line[0] == 0xEF &&
+	      (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF)
+		line.erase(0, 3);
+	StripLineComment(line);
+	size_t p = 0;
+	while(p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '\r'))
+		p++;
+	size_t kwStart = p;
+	while(p < line.size() && line[p] != ' ' && line[p] != '\t' && line[p] != '\r')
+		p++;
+	if(p == kwStart)
+		return std::string();
+	return ToLowerAscii(line.substr(kwStart, p - kwStart));
+}
+
 inline bool ExtractDirectiveArg(const std::string &rawLine, const char *directive, std::string &outArg)
 {
 	std::string line(rawLine);
+	while(line.size() >= 3 && (unsigned char)line[0] == 0xEF &&
+	      (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF)
+		line.erase(0, 3);
 	StripLineComment(line);
 	size_t p = 0;
 	while(p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '\r'))
@@ -180,6 +201,8 @@ inline std::vector<std::string> ParseConfigCdImages(const char *data, size_t siz
 		std::string line(data + pos, nl - pos);
 		pos = nl + 1;
 
+		if(ExtractFirstKeyword(line) == "exit")
+			break;
 		std::string rel;
 		if(!ExtractDirectiveArg(line, "CDIMAGE", rel))
 			continue;

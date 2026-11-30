@@ -186,15 +186,15 @@ enum { MAX_PLATE_TEXT = 8 };
 
 // Sizes of the per-model tuning tables, SA's own numbers.
 enum {
-	NUM_MODEL_UPGRADES = 18, // 15 buyable slots + hydraulics + stereo + spare
-	// carmods.dat lists up to fifteen parts per vehicle; hydraulics and stereo
-	// follow them at fixed slots, which is what SA's loader does.
-	NUM_VEHICLE_UPGRADE_SLOTS = 15,
+	NUM_MODEL_UPGRADES = 64, // buyable slots + hydraulics + stereo + BR multi-part slots
+	// carmods-legacy.dat lists compatible parts per vehicle; hydraulics and
+	// stereo follow after the legacy buyable slots.
+	NUM_VEHICLE_UPGRADE_SLOTS = 32,
 	NUM_MODEL_REMAPS   = 4,  // a model wears at most four paintjobs
 	NUM_CURRENT_COLORS = 4,  // SA renders cars with four colour slots
 	NUM_LIGHTS         = 4,  // SA ms_lightsOn: LF, RF, LR, RR
 	NUM_WHEELS         = 4,  // SA numbers wheel sets, not individual wheels
-	NUM_WHEEL_UPGRADES = 15  // wheel models per set (one per rim design)
+	NUM_WHEEL_UPGRADES = 32  // wheel models per set (one per rim design)
 };
 
 class CVehicle;

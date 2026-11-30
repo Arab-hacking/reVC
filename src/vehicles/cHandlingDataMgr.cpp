@@ -17,10 +17,10 @@ cHandlingDataMgr mod_HandlingManager;
 static const float ACCEL_CONST = 1.0f / (50.0f * 50.0f);
 static const float VELOCITY_CONST = 0.277778f / 50.0f;
 
-// Longest handling line we accept. The SA records are 36 tab separated columns;
-// a padded line with a long name still fits comfortably.
+// Longest handling line we accept. The SA/BR records have up to 39 columns;
+// a padded line with comments still fits comfortably.
 enum {
-	HANDLING_LINE_SIZE = 512,
+	HANDLING_LINE_SIZE = 1024,
 	HANDLING_LINES_MAX = 1024,
 };
 
@@ -56,12 +56,22 @@ ReadHandlingLine(const uint8 *data, uint32 size, uint32 &pos, char *line, uint32
 		if(pos < size)
 			pos++;	// skip '\n'
 
-		// strip CR and leading blanks
-		while(length > 0 && (data[start + length - 1] == '\r' || data[start + length - 1] == ' '))
+		// strip CR and trailing blanks
+		while(length > 0 && (data[start + length - 1] == '\r' || data[start + length - 1] == ' ' || data[start + length - 1] == '\t'))
 			length--;
 		uint32 first = 0;
-		while(first < length && (data[start + first] == ' ' || data[start + first] == '\t' || data[start + first] == '\r'))
-			first++;
+		for(;;){
+			while(first < length && (data[start + first] == ' ' || data[start + first] == '\t' || data[start + first] == '\r'))
+				first++;
+			if(first + 3 <= length &&
+			   data[start + first] == 0xEF &&
+			   data[start + first + 1] == 0xBB &&
+			   data[start + first + 2] == 0xBF){
+				first += 3;
+				continue;
+			}
+			break;
+		}
 
 		if(first >= length)
 			continue;	// blank line
@@ -170,14 +180,42 @@ cHandlingDataMgr::cHandlingDataMgr(void)
 	field_C = 0.8f;
 	field_10 = 0.98f;
 
-	for(int i = 0; i < NUM_HANDLINGS; i++)
+	ResetDynamicHandlings();
+}
+
+void
+cHandlingDataMgr::ResetDynamicHandlings(void)
+{
+	memset(m_aHandlingNames, 0, sizeof(m_aHandlingNames));
+	memset(m_aBikeIndices, -1, sizeof(m_aBikeIndices));
+	memset(m_aFlyingIndices, -1, sizeof(m_aFlyingIndices));
+	memset(m_aBoatIndices, -1, sizeof(m_aBoatIndices));
+	memset(CraneHandlingData, 0, sizeof(CraneHandlingData));
+	m_nNumCraneHandlings = 0;
+
+	m_nNumHandlings = NUM_HANDLINGS;
+	for(int i = 0; i < NUM_HANDLINGS; i++){
+		strncpy(m_aHandlingNames[i], VehicleNames[i], HANDLING_NAME_BUF_LEN - 1);
+		m_aHandlingNames[i][HANDLING_NAME_BUF_LEN - 1] = '\0';
+	}
+	for(int i = 0; i < MAX_HANDLINGS; i++)
 		HandlingData[i].m_nVehicleId = i;
-	for(int i = 0; i < NUM_BIKE_HANDLINGS; i++)
+
+	m_nNumBikeHandlings = NUM_BIKE_HANDLINGS;
+	for(int i = 0; i < NUM_BIKE_HANDLINGS; i++){
 		BikeHandlingData[i].m_nVehicleId = HANDLING_BIKE + i;
-	for(int i = 0; i < NUM_FLYING_HANDLINGS; i++)
+		m_aBikeIndices[HANDLING_BIKE + i] = (int8)i;
+	}
+	m_nNumFlyingHandlings = NUM_FLYING_HANDLINGS;
+	for(int i = 0; i < NUM_FLYING_HANDLINGS; i++){
 		FlyingHandlingData[i].m_nVehicleId = HANDLING_SEAPLANE + i;
-	for(int i = 0; i < NUM_BOAT_HANDLINGS; i++)
+		m_aFlyingIndices[HANDLING_SEAPLANE + i] = (int8)i;
+	}
+	m_nNumBoatHandlings = NUM_BOAT_HANDLINGS;
+	for(int i = 0; i < NUM_BOAT_HANDLINGS; i++){
 		BoatHandlingData[i].m_nVehicleId = HANDLING_PREDATOR + i;
+		m_aBoatIndices[HANDLING_PREDATOR + i] = (int8)i;
+	}
 }
 
 void
@@ -193,109 +231,134 @@ cHandlingDataMgr::Initialise(void)
 // suspensionForceLevel suspensionDampingLevel suspensionHighSpdComDamp
 // suspensionUpperLimit suspensionLowerLimit suspensionBias antidive
 // seatOffsetDistance collisionDamageMultiplier monetaryValue modelFlags
-// handlingFlags frontLights rearLights animGroup
+// handlingFlags frontLights rearLights animGroup [brField36 brField37 brField38]
 static bool
-ParseHandlingData(tHandlingData *h, char **tokens, int count)
+ParseHandlingData(tHandlingData *h, char **tokens, int count, bool allowDynamic)
 {
-	// name + 35 columns
-	if(count < 36)
+	// name + 35 columns (or 34 without animGroup in dynamic BR mode)
+	if(count < (allowDynamic ? 35 : 36))
 		return false;
 
+	tHandlingData parsed = *h;
 	int i = 1;	// skip the name, it was resolved to the id already
 	int32 value;
 
-	if(!ParseFloat(tokens[i++], h->m_fMass) || h->m_fMass <= 0.0f)
+	if(!ParseFloat(tokens[i++], parsed.m_fMass) || parsed.m_fMass <= 0.0f)
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fTurnMass))
+	if(!ParseFloat(tokens[i++], parsed.m_fTurnMass))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fDragMult))
+	if(!ParseFloat(tokens[i++], parsed.m_fDragMult))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_vecCentreOfMass.x))
+	if(!ParseFloat(tokens[i++], parsed.m_vecCentreOfMass.x))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_vecCentreOfMass.y))
+	if(!ParseFloat(tokens[i++], parsed.m_vecCentreOfMass.y))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_vecCentreOfMass.z))
+	if(!ParseFloat(tokens[i++], parsed.m_vecCentreOfMass.z))
 		return false;
 	if(!ParseInt(tokens[i++], value) || value < 0 || value > 255)
 		return false;
-	h->m_nPercentSubmerged = (uint8)value;
-	if(!ParseFloat(tokens[i++], h->m_fTractionMultiplier))
+	parsed.m_nPercentSubmerged = (uint8)value;
+	if(!ParseFloat(tokens[i++], parsed.m_fTractionMultiplier))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fTractionLoss))
+	if(!ParseFloat(tokens[i++], parsed.m_fTractionLoss))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fTractionBias))
+	if(!ParseFloat(tokens[i++], parsed.m_fTractionBias))
 		return false;
 	if(!ParseInt(tokens[i++], value) || value < 1 || value > MAX_TRANSMISSION_GEARS)
 		return false;
-	h->m_Transmission.m_nNumberOfGears = (uint8)value;
+	parsed.m_Transmission.m_nNumberOfGears = (uint8)value;
 	// The conversion below solves the top speed by stepping down in 0.01
 	// increments, so an absurd file value would hang the load; the fastest
 	// real record is a few hundred. Zero is legitimate (the crane records).
-	if(!ParseFloat(tokens[i++], h->m_Transmission.m_fMaxVelocity) ||
-	   h->m_Transmission.m_fMaxVelocity < 0.0f || h->m_Transmission.m_fMaxVelocity > 10000.0f)
+	if(!ParseFloat(tokens[i++], parsed.m_Transmission.m_fMaxVelocity) ||
+	   parsed.m_Transmission.m_fMaxVelocity < 0.0f || parsed.m_Transmission.m_fMaxVelocity > 10000.0f)
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_Transmission.m_fEngineAcceleration))
+	if(!ParseFloat(tokens[i++], parsed.m_Transmission.m_fEngineAcceleration))
 		return false;
 	// SA pre-scales the engine acceleration column by 0.4 on load. The engine
 	// model multiplies by 0.4 again in CalculateDriveAcceleration, so dropping
 	// this factor would silently give every car 2.5x its real acceleration.
 	// See the reference's tHandlingData::InitFromData.
-	h->m_Transmission.m_fEngineAcceleration *= 0.4f;
-	if(!ParseFloat(tokens[i++], h->m_Transmission.m_fEngineInertia))
+	parsed.m_Transmission.m_fEngineAcceleration *= 0.4f;
+	if(!ParseFloat(tokens[i++], parsed.m_Transmission.m_fEngineInertia))
 		return false;
-	if(!ParseChar((char &)h->m_Transmission.m_nDriveType, tokens[i++]))
+	if(!ParseChar((char &)parsed.m_Transmission.m_nDriveType, tokens[i++]))
 		return false;
-	if(!ParseChar((char &)h->m_Transmission.m_nEngineType, tokens[i++]))
+	if(!ParseChar((char &)parsed.m_Transmission.m_nEngineType, tokens[i++]))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fBrakeDeceleration))
+	if(!ParseFloat(tokens[i++], parsed.m_fBrakeDeceleration))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fBrakeBias))
+	if(!ParseFloat(tokens[i++], parsed.m_fBrakeBias))
 		return false;
 	if(!ParseInt(tokens[i++], value) || value < 0 || value > 1)
 		return false;
-	h->m_bABS = (int8)value;
-	if(!ParseFloat(tokens[i++], h->m_fSteeringLock))
+	parsed.m_bABS = (int8)value;
+	if(!ParseFloat(tokens[i++], parsed.m_fSteeringLock))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionForceLevel))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionForceLevel))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionDampingLevel))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionDampingLevel))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionHighSpdComDamp))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionHighSpdComDamp))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionUpperLimit))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionUpperLimit))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionLowerLimit))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionLowerLimit))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionBiasBetweenFrontAndRear))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionBiasBetweenFrontAndRear))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSuspensionAntiDiveMultiplier))
+	if(!ParseFloat(tokens[i++], parsed.m_fSuspensionAntiDiveMultiplier))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fSeatOffsetDistance))
+	if(!ParseFloat(tokens[i++], parsed.m_fSeatOffsetDistance))
 		return false;
-	if(!ParseFloat(tokens[i++], h->m_fCollisionDamageMultiplier))
+	if(!ParseFloat(tokens[i++], parsed.m_fCollisionDamageMultiplier))
 		return false;
-	if(!ParseInt(tokens[i++], h->m_nMonetaryValue))
+	if(!ParseInt(tokens[i++], parsed.m_nMonetaryValue))
 		return false;
 
 	uint32 flags;
 	if(!ParseFlags(flags, tokens[i++]))
 		return false;
-	h->m_nModelFlags = (eVehicleHandlingModelFlags)flags;
+	parsed.m_nModelFlags = (eVehicleHandlingModelFlags)flags;
 	if(!ParseFlags(flags, tokens[i++]))
 		return false;
-	h->m_Transmission.m_nHandlingFlags = flags;
-	h->m_nHandlingFlags = (eVehicleHandlingFlags)flags;
+	parsed.m_Transmission.m_nHandlingFlags = flags;
+	parsed.m_nHandlingFlags = (eVehicleHandlingFlags)flags;
 
 	if(!ParseInt(tokens[i++], value) || value < LIGHTS_LONG || value > LIGHTS_TALL)
 		return false;
-	h->m_nFrontLights = (eVehicleLightsSize)value;
+	parsed.m_nFrontLights = (eVehicleLightsSize)value;
 	if(!ParseInt(tokens[i++], value) || value < LIGHTS_LONG || value > LIGHTS_TALL)
 		return false;
-	h->m_nRearLights = (eVehicleLightsSize)value;
-	if(!ParseInt(tokens[i++], value) || value < 0 || value > 255)
-		return false;
-	h->m_nAnimGroup = (uint8)value;
+	parsed.m_nRearLights = (eVehicleLightsSize)value;
 
+	if(i < count){
+		if(!ParseInt(tokens[i++], value) || value < 0 || value > 255){
+			if(!allowDynamic)
+				return false;
+			parsed.m_nAnimGroup = 0;
+		}else{
+			parsed.m_nAnimGroup = (uint8)value;
+		}
+	}else{
+		parsed.m_nAnimGroup = 0;
+	}
+
+	if(i < count){
+		if(!ParseFloat(tokens[i++], parsed.m_fBrField36))
+			return false;
+	}
+	if(i < count){
+		if(!ParseInt(tokens[i++], value) || value < 0 || value > 255)
+			return false;
+		parsed.m_nBrField37 = (uint8)value;
+	}
+	if(i < count){
+		if(!ParseFloat(tokens[i++], parsed.m_fBrField38))
+			return false;
+	}
+
+	*h = parsed;
 	return true;
 }
 
@@ -362,14 +425,17 @@ ParseFlyingHandlingData(tFlyingHandlingData *f, char **tokens, int count)
 // malformed line is skipped and logged rather than aborting the load, because
 // custom archives may carry a hand-edited table.
 uint32
+ParseHandlingFileEx(const uint8 *data, uint32 size, bool allowDynamicNames);
+
+uint32
 ParseHandlingFile(const uint8 *data, uint32 size);
 
 uint32
-ParseHandlingFile(const uint8 *data, uint32 size)
+ParseHandlingFileEx(const uint8 *data, uint32 size, bool allowDynamicNames)
 {
 	char line[HANDLING_LINE_SIZE];
 	char storage[HANDLING_LINE_SIZE];
-	char *tokens[40];
+	char *tokens[48];
 	uint32 pos = 0;
 	uint32 parsed = 0;
 	uint32 skipped = 0;
@@ -388,6 +454,32 @@ ParseHandlingFile(const uint8 *data, uint32 size)
 			CVehicleAnimGroupData::LoadAGroupFromData(line);
 			continue;
 		}
+		if(line[0] == '&'){
+			char *record = line + 1;
+			while(*record == ' ' || *record == '\t')
+				record++;
+			int count = Tokenize(record, storage, sizeof(storage), tokens, 48);
+			if(count < 2 || count - 1 > 28){
+				REVC_LOG_WARNING("handling.cfg line %u: malformed crane record", lineNumber);
+				skipped++;
+				continue;
+			}
+			float params[28];
+			bool ok = true;
+			for(int p = 1; p < count; p++){
+				if(!ParseFloat(tokens[p], params[p - 1])){
+					ok = false;
+					break;
+				}
+			}
+			if(!ok || !mod_HandlingManager.AddCraneHandling(tokens[0], params, count - 1)){
+				REVC_LOG_WARNING("handling.cfg line %u: failed to store crane record %s", lineNumber, tokens[0]);
+				skipped++;
+				continue;
+			}
+			parsed++;
+			continue;
+		}
 
 		char recordKind = ' ';
 		char *record = line;
@@ -398,41 +490,108 @@ ParseHandlingFile(const uint8 *data, uint32 size)
 				record++;
 		}
 
-		int count = Tokenize(record, storage, sizeof(storage), tokens, 40);
+		int count = Tokenize(record, storage, sizeof(storage), tokens, 48);
 		if(count < 2){
 			skipped++;
 			continue;
 		}
 
-		// SA resolves the record by an exact name hit against VehicleNames. A
-		// name that is not in the table is a data error, not a different format:
-		// the archive carries the SA table, so there is nothing to translate.
-		int32 id = mod_HandlingManager.FindExactWord(tokens[0], &VehicleNames[0][0],
-			VEHICLE_HANDLING_NAME_LEN, NUM_HANDLINGS);
-		if(id < 0){
+		int32 id = mod_HandlingManager.GetHandlingId(tokens[0]);
+		if(id < 0 && !allowDynamicNames){
 			REVC_LOG_WARNING("handling.cfg line %u: unknown vehicle name %s", lineNumber, tokens[0]);
 			skipped++;
 			continue;
 		}
 
-		bool ok;
+		bool ok = false;
 		switch(recordKind){
-		case '!':
-			ok = ParseBikeHandlingData(mod_HandlingManager.GetBikeHandlingPointer(id), tokens, count);
-			if(ok)
-				mod_HandlingManager.ConvertBikeDataToGameUnits(mod_HandlingManager.GetBikeHandlingPointer(id));
+		case '!': {
+			tBikeHandlingData tmp;
+			if(id >= 0)
+				tmp = *mod_HandlingManager.GetBikeHandlingPointer(id);
+			else
+				memset(&tmp, 0, sizeof(tmp));
+			ok = ParseBikeHandlingData(&tmp, tokens, count);
+			if(ok){
+				if(id < 0)
+					id = mod_HandlingManager.EnsureDynamicHandlingId(tokens[0]);
+				tBikeHandlingData *dst = id >= 0 ? mod_HandlingManager.AllocateBikeHandling((uint32)id) : nil;
+				if(!dst){
+					REVC_LOG_WARNING("handling.cfg line %u: bike handling capacity exceeded at %s", lineNumber, tokens[0]);
+					ok = false;
+				}else{
+					tmp.m_nVehicleId = id;
+					*dst = tmp;
+					mod_HandlingManager.ConvertBikeDataToGameUnits(dst);
+				}
+			}
 			break;
-		case '$':
-			ok = ParseFlyingHandlingData(mod_HandlingManager.GetFlyingPointer(id), tokens, count);
+		}
+		case '$': {
+			tFlyingHandlingData tmp;
+			if(id >= 0)
+				tmp = *mod_HandlingManager.GetFlyingPointer(id);
+			else
+				memset(&tmp, 0, sizeof(tmp));
+			ok = ParseFlyingHandlingData(&tmp, tokens, count);
+			if(ok){
+				if(id < 0)
+					id = mod_HandlingManager.EnsureDynamicHandlingId(tokens[0]);
+				tFlyingHandlingData *dst = id >= 0 ? mod_HandlingManager.AllocateFlyingHandling((uint32)id) : nil;
+				if(!dst){
+					REVC_LOG_WARNING("handling.cfg line %u: flying handling capacity exceeded at %s", lineNumber, tokens[0]);
+					ok = false;
+				}else{
+					tmp.m_nVehicleId = id;
+					*dst = tmp;
+				}
+			}
 			break;
-		case '%':
-			ok = ParseBoatHandlingData(mod_HandlingManager.GetBoatPointer(id), tokens, count);
+		}
+		case '%': {
+			tBoatHandlingData tmp;
+			if(id >= 0)
+				tmp = *mod_HandlingManager.GetBoatPointer(id);
+			else
+				memset(&tmp, 0, sizeof(tmp));
+			ok = ParseBoatHandlingData(&tmp, tokens, count);
+			if(ok){
+				if(id < 0)
+					id = mod_HandlingManager.EnsureDynamicHandlingId(tokens[0]);
+				tBoatHandlingData *dst = id >= 0 ? mod_HandlingManager.AllocateBoatHandling((uint32)id) : nil;
+				if(!dst){
+					REVC_LOG_WARNING("handling.cfg line %u: boat handling capacity exceeded at %s", lineNumber, tokens[0]);
+					ok = false;
+				}else{
+					tmp.m_nVehicleId = id;
+					*dst = tmp;
+				}
+			}
 			break;
-		default:
-			ok = ParseHandlingData(mod_HandlingManager.GetVehiclePointer(id), tokens, count);
-			if(ok)
-				mod_HandlingManager.ConvertDataToGameUnits(mod_HandlingManager.GetVehiclePointer(id));
+		}
+		default: {
+			tHandlingData tmp;
+			if(id >= 0)
+				tmp = *mod_HandlingManager.GetVehiclePointer(id);
+			else
+				memset(&tmp, 0, sizeof(tmp));
+			ok = ParseHandlingData(&tmp, tokens, count, allowDynamicNames);
+			if(ok){
+				if(id < 0)
+					id = mod_HandlingManager.EnsureDynamicHandlingId(tokens[0]);
+				if(id < 0){
+					REVC_LOG_WARNING("handling.cfg line %u: handling capacity (%d) exceeded at %s",
+						lineNumber, (int)MAX_HANDLINGS, tokens[0]);
+					ok = false;
+				}else{
+					tHandlingData *dst = mod_HandlingManager.GetVehiclePointer((uint32)id);
+					tmp.m_nVehicleId = id;
+					*dst = tmp;
+					mod_HandlingManager.ConvertDataToGameUnits(dst);
+				}
+			}
 			break;
+		}
 		}
 
 		if(!ok){
@@ -451,6 +610,12 @@ ParseHandlingFile(const uint8 *data, uint32 size)
 	return parsed;
 }
 
+uint32
+ParseHandlingFile(const uint8 *data, uint32 size)
+{
+	return ParseHandlingFileEx(data, size, false);
+}
+
 void
 cHandlingDataMgr::LoadHandlingData(void)
 {
@@ -459,28 +624,27 @@ cHandlingDataMgr::LoadHandlingData(void)
 	// The handling table ships inside the game's own data archive, in the SA
 	// column layout. That archive table is the one the game runs on; the loose
 	// file read below is only the fallback for builds without the archive.
-	ssize_t size = 0;
+	const uint8 *srcData = nil;
+	uint32 srcSize = 0;
 #ifdef CUSTOM_MODELS
-	{
-		std::vector<uint8> archived;
-		if(CCustomModels::ReadCommonDataFile("data/handling.cfg", archived) &&
-		   archived.size() <= sizeof(fileData)){
-			memcpy(fileData, archived.data(), archived.size());
-			size = (ssize_t)archived.size();
-		}
+	std::vector<uint8> archived;
+	if(CCustomModels::ReadCommonDataFile("data/handling.cfg", archived) && !archived.empty()){
+		srcData = archived.data();
+		srcSize = (uint32)archived.size();
 	}
 #endif
-	if(size <= 0){
+	if(srcData == nil){
 		CFileMgr::SetDir("DATA");
-		size = CFileMgr::LoadFile("HANDLING.CFG", fileData, sizeof(fileData), "rb");
+		ssize_t size = CFileMgr::LoadFile("HANDLING.CFG", fileData, sizeof(fileData), "rb");
 		CFileMgr::SetDir("");
-	}
-
-	if(size <= 0){
-		// No silent fall back to a different data set: without handling the
-		// vehicle simulation has nothing to work with, so this is fatal.
-		REVC_LOG_ERROR("HANDLING.CFG is missing or unreadable (%d bytes)", (int)size);
-		return;
+		if(size <= 0){
+			// No silent fall back to a different data set: without handling the
+			// vehicle simulation has nothing to work with, so this is fatal.
+			REVC_LOG_ERROR("HANDLING.CFG is missing or unreadable (%d bytes)", (int)size);
+			return;
+		}
+		srcData = fileData;
+		srcSize = (uint32)size;
 	}
 
 	// The vehicle animation groups start from SA's stock table; `^` lines in
@@ -488,15 +652,18 @@ cHandlingDataMgr::LoadHandlingData(void)
 	// handling.cfg names none, and an all-zero table sends every car-door
 	// animation to the default ped group and zeroes every door timing.
 	CVehicleAnimGroupData::InitialiseDefaults();
-	ParseHandlingFile(fileData, (uint32)size);
+	ResetDynamicHandlings();
+	ParseHandlingFileEx(srcData, srcSize, true);
 }
 
 int32
 cHandlingDataMgr::FindExactWord(const char *word, const char *names, uint32 entrySize, uint32 numEntries)
 {
+	if(word == nil)
+		return -1;
 	for(uint32 i = 0; i < numEntries; i++){
 		const char *entry = names + entrySize * i;
-		if(strncmp(word, entry, strlen(entry)) == 0)
+		if(strcasecmp(word, entry) == 0)
 			return (int32)i;
 	}
 	return -1;
@@ -505,36 +672,129 @@ cHandlingDataMgr::FindExactWord(const char *word, const char *names, uint32 entr
 int32
 cHandlingDataMgr::GetHandlingId(const char *name)
 {
-	return FindExactWord(name, &VehicleNames[0][0], VEHICLE_HANDLING_NAME_LEN, NUM_HANDLINGS);
+	return FindExactWord(name, &m_aHandlingNames[0][0], HANDLING_NAME_BUF_LEN, (uint32)m_nNumHandlings);
+}
+
+int32
+cHandlingDataMgr::EnsureDynamicHandlingId(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return -1;
+	int32 existing = GetHandlingId(name);
+	if(existing >= 0)
+		return existing;
+	if(m_nNumHandlings >= MAX_HANDLINGS)
+		return -1;
+	int32 id = m_nNumHandlings++;
+	strncpy(m_aHandlingNames[id], name, HANDLING_NAME_BUF_LEN - 1);
+	m_aHandlingNames[id][HANDLING_NAME_BUF_LEN - 1] = '\0';
+	HandlingData[id].m_nVehicleId = id;
+	return id;
+}
+
+tBikeHandlingData *
+cHandlingDataMgr::AllocateBikeHandling(uint32 handlingId)
+{
+	if(handlingId >= (uint32)m_nNumHandlings)
+		return nil;
+	if(m_aBikeIndices[handlingId] >= 0 && m_aBikeIndices[handlingId] < m_nNumBikeHandlings)
+		return &BikeHandlingData[m_aBikeIndices[handlingId]];
+	if(m_nNumBikeHandlings >= MAX_BIKE_HANDLINGS)
+		return nil;
+	int32 slot = m_nNumBikeHandlings++;
+	m_aBikeIndices[handlingId] = (int8)slot;
+	return &BikeHandlingData[slot];
+}
+
+tFlyingHandlingData *
+cHandlingDataMgr::AllocateFlyingHandling(uint32 handlingId)
+{
+	if(handlingId >= (uint32)m_nNumHandlings)
+		return nil;
+	if(m_aFlyingIndices[handlingId] >= 0 && m_aFlyingIndices[handlingId] < m_nNumFlyingHandlings)
+		return &FlyingHandlingData[m_aFlyingIndices[handlingId]];
+	if(m_nNumFlyingHandlings >= MAX_FLYING_HANDLINGS)
+		return nil;
+	int32 slot = m_nNumFlyingHandlings++;
+	m_aFlyingIndices[handlingId] = (int8)slot;
+	return &FlyingHandlingData[slot];
+}
+
+tBoatHandlingData *
+cHandlingDataMgr::AllocateBoatHandling(uint32 handlingId)
+{
+	if(handlingId >= (uint32)m_nNumHandlings)
+		return nil;
+	if(m_aBoatIndices[handlingId] >= 0 && m_aBoatIndices[handlingId] < m_nNumBoatHandlings)
+		return &BoatHandlingData[m_aBoatIndices[handlingId]];
+	if(m_nNumBoatHandlings >= MAX_BOAT_HANDLINGS)
+		return nil;
+	int32 slot = m_nNumBoatHandlings++;
+	m_aBoatIndices[handlingId] = (int8)slot;
+	return &BoatHandlingData[slot];
+}
+
+bool
+cHandlingDataMgr::AddCraneHandling(const char *name, const float *params, int32 numParams)
+{
+	if(name == nil || name[0] == '\0' || params == nil || numParams <= 0 || numParams > 28)
+		return false;
+	int32 slot = -1;
+	for(int32 i = 0; i < m_nNumCraneHandlings; i++){
+		if(strcasecmp(CraneHandlingData[i].m_szName, name) == 0){
+			slot = i;
+			break;
+		}
+	}
+	if(slot < 0){
+		if(m_nNumCraneHandlings >= MAX_CRANE_HANDLINGS)
+			return false;
+		slot = m_nNumCraneHandlings++;
+	}
+	tCraneHandlingData &c = CraneHandlingData[slot];
+	memset(&c, 0, sizeof(c));
+	strncpy(c.m_szName, name, sizeof(c.m_szName) - 1);
+	c.m_szName[sizeof(c.m_szName) - 1] = '\0';
+	c.m_nId = slot;
+	c.m_nNumParams = numParams;
+	for(int32 i = 0; i < numParams; i++)
+		c.m_afParams[i] = params[i];
+	return true;
 }
 
 tHandlingData *
 cHandlingDataMgr::GetVehiclePointer(uint32 handlingId)
 {
-	return &HandlingData[handlingId < NUM_HANDLINGS ? handlingId : 0];
+	return &HandlingData[handlingId < (uint32)m_nNumHandlings ? handlingId : 0];
 }
 
 tBikeHandlingData *
 cHandlingDataMgr::GetBikeHandlingPointer(uint32 handlingId)
 {
-	if(handlingId >= HANDLING_BIKE && handlingId < HANDLING_BIKE + NUM_BIKE_HANDLINGS)
-		return &BikeHandlingData[handlingId - HANDLING_BIKE];
+	if(handlingId < (uint32)m_nNumHandlings &&
+	   m_aBikeIndices[handlingId] >= 0 &&
+	   m_aBikeIndices[handlingId] < m_nNumBikeHandlings)
+		return &BikeHandlingData[m_aBikeIndices[handlingId]];
 	return &BikeHandlingData[0];
 }
 
 tFlyingHandlingData *
 cHandlingDataMgr::GetFlyingPointer(uint32 handlingId)
 {
-	if(handlingId >= HANDLING_SEAPLANE && handlingId < HANDLING_SEAPLANE + NUM_FLYING_HANDLINGS)
-		return &FlyingHandlingData[handlingId - HANDLING_SEAPLANE];
+	if(handlingId < (uint32)m_nNumHandlings &&
+	   m_aFlyingIndices[handlingId] >= 0 &&
+	   m_aFlyingIndices[handlingId] < m_nNumFlyingHandlings)
+		return &FlyingHandlingData[m_aFlyingIndices[handlingId]];
 	return &FlyingHandlingData[0];
 }
 
 tBoatHandlingData *
 cHandlingDataMgr::GetBoatPointer(uint32 handlingId)
 {
-	if(handlingId >= HANDLING_PREDATOR && handlingId < HANDLING_PREDATOR + NUM_BOAT_HANDLINGS)
-		return &BoatHandlingData[handlingId - HANDLING_PREDATOR];
+	if(handlingId < (uint32)m_nNumHandlings &&
+	   m_aBoatIndices[handlingId] >= 0 &&
+	   m_aBoatIndices[handlingId] < m_nNumBoatHandlings)
+		return &BoatHandlingData[m_aBoatIndices[handlingId]];
 	return &BoatHandlingData[0];
 }
 // File units -> game units. This is where the SA engine model is established:
@@ -585,7 +845,7 @@ cHandlingDataMgr::ConvertDataToGameUnits(tHandlingData *h)
 		t->m_fMaxFlatVelocity = maxVelocity;
 		// AI traffic never drives at the player's overspeed allowance
 		t->m_fMaxCruiseVelocity = maxVelocity;
-		if(h->m_nVehicleId >= HANDLING_BIKE && h->m_nVehicleId <= HANDLING_FREEWAY){
+		if((h->m_nVehicleId >= HANDLING_BIKE && h->m_nVehicleId <= HANDLING_FREEWAY) || h->m_bIsBike){
 			// two wheelers barely reverse
 			t->m_fMaxReverseVelocity = -0.05f;
 		}else{

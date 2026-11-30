@@ -7,6 +7,15 @@
 #include "tFlyingHandlingData.h"
 #include "tVehicleType.h"
 
+enum {
+	MAX_HANDLINGS = 600,
+	MAX_BIKE_HANDLINGS = 50,
+	MAX_FLYING_HANDLINGS = 50,
+	MAX_BOAT_HANDLINGS = 50,
+	MAX_CRANE_HANDLINGS = 16,
+	HANDLING_NAME_BUF_LEN = 32,
+};
+
 // Owns every handling record the game has. One instance, mod_HandlingManager,
 // is created by CGame::Initialise(); models store only a handling id
 // (CVehicleModelInfo::m_handlingId) and resolve it here.
@@ -19,16 +28,34 @@ public:
 	float field_C;
 	float field_10;
 
-	tHandlingData HandlingData[NUM_HANDLINGS];
-	tBikeHandlingData BikeHandlingData[NUM_BIKE_HANDLINGS];
-	tFlyingHandlingData FlyingHandlingData[NUM_FLYING_HANDLINGS];
-	tBoatHandlingData BoatHandlingData[NUM_BOAT_HANDLINGS];
+	tHandlingData HandlingData[MAX_HANDLINGS];
+	tBikeHandlingData BikeHandlingData[MAX_BIKE_HANDLINGS];
+	tFlyingHandlingData FlyingHandlingData[MAX_FLYING_HANDLINGS];
+	tBoatHandlingData BoatHandlingData[MAX_BOAT_HANDLINGS];
+
+	char m_aHandlingNames[MAX_HANDLINGS][HANDLING_NAME_BUF_LEN];
+	int32 m_nNumHandlings;
+	int8 m_aBikeIndices[MAX_HANDLINGS];
+	int8 m_aFlyingIndices[MAX_HANDLINGS];
+	int8 m_aBoatIndices[MAX_HANDLINGS];
+	int32 m_nNumBikeHandlings;
+	int32 m_nNumFlyingHandlings;
+	int32 m_nNumBoatHandlings;
+	tCraneHandlingData CraneHandlingData[MAX_CRANE_HANDLINGS];
+	int32 m_nNumCraneHandlings;
 
 	cHandlingDataMgr(void);
 
 	void Initialise(void);
 	void LoadHandlingData(void);
+	void ResetDynamicHandlings(void);
 	int32 FindExactWord(const char *word, const char *names, uint32 entrySize, uint32 numEntries);
+	int32 EnsureDynamicHandlingId(const char *name);
+	tBikeHandlingData *AllocateBikeHandling(uint32 handlingId);
+	tFlyingHandlingData *AllocateFlyingHandling(uint32 handlingId);
+	tBoatHandlingData *AllocateBoatHandling(uint32 handlingId);
+	bool AddCraneHandling(const char *name, const float *params, int32 numParams);
+	int32 GetNumHandlings(void) const { return m_nNumHandlings; }
 	void ConvertDataToWorldUnits(tHandlingData *handling);
 	void ConvertDataToGameUnits(tHandlingData *handling);
 	void ConvertBikeDataToWorldUnits(tBikeHandlingData *handling);

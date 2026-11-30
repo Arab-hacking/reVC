@@ -16,7 +16,7 @@
 #include "PathFind.h"
 #include "Collision.h"
 
-#define FEET_OFFSET	1.04f
+#define FEET_OFFSET	(CPedModelInfo::FeetOffsetStorage())
 #define CHECK_NEARBY_THINGS_MAX_DIST	15.0f
 #define ENTER_CAR_MAX_DIST	30.0f
 #define CAN_SEE_ENTITY_ANGLE_THRESHOLD	DEGTORAD(60.0f)

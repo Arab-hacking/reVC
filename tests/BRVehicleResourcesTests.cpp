@@ -16,6 +16,11 @@ int main(int argc, char **argv)
     assert(out.size() == 3 && out[0].stockParts.size() == 2);
     assert(out[1].stockParts.empty() && out[2].model == 3501351);
     assert(Parse("1 551 0 boot 100 null\n1 551 0 boot 100 null\n", out) && out.size() == 1);
+    const char *dupText = "1 551 0 boot 100 null ; semicolon comment\n1 551 1 boot 101 null\n2 552 0 bonnet 102 null\n";
+    size_t skipped = 0;
+    assert(!ParseUpgrades(reinterpret_cast<const uint8_t*>(dupText), std::strlen(dupText), out, false));
+    assert(ParseUpgrades(reinterpret_cast<const uint8_t*>(dupText), std::strlen(dupText), out, true, &skipped));
+    assert(out.size() == 2 && out[0].id == 1 && out[0].model == 100 && out[1].id == 2 && skipped == 1);
     const char *bad[] = {"", "0 551 43 boot 100 null", "-1 551 0 boot 100 null",
         "0 551 0 ../boot 100 null", "0 551 0 boot 2147483648 null",
         "0 551 0 boot 100 null\n0 551 1 boot 101 null", "0 551 0 boot", "0 551 0 boot 1x null"};

@@ -1534,3 +1534,67 @@ static const char* aNevadaPlaneAnimations[] = { // 0x8A9EC8
     "NEVADA_getout",
     "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""
 };
+
+static const char* aManAnimations[] = {
+    "WALK_civi", "run_civi", "sprint_panic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aShuffleAnimations[] = {
+    "WALK_shuffle", "run_civi", "sprint_panic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aOldmanAnimations[] = {
+    "walk_old", "run_old", "sprint_panic", "idlestance_old", "roadcross_old", "walk_start"
+};
+static const char* aGang1Animations[] = {
+    "WALK_gang1", "RUN_gang1", "sprint_panic", "IDLE_gang1", "roadcross_gang", "walk_start"
+};
+static const char* aGang2Animations[] = {
+    "WALK_gang2", "RUN_gang1", "sprint_panic", "IDLE_gang1", "roadcross_gang", "walk_start"
+};
+static const char* aOldfatmanAnimations[] = {
+    "walk_fatold", "run_fatold", "woman_runpanic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aFatmanAnimations[] = {
+    "walk_fat", "run_fat", "woman_runpanic", "idlestance_fat", "roadcross", "walk_start"
+};
+static const char* aJoggerAnimations[] = {
+    "JOG_maleA", "run_civi", "sprint_panic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aDrunkmanAnimations[] = {
+    "WALK_drunk", "run_civi", "sprint_panic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aBlindmanAnimations[] = {
+    "Walk_Wuzi", "run_Wuzi", "sprint_Wuzi", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aSwatAnimations[] = {
+    "WALK_civi", "SWAT_run", "sprint_panic", "idle_stance", "roadcross", "walk_start"
+};
+static const char* aWomanAnimations[] = {
+    "WOMAN_walknorm", "WOMAN_run", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aShoppingAnimations[] = {
+    "WOMAN_walkshop", "WOMAN_run", "WOMAN_run", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aBusywomanAnimations[] = {
+    "WOMAN_walkbusy", "WOMAN_runbusy", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aSexywomanAnimations[] = {
+    "WOMAN_walksexy", "WOMAN_runsexy", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aProAnimations[] = {
+    "WOMAN_walkpro", "WOMAN_runsexy", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aOldwomanAnimations[] = {
+    "WOMAN_walkold", "WOMAN_run", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aFatwomanAnimations[] = {
+    "walk_fat", "WOMAN_run", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aJogwomanAnimations[] = {
+    "JOG_femaleA", "WOMAN_run", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aOldfatwomanAnimations[] = {
+    "WOMAN_walkfatold", "WOMAN_runfatold", "WOMAN_runpanic", "WOMAN_idlestance", "roadcross_female", "walk_start"
+};
+static const char* aSkateAnimations[] = {
+    "skate_run", "skate_sprint", "skate_sprint", "skate_idle", "skate_idle", "skate_idle"
+};

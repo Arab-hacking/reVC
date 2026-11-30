@@ -97,7 +97,8 @@ int main(int argc, char **)
 	WriteFileBytes("custom/zip/common.bpc", MakeZip({
 		{ "data/config.dat", Bytes("CDIMAGE mesh/world.bpc\n") },
 		{ "data/texdb.dat", Bytes("TEXDB textures/roads\n") },
-		{ "data/carmods.dat", Bytes("79 420 9 chassis_dummy 1807 exhaust_stock exhaust\n"
+		{ "data/carmods.dat", Bytes("79 420 9 chassis_dummy 1807 exhaust_stock exhaust ; comment\n"
+		                           "79 420 9 chassis_dummy 9999 ignored_duplicate\n"
 		                           "90, 551, 6, boot, 3501351, null\n") }
 	}, true));
 	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
@@ -128,6 +129,9 @@ int main(int argc, char **)
 	CCustomModels::GetVehicleUpgrades(420, upgrades);
 	Check(upgrades.size() == 1 && upgrades[0].id == 79 && upgrades[0].stockParts.size() == 2,
 		"vehicle-specific sparse upgrade lookup preserves multiple stock names");
+	brvehicle::Upgrade spec;
+	Check(CCustomModels::GetVehicleUpgradeSpec(420, 1807, spec) && spec.model == 1807 && spec.slot == 9 &&
+		spec.dummy == "chassis_dummy", "GetVehicleUpgradeSpec returns first upgrade definition when duplicate IDs exist");
 	CCustomModels::GetVehicleUpgrades(551, upgrades);
 	Check(upgrades.size() == 1 && upgrades[0].model == 3501351 && upgrades[0].stockParts.empty(),
 		"large external BR IDs retained in metadata without truncation");

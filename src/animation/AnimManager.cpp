@@ -42,7 +42,7 @@ void CAnimManager::Initialise()
 	memcpy(ms_aAnimAssocDefinitions, ms_aAnimAssocDefinitionsStatic, sizeof(ms_aAnimAssocDefinitionsStatic));
 	ms_numAnimations = 0;
 	ms_numAnimBlocks = 0;
-	ms_numAnimAssocDefinitions = 118; // ANIM_TOTAL_GROUPS aka NUM_ANIM_ASSOC_GROUPS
+	ms_numAnimAssocDefinitions = NUM_ANIM_ASSOC_GROUPS;
 	ms_AnimCache.Init(50);
 	ReadAnimAssociationDefinitions();
 	RegisterAnimBlock("ped");
@@ -361,6 +361,19 @@ void CAnimManager::CreateAnimAssocGroups()
 		group.m_GroupID = (AssocGroupId)i;
 		group.m_IdOffset = def->AnimDescr->AnimId;
 		group.CreateAssociations(def->BlockName, clump, def->AnimNames, def->NumAnims);
+		if (i >= ANIM_GROUP_MAN && i <= ANIM_GROUP_SKATE && clump &&
+		    GetAssocGroups()[ANIM_GROUP_DEFAULT].m_Anims) {
+			for (uint32 j = 0; j < group.m_NumAnims && j < def->NumAnims; j++) {
+				if (group.m_Anims[j].m_BlendHier == nil) {
+					CAnimBlendStaticAssociation *fallback =
+						GetAssocGroups()[ANIM_GROUP_DEFAULT].GetAnimation(def->AnimDescr[j].AnimId);
+					if (fallback && fallback->m_BlendHier) {
+						group.m_Anims[j].Init(clump, fallback->m_BlendHier);
+						group.m_Anims[j].m_AnimId = (int16)(group.m_IdOffset + j);
+					}
+				}
+			}
+		}
 		for (uint32 j = 0; j < group.m_NumAnims; j++)
 			if (CAnimBlendStaticAssociation *assoc = group.GetAnimation(def->AnimDescr[j].AnimId))
 				assoc->m_Flags |= def->AnimDescr[j].Flags;

@@ -132,6 +132,19 @@ struct tHandlingData
 	eVehicleLightsSize m_nRearLights;
 	uint8 m_nAnimGroup;
 
+	// Optional Black Russia trailing columns (tokens 36..38).
+	float m_fBrField36;
+	uint8 m_nBrField37;
+	float m_fBrField38;
+
+};
+
+struct tCraneHandlingData
+{
+	char m_szName[32];
+	int32 m_nId;
+	int32 m_nNumParams;
+	float m_afParams[28];
 };
 
 #endif // __GTA_THANDLINGDATA_H__

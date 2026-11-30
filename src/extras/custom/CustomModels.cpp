@@ -146,6 +146,9 @@ static bool audioIndexRead;
 static std::vector<brvehicle::Upgrade> vehicleUpgrades;
 static bool vehicleUpgradesRead;
 static std::map<RwObject*, int32> vehicleUpgradeInstances;
+static int32 (*sourceModelResolver)(int32);
+static std::map<uint64, size_t> resolvedUpgradeByVehicleAndPart;
+static std::map<int32, size_t> resolvedUpgradeByPart;
 
 static commoncatalog::Catalog commonZipConfig;
 // Keep a source for every IMG collision entry, even with repeated filenames.
@@ -4398,7 +4401,6 @@ CCustomModels::ForEachWorldFile(bool ide, WorldFileCallback callback, void *cont
 		callback(pathKey.c_str(), bytes.data(), bytes.size(), context);
 	};
 
-#ifdef ANDROID
 	if(ide && !commonZipConfig.ide.empty()) {
 		std::vector<std::string> ordered;
 		std::set<std::string> emitted;
@@ -4432,11 +4434,9 @@ CCustomModels::ForEachWorldFile(bool ide, WorldFileCallback callback, void *cont
 			return;
 		}
 	}
-#endif
 
 	std::set<std::string> active;
 	const bool selected = !ide && ReadActiveIpls(active);
-#ifdef ANDROID
 	if(!ide && selected && !commonZipConfig.ipl.empty()) {
 		std::set<std::string> emitted;
 		for(size_t i = 0; i < commonZipConfig.ipl.size(); i++) {
@@ -4453,7 +4453,6 @@ CCustomModels::ForEachWorldFile(bool ide, WorldFileCallback callback, void *cont
 		}
 		return;
 	}
-#endif
 	for(std::map<std::string, CustomSource>::const_iterator it = world.begin();
 	    it != world.end(); ++it) {
 		if(selected && !active.count(it->first)) continue;
@@ -5655,6 +5654,47 @@ CCustomModels::FindAudioSample(const char *pakName, const char *samplePath, uint
 	return false;
 }
 
+static int32
+ResolveBrVehicleSlot(int32 rawVehicle)
+{
+	if(sourceModelResolver){
+		int32 mapped = sourceModelResolver(rawVehicle);
+		if(mapped >= 0 && mapped < MODELINFOSIZE){
+			CBaseModelInfo *base = CModelInfo::GetModelInfo(mapped);
+			if(base && base->GetModelType() == MITYPE_VEHICLE)
+				return mapped;
+			return -1;
+		}
+	}
+	if(rawVehicle >= 0 && rawVehicle < MODELINFOSIZE){
+		CBaseModelInfo *base = CModelInfo::GetModelInfo(rawVehicle);
+		if(base && base->GetModelType() == MITYPE_VEHICLE)
+			return rawVehicle;
+	}
+	return -1;
+}
+
+static int32
+ResolveBrPartSlot(int32 rawPart, bool strictMapped)
+{
+	if(sourceModelResolver){
+		int32 mapped = sourceModelResolver(rawPart);
+		if(mapped >= 0 && mapped < MODELINFOSIZE)
+			return mapped;
+		if(strictMapped)
+			return -1;
+	}
+	if(rawPart >= 0 && rawPart < MODELINFOSIZE)
+		return rawPart;
+	return -1;
+}
+
+void
+CCustomModels::SetSourceModelResolver(int32 (*resolver)(int32))
+{
+	sourceModelResolver = resolver;
+}
+
 bool
 CCustomModels::LoadVehicleUpgrades(void)
 {
@@ -5662,12 +5702,16 @@ CCustomModels::LoadVehicleUpgrades(void)
 	std::vector<brvehicle::Upgrade> parsed;
 	vehicleUpgradesRead = true;
 	if(!ReadDataFile("data/carmods.dat", bytes)) return false;
-	if(!brvehicle::ParseUpgrades(bytes.data(), bytes.size(), parsed)){
+	size_t duplicatesSkipped = 0;
+	if(!brvehicle::ParseUpgrades(bytes.data(), bytes.size(), parsed, true, &duplicatesSkipped)){
 		CUSTOM_LOG("BR carmods.dat: invalid table; previous definitions retained\n");
 		return false;
 	}
 	vehicleUpgrades.swap(parsed);
-	CUSTOM_LOG("BR carmods.dat: loaded %u component definitions\n", (unsigned)vehicleUpgrades.size());
+	resolvedUpgradeByVehicleAndPart.clear();
+	resolvedUpgradeByPart.clear();
+	CUSTOM_LOG("BR carmods.dat: loaded %u component definitions (%u duplicate ids skipped)\n",
+		(unsigned)vehicleUpgrades.size(), (unsigned)duplicatesSkipped);
 	return true;
 }
 
@@ -5676,8 +5720,59 @@ CCustomModels::GetVehicleUpgrades(int32 vehicle, std::vector<brvehicle::Upgrade>
 {
 	if(!vehicleUpgradesRead) LoadVehicleUpgrades();
 	out.clear();
-	for(size_t i = 0; i < vehicleUpgrades.size(); ++i)
-		if(vehicleUpgrades[i].vehicle == vehicle) out.push_back(vehicleUpgrades[i]);
+	for(size_t i = 0; i < vehicleUpgrades.size(); ++i){
+		const brvehicle::Upgrade &u = vehicleUpgrades[i];
+		int32 resolvedVeh = ResolveBrVehicleSlot(u.vehicle);
+		if(u.vehicle != vehicle && (resolvedVeh < 0 || resolvedVeh != vehicle))
+			continue;
+		brvehicle::Upgrade copy = u;
+		bool strictMapped = (sourceModelResolver != nil && sourceModelResolver(u.vehicle) >= 0);
+		if(resolvedVeh >= 0)
+			copy.vehicle = resolvedVeh;
+		int32 resolvedPart = ResolveBrPartSlot(u.model, strictMapped);
+		if(resolvedPart >= 0)
+			copy.model = resolvedPart;
+		out.push_back(copy);
+	}
+}
+
+bool
+CCustomModels::GetVehicleUpgradeSpec(int32 vehicleModel, int32 upgradeModel, brvehicle::Upgrade &out)
+{
+	if(vehicleModel >= 0){
+		uint64 key = ((uint64)(uint32)vehicleModel << 32) | (uint32)upgradeModel;
+		std::map<uint64, size_t>::const_iterator it = resolvedUpgradeByVehicleAndPart.find(key);
+		if(it != resolvedUpgradeByVehicleAndPart.end() && it->second < vehicleUpgrades.size()){
+			out = vehicleUpgrades[it->second];
+			out.vehicle = vehicleModel;
+			out.model = upgradeModel;
+			return true;
+		}
+	}
+	std::map<int32, size_t>::const_iterator it2 = resolvedUpgradeByPart.find(upgradeModel);
+	if(it2 != resolvedUpgradeByPart.end() && it2->second < vehicleUpgrades.size()){
+		out = vehicleUpgrades[it2->second];
+		if(vehicleModel >= 0)
+			out.vehicle = vehicleModel;
+		out.model = upgradeModel;
+		return true;
+	}
+	for(size_t i = 0; i < vehicleUpgrades.size(); ++i){
+		if(vehicleModel >= 0 && vehicleUpgrades[i].vehicle == vehicleModel &&
+		   vehicleUpgrades[i].model == upgradeModel){
+			out = vehicleUpgrades[i];
+			return true;
+		}
+	}
+	for(size_t i = 0; i < vehicleUpgrades.size(); ++i){
+		if(vehicleUpgrades[i].model == upgradeModel){
+			out = vehicleUpgrades[i];
+			if(vehicleModel >= 0)
+				out.vehicle = vehicleModel;
+			return true;
+		}
+	}
+	return false;
 }
 
 static CBaseModelInfo *
@@ -5729,6 +5824,8 @@ CCustomModels::ClearVehicleUpgrades(void)
 	while(!vehicleUpgradeInstances.empty())
 		ReleaseVehicleUpgradeInstance(vehicleUpgradeInstances.begin()->first);
 	vehicleUpgrades.clear();
+	resolvedUpgradeByVehicleAndPart.clear();
+	resolvedUpgradeByPart.clear();
 	vehicleUpgradesRead = false;
 }
 
@@ -5757,52 +5854,73 @@ CCustomModels::ReleaseVehicleUpgradeInstance(RwObject *object)
 	vehicleUpgradeInstances.erase(it);
 }
 
-// Fills CVehicleModelInfo::m_anUpgrades from the archive's carmods.dat.
-//
-// The BR table's `slot` column is the eVehicleUpgradePosn a part belongs to and
-// `model` is the part's own model id, which is exactly what the SA table stores
-// per vehicle. A part the game's own DATA\CARMODS.DAT already put in that slot
-// is left alone - the game's table wins - so an archive can add cars and rims
-// without silently repainting the stock catalogue.
+// Fills CVehicleModelInfo::m_anUpgrades from the archive's carmods.dat and
+// builds the (vehicleSlot, partSlot) -> BR spec index so CVehicle::AddUpgrade
+// knows the exact dummy node, 0..17 slot, and stock meshes to hide.
 void
 CCustomModels::ApplyVehicleUpgradesToModels(void)
 {
 	if(!vehicleUpgradesRead && !LoadVehicleUpgrades())
 		return;
 
+	resolvedUpgradeByVehicleAndPart.clear();
+	resolvedUpgradeByPart.clear();
+
+	enum { BR_NUM_VEHICLE_UPGRADE_SLOTS = 18 };
 	int32 applied = 0, skipped = 0;
 	for(size_t i = 0; i < vehicleUpgrades.size(); i++){
 		const brvehicle::Upgrade &u = vehicleUpgrades[i];
-		if(u.vehicle < 0 || u.vehicle >= MODELINFOSIZE)
+		int32 vehSlot = ResolveBrVehicleSlot(u.vehicle);
+		bool strictMapped = (sourceModelResolver != nil && sourceModelResolver(u.vehicle) >= 0);
+		int32 partSlot = ResolveBrPartSlot(u.model, strictMapped);
+		if(vehSlot < 0 || partSlot < 0){
+			skipped++;
 			continue;
-		if(u.model < 0 || u.model >= MODELINFOSIZE)
-			continue;
+		}
 
-		CBaseModelInfo *base = CModelInfo::GetModelInfo(u.vehicle);
-		if(base == nil || base->GetModelType() != MITYPE_VEHICLE)
+		CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(vehSlot);
+		CBaseModelInfo *part = CModelInfo::GetModelInfo(partSlot);
+		if(part == nil || (part->GetModelType() != MITYPE_SIMPLE && part->GetModelType() != MITYPE_CLUMP)){
+			skipped++;
 			continue;
-		CVehicleModelInfo *mi = (CVehicleModelInfo*)base;
-
-		// The dummy column is the part's name, so the part's own model info is
-		// classified the same way the SA reader classifies the names it reads.
-		CBaseModelInfo *part = CModelInfo::GetModelInfo(u.model);
-		if(part && !u.dummy.empty())
+		}
+		part->SetupVehicleUpgradeFlags(part->GetModelName());
+		if(part->m_nVehicleMod == VEHICLE_MOD_NONE && !u.dummy.empty())
 			part->SetupVehicleUpgradeFlags(u.dummy.c_str());
 
-		if(u.slot < 0 || u.slot >= NUM_VEHICLE_UPGRADE_SLOTS){
+		if(u.slot < 0 || u.slot >= BR_NUM_VEHICLE_UPGRADE_SLOTS){
 			skipped++;
 			continue;
 		}
-		if(mi->m_anUpgrades[u.slot] != -1){
-			skipped++;
-			continue;
+
+		uint64 pairKey = ((uint64)(uint32)vehSlot << 32) | (uint32)partSlot;
+		if(resolvedUpgradeByVehicleAndPart.find(pairKey) == resolvedUpgradeByVehicleAndPart.end())
+			resolvedUpgradeByVehicleAndPart[pairKey] = i;
+		if(resolvedUpgradeByPart.find(partSlot) == resolvedUpgradeByPart.end())
+			resolvedUpgradeByPart[partSlot] = i;
+
+		bool alreadyListed = false;
+		int32 freeIdx = -1;
+		for(int32 k = 0; k < NUM_MODEL_UPGRADES; k++){
+			if(mi->m_anUpgrades[k] == (int16)partSlot){
+				alreadyListed = true;
+				break;
+			}
+			if(freeIdx < 0 && mi->m_anUpgrades[k] == -1)
+				freeIdx = k;
 		}
-		mi->m_anUpgrades[u.slot] = (int16)u.model;
-		if(mi->m_nNumUpgrades < NUM_VEHICLE_UPGRADE_SLOTS + 2)
-			mi->m_nNumUpgrades = NUM_VEHICLE_UPGRADE_SLOTS + 2;
-		applied++;
+		if(!alreadyListed && freeIdx >= 0){
+			mi->m_anUpgrades[freeIdx] = (int16)partSlot;
+			if(mi->m_nNumUpgrades < (uint8)(freeIdx + 1))
+				mi->m_nNumUpgrades = (uint8)(freeIdx + 1);
+			applied++;
+		}else if(alreadyListed){
+			applied++;
+		}else{
+			skipped++;
+		}
 	}
-	CUSTOM_LOG("BR carmods.dat: %d upgrade slots applied to models, %d skipped\n",
+	CUSTOM_LOG("BR carmods.dat: %d upgrade bindings applied to models, %d skipped\n",
 		applied, skipped);
 }
 

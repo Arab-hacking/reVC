@@ -87,7 +87,9 @@ struct PlacementHash {
 
 struct Stats {
     size_t records, rejected, overlong;
-    Stats() : records(0), rejected(0), overlong(0) {}
+    bool hasFeetOffset;
+    float feetOffset;
+    Stats() : records(0), rejected(0), overlong(0), hasFeetOffset(false), feetOffset(1.04f) {}
 };
 
 inline std::string Lower(const std::string &s)
@@ -278,18 +280,20 @@ inline bool ParseModel(const std::vector<std::string> &t, Model &m)
 // Read only the common subset; voice IDs do not exist in the VC audio bank.
 inline bool ParsePed(const std::vector<std::string> &t, Model &m)
 {
-    if(t.size() < 11 || t.size() > 14 || !Int(t[0], m.id) || m.id < 0) return false;
+    if(t.size() < 10 || t.size() > 14 || !Int(t[0], m.id) || m.id < 0) return false;
     m.name = ModelName(t[1]);
     m.txd = ModelName(t[2]);
     m.subtype = t[3];
     m.pedStats = t[4];
     m.animGroup = t[5];
     m.anim = t[8];
+    m.radio2 = -1;
     if(!Name(m.name, MAX_IDE_MODEL_NAME_LEN) || !Name(m.txd, MAX_IDE_TXD_NAME_LEN) || !Name(m.subtype, 24) ||
        !Name(m.pedStats, 31) || !Name(m.animGroup, 31) || !Name(m.anim, 63) ||
        !Hex(t[6], m.driveMask) || !UInt(t[7], m.flags) ||
-       !Int(t[9], m.radio1) || m.radio1 < -1 || m.radio1 > 255 ||
-       !Int(t[10], m.radio2) || m.radio2 < -1 || m.radio2 > 255)
+       !Int(t[9], m.radio1) || m.radio1 < -1 || m.radio1 > 255)
+        return false;
+    if(t.size() > 10 && (!Int(t[10], m.radio2) || m.radio2 < -1 || m.radio2 > 255))
         return false;
     return true;
 }
@@ -404,6 +408,26 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
         if(comment != std::string::npos) line.resize(comment);
         std::vector<std::string> t = Tokens(line);
         if(t.empty()) continue;
+        // SA/BR peds.ide supports inline FEET_OFFSET = <float> metadata directives
+        // (including compact FEET_OFFSET=1.04 without spaces).
+        if(ide && section == "peds" && Lower(t[0]).compare(0, 11, "feet_offset") == 0) {
+            std::string first = Lower(t[0]);
+            std::string valStr;
+            if(first.size() > 11 && first[11] == '=')
+                valStr = t[0].substr(12);
+            else if(t.size() >= 3 && t[1] == "=")
+                valStr = t[2];
+            else if(t.size() >= 2 && t[1][0] == '=')
+                valStr = t[1].size() > 1 ? t[1].substr(1) : (t.size() >= 3 ? t[2] : std::string());
+            else if(t.size() >= 2)
+                valStr = t[1];
+            float f = 0.0f;
+            if(Float(valStr, f) && f > 0.0f && f < 5.0f) {
+                stats.feetOffset = f;
+                stats.hasFeetOffset = true;
+            }
+            continue;
+        }
         if(t.size() == 1) {
             std::string keyword = Lower(t[0]);
             if(keyword == "end") section.clear();
@@ -415,9 +439,6 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
         }
         if(ide && (section == "objs" || section == "tobj" || section == "anim" ||
                    section == "cars" || section == "peds" || section == "weap")) {
-            // SA/BR peds.ide supports inline FEET_OFFSET = <float> metadata directives.
-            if(section == "peds" && Lower(t[0]).compare(0, 11, "feet_offset") == 0)
-                continue;
             Model m;
             m.kind = section == "tobj" ? Model::TIME_OBJECT :
                      section == "anim" ? Model::ANIM_OBJECT :

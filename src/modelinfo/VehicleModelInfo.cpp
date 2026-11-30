@@ -2658,27 +2658,32 @@ ParseVehicleUpgrades(char *data)
 	int32 numWheels = 0;
 	int32 numLinks = 0;
 
-	char *cursor = data;
-	while(*cursor != '\0'){
-		char *line = cursor;
-		while(*cursor != '\0' && *cursor != '\n')
-			cursor++;
-		if(*cursor == '\n'){
-			*cursor = '\0';
-			cursor++;
-		}
-		// The normalisation CFileLoader::LoadLine applies, with its
-		// 255-character line cap: commas and control characters become
-		// spaces and leading whitespace is skipped.
-		if(strlen(line) > 255)
-			line[255] = '\0';
-		for(int i = 0; line[i] != '\0'; i++)
-			if(line[i] < ' ' || line[i] == ',')
-				line[i] = ' ';
-		while(*line <= ' ' && *line != '\0')
-			line++;
-		if(line[0] == '\0')
-			continue;
+		char *cursor = data;
+		while(*cursor != '\0'){
+			char *line = cursor;
+			while(*cursor != '\0' && *cursor != '\n')
+				cursor++;
+			if(*cursor == '\n'){
+				*cursor = '\0';
+				cursor++;
+			}
+			// Strip UTF-8 BOM, inline comments (# or ;), and commas/control chars.
+			while((uint8)line[0] == 0xEF && (uint8)line[1] == 0xBB && (uint8)line[2] == 0xBF)
+				line += 3;
+			if(strlen(line) > 1023)
+				line[1023] = '\0';
+			for(int i = 0; line[i] != '\0'; i++){
+				if(line[i] == '#' || line[i] == ';'){
+					line[i] = '\0';
+					break;
+				}
+				if((uint8)line[i] < ' ' || line[i] == ',')
+					line[i] = ' ';
+			}
+			while(*line != '\0' && (uint8)*line <= ' ')
+				line++;
+			if(line[0] == '\0')
+				continue;
 
 		if(section == CAR_MODS_NONE){
 			if(strncmp(line, "link", 4) == 0)

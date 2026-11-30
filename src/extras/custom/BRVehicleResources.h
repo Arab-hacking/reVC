@@ -51,8 +51,10 @@ inline bool Name(const std::string &s)
 }
 // Actual supplied table: optional stock names, multiple stock names, commas,
 // UTF-8 BOM and sparse IDs. Do not assume exactly six columns or dense IDs.
-inline bool ParseUpgrades(const uint8_t *data, size_t size, std::vector<Upgrade> &out)
+inline bool ParseUpgrades(const uint8_t *data, size_t size, std::vector<Upgrade> &out,
+                          bool allowDuplicateIds = false, size_t *duplicatesSkipped = nullptr)
 {
+    if(duplicatesSkipped) *duplicatesSkipped = 0;
     out.clear();
     if(!data || !size || size > 1024*1024 || std::memchr(data, 0, size)) return false;
     size_t pos = size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF ? 3 : 0;
@@ -65,6 +67,8 @@ inline bool ParseUpgrades(const uint8_t *data, size_t size, std::vector<Upgrade>
         std::string line(reinterpret_cast<const char*>(data+pos), end-pos);
         pos = end + (end < size);
         size_t comment = line.find('#');
+        if(comment != std::string::npos) line.resize(comment);
+        comment = line.find(';');
         if(comment != std::string::npos) line.resize(comment);
         for(char &c : line) if(c == ',') c = ' ';
         std::istringstream stream(line);
@@ -90,8 +94,11 @@ inline bool ParseUpgrades(const uint8_t *data, size_t size, std::vector<Upgrade>
             const Upgrade &previous = parsed[old->second];
             if(previous.vehicle != u.vehicle || previous.slot != u.slot ||
                previous.model != u.model || previous.dummy != u.dummy ||
-               previous.stockParts != u.stockParts) return false;
-            continue; // exact duplicates in the shipped table are harmless
+               previous.stockParts != u.stockParts){
+                if(!allowDuplicateIds) return false;
+            }
+            if(duplicatesSkipped) ++(*duplicatesSkipped);
+            continue; // duplicates in the shipped table: keep first
         }
         ids[u.id] = parsed.size();
         parsed.push_back(u);

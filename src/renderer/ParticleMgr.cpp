@@ -93,27 +93,43 @@ void cParticleSystemMgr::LoadParticleData()
 		}
 
 		// Files checked out on Windows carry CRLF, and the terminator check
-		// below is an exact compare, so the CR has to go before it.
-		while ( lineLength > 0 && (lineStart[lineLength - 1] == '\r' || lineStart[lineLength - 1] == ' ') )
+		// below is an exact compare, so trailing blanks/CR go before it.
+		while ( lineLength > 0 && (lineStart[lineLength - 1] == '\r' || lineStart[lineLength - 1] == ' ' || lineStart[lineLength - 1] == '\t') )
 			lineLength--;
 
 		strncpy(line, lineStart, lineLength);
-		
 		line[lineLength] = '\0';
-		
-		if ( !strcmp(line, ";the end") )
+
+		char *p = line;
+		for(;;){
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if((uint8)p[0] == 0xEF && (uint8)p[1] == 0xBB && (uint8)p[2] == 0xBF){
+				p += 3;
+				continue;
+			}
 			break;
-		
-		if ( *line != ';' )
+		}
+		if ( *p == '\0' || *p == '#' ) {
+			lineStart = lineEnd < end ? lineEnd + 1 : end;
+			continue;
+		}
+
+		if ( !strcmp(p, ";the end") )
+			break;
+
+		if ( *p != ';' )
 		{
 			int32 param = CFG_PARAM_FIRST;
 
 			strcpy(delims, " \t");
-			
-			char *value = strtok(line, delims);
-			
-			ASSERT(value != nil);
-			
+
+			char *value = strtok(p, delims);
+			if ( value == nil ) {
+				lineStart = lineEnd < end ? lineEnd + 1 : end;
+				continue;
+			}
+
 			do
 			{	
 				// A line that does not start with a particle name has nothing
@@ -297,15 +313,33 @@ void cParticleSystemMgr::LoadParticleData()
 					case CFG_PARAM_FLAGS:
 						entry->Flags = atoi(value);
 						break;
+
+					case CFG_PARAM_BR_FIELD_41:
+						entry->m_nBrField41 = (uint8)atoi(value);
+						break;
+
+					case CFG_PARAM_BR_FIELD_42:
+						entry->m_nBrField42 = (uint8)atoi(value);
+						break;
+
+					case CFG_PARAM_BR_FIELD_43:
+						entry->m_nBrField43 = (uint8)atoi(value);
+						break;
+
+					case CFG_PARAM_BR_FIELD_44:
+						entry->m_nBrField44 = atoi(value);
+						break;
+
+					case CFG_PARAM_BR_FIELD_45:
+						entry->m_nBrField45 = atoi(value);
+						break;
 				}
-				
+
 				value = strtok(nil, delims);
-
 				param++;
-
 				if ( param > CFG_PARAM_LAST )
-					param = CFG_PARAM_FIRST;
-		
+					break;
+
 			} while ( value != nil );
 		}
 		

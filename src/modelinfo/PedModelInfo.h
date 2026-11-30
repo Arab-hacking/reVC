@@ -44,6 +44,9 @@ public:
 	// CPedModelInfo::NoteSlot and reset on a restart.
 	static int32 ms_lastPedSlot;
 	static void NoteSlot(int32 slot) { if(slot >= ms_lastPedSlot) ms_lastPedSlot = slot + 1; }
+	static float &FeetOffsetStorage(void) { static float s_feetOffset = 1.04f; return s_feetOffset; }
+	static float GetFeetOffset(void) { return FeetOffsetStorage(); }
+	static void SetFeetOffset(float offset) { if(offset > 0.0f && offset < 5.0f) FeetOffsetStorage() = offset; }
 
 	CPedModelInfo(void) : CClumpModelInfo(MITYPE_PED)
 	{

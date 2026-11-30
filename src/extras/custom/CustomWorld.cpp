@@ -61,8 +61,10 @@ bool ideLoaded = false, collisionLoaded = false;
 
 struct IdeContext : customworld::ModelIndex {
     unsigned files, parsed, bad, overlong;
+    bool hasFeetOffset;
+    float feetOffset;
     std::unordered_set<std::string> lodIdeNames;
-    IdeContext() : files(0), parsed(0), bad(0), overlong(0) {}
+    IdeContext() : files(0), parsed(0), bad(0), overlong(0), hasFeetOffset(false), feetOffset(1.04f) {}
 };
 
 void ReadIde(const char *path, const unsigned char *data, size_t size, void *user)
@@ -92,6 +94,10 @@ void ReadIde(const char *path, const unsigned char *data, size_t size, void *use
     ctx.parsed += (unsigned)stats.records;
     ctx.bad += (unsigned)stats.rejected;
     ctx.overlong += (unsigned)stats.overlong;
+    if(stats.hasFeetOffset) {
+        ctx.hasFeetOffset = true;
+        ctx.feetOffset = stats.feetOffset;
+    }
     if(stats.rejected || stats.overlong)
         CUSTOM_LOG("BR IDE %s: %u accepted, %u invalid, %u long line(s)\n",
             path, (unsigned)stats.records, (unsigned)stats.rejected, (unsigned)stats.overlong);
@@ -411,7 +417,11 @@ int VehicleClass(const std::string &s)
 eVehicleType VehicleType(const std::string &s)
 {
     const std::string type = customworld::Lower(s);
-    if(type == "car") return VEHICLE_TYPE_AUTOMOBILE;
+    if(type == "car" || type == "van") return VEHICLE_TYPE_AUTOMOBILE;
+    if(type == "truck") {
+        CUSTOM_LOG("BR IDE: vehicle subtype 'truck' mapped to van/automobile\n");
+        return VEHICLE_TYPE_AUTOMOBILE;
+    }
     if(type == "mtruck" || type == "monstertruck") return VEHICLE_TYPE_MTRUCK;
     if(type == "quad") return VEHICLE_TYPE_QUAD;
     if(type == "bike") return VEHICLE_TYPE_BIKE;
@@ -426,7 +436,7 @@ eVehicleType VehicleType(const std::string &s)
 
 bool HandlingMatches(eVehicleType type, int id)
 {
-    if(id < 0 || id >= NUM_HANDLINGS) return false;
+    if(id < 0 || id >= mod_HandlingManager.GetNumHandlings()) return false;
     const tHandlingData *h = mod_HandlingManager.GetVehiclePointer((uint32)id);
 
     // The class of a vehicle comes from its handling line, the same rule the
@@ -445,6 +455,11 @@ bool HandlingMatches(eVehicleType type, int id)
         else handlingType = VEHICLE_TYPE_AUTOMOBILE;
         break;
     }
+    if(id >= NUM_HANDLINGS && handlingType == VEHICLE_TYPE_AUTOMOBILE &&
+       (type == VEHICLE_TYPE_MTRUCK || type == VEHICLE_TYPE_QUAD || type == VEHICLE_TYPE_TRAILER))
+        handlingType = type;
+    if(id >= NUM_HANDLINGS && handlingType == VEHICLE_TYPE_BIKE && type == VEHICLE_TYPE_BMX)
+        handlingType = VEHICLE_TYPE_BMX;
     return handlingType == type;
 }
 
@@ -577,10 +592,15 @@ void CCustomWorld::LoadIde(void)
     ideLoaded = true;
     modelSlots.clear();
     nameSlots.clear();
+    CCustomModels::SetSourceModelResolver(&CCustomWorld::ResolveSourceModelId);
     if(!CCustomModels::HasWorldFiles()) return;
     brSlots.assign(MODELINFOSIZE, false);
     IdeContext ctx;
     CCustomModels::ForEachWorldFile(true, ReadIde, &ctx);
+    if(ctx.hasFeetOffset) {
+        CPedModelInfo::SetFeetOffset(ctx.feetOffset);
+        CUSTOM_LOG("BR IDE: applied FEET_OFFSET = %.3f\n", ctx.feetOffset);
+    }
     int next = FIRST_BR_SLOT;
     unsigned installed = 0, full = 0, paired = 0;
     std::vector<const customworld::Model *> ordered;
@@ -1194,8 +1214,16 @@ bool CCustomWorld::ResolveRestartPosition(const CVector &refPos, CVector &inOutR
     return false;
 }
 
+int CCustomWorld::ResolveSourceModelId(int sourceId)
+{
+    std::map<int, int>::const_iterator it = modelSlots.find(sourceId);
+    return it != modelSlots.end() ? it->second : -1;
+}
+
 void CCustomWorld::Shutdown(void)
 {
+    CCustomModels::SetSourceModelResolver(nil);
+    CPedModelInfo::SetFeetOffset(1.04f);
     modelSlots.clear();
     nameSlots.clear();
     lodChainByNearSlot.clear();

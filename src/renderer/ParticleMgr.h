@@ -64,12 +64,15 @@ struct tParticleSystemData
 	
 	CVector2D     m_vecTextureStretch;
 	float         m_fWindFactor;
+	uint8         m_nBrField41;
+	uint8         m_nBrField42;
+	uint8         m_nBrField43;
+	int32         m_nBrField44;
+	int32         m_nBrField45;
 
 	RwRaster      **m_ppRaster;
 	CParticle     *m_pParticles;
 };
-
-VALIDATE_SIZE(tParticleSystemData, 0x94);
 
 class cParticleSystemMgr
 {
@@ -118,10 +121,15 @@ class cParticleSystemMgr
 		
 		CFG_PARAM_PARTICLE_CREATE_RANGE,
 		CFG_PARAM_FLAGS,
+		CFG_PARAM_BR_FIELD_41,
+		CFG_PARAM_BR_FIELD_42,
+		CFG_PARAM_BR_FIELD_43,
+		CFG_PARAM_BR_FIELD_44,
+		CFG_PARAM_BR_FIELD_45,
 
 		MAX_CFG_PARAMS,
 		CFG_PARAM_FIRST = CFG_PARAM_PARTICLE_TYPE_NAME,
-		CFG_PARAM_LAST = CFG_PARAM_FLAGS
+		CFG_PARAM_LAST = CFG_PARAM_BR_FIELD_45
 	};
 
 public:
@@ -133,8 +141,6 @@ public:
 	void LoadParticleData();
 	void RangeCheck(tParticleSystemData *pData) { }
 };
-
-VALIDATE_SIZE(cParticleSystemMgr, 0x2FFC);
 
 extern cParticleSystemMgr mod_ParticleSystemManager;
 

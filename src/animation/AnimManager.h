@@ -9,7 +9,7 @@
 struct IFPSectionHeader;
 
 #define MAX_ANIM_BLOCK_NAME 16
-#define NUM_ANIM_ASSOC_GROUPS 118
+#define NUM_ANIM_ASSOC_GROUPS 139
 #define NUM_ANIM_BLOCKS 180
 #define NUM_ANIMATIONS 2500
 

@@ -667,6 +667,10 @@ void CParticle::Initialise()
 			case PARTICLE_BEASTIE:
 				entry->m_ppRaster = &gpBeastieRaster;
 				break;
+
+			default:
+				entry->m_ppRaster = &gpCloudRaster4;
+				break;
 		}
 	}
 

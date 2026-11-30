@@ -5,6 +5,9 @@
 #include "cHandlingDataMgr.h"
 #include "Timer.h"
 #include "FileMgr.h"
+#ifdef CUSTOM_MODELS
+#include "CustomModels.h"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -15,6 +18,7 @@
 
 // The parser is fed through the same entry point the game uses.
 uint32 ParseHandlingFile(const uint8 *data, uint32 size);
+uint32 ParseHandlingFileEx(const uint8 *data, uint32 size, bool allowDynamicNames);
 
 // --- engine stubs --------------------------------------------------------
 // The parser is linked without the rest of the engine, so the two services it
@@ -35,6 +39,9 @@ bool CFileMgr::ReadLine(int, char *, int) { return false; }
 int CFileMgr::CloseFile(int) { return 0; }
 int CFileMgr::GetErrorReadWrite(int) { return 0; }
 void CFileMgr::ChangeDir(const char *) {}
+#ifdef CUSTOM_MODELS
+bool CCustomModels::ReadCommonDataFile(const char *, std::vector<uint8> &) { return false; }
+#endif
 ssize_t CFileMgr::LoadFile(const char *file, uint8 *buf, int maxlen, const char *)
 {
 	if(gHandlingFileMissing || !gHandlingFile.size())
@@ -273,6 +280,59 @@ static void TestUnknownNameRejected(void)
 		"out of range gear count is rejected");
 }
 
+static void TestBlackRussiaHandlingExtensions(void)
+{
+	mod_HandlingManager.Initialise();
+
+	// BOM + dynamic vehicle beyond 210 + >14-char model name + 39 columns (fields 36..38) +
+	// bike/flying/boat beyond SA caps + crane '&' record + exact-word lookup check.
+	const std::string cfg =
+		"\xEF\xBB\xBF" +
+		VehicleLine("MONSTER_A", (std::string(kVehicleBody) + "\t1.25\t7\t2.5").c_str()) +
+		VehicleLine("BR_S63_COUPE_LONGNAME", (std::string(kVehicleBody) + "\t0.95\t3\t1.75").c_str()) +
+		VehicleLine("BR_DUCATI", kVehicleBody) +
+		"! BR_DUCATI\t0.5\t0.2\t0.1\t0.3\t35.0\t0.8\t0.9\t0.3\t0.4\t30.0\t1.2\t1.1\t0.5\t1.0\t0.8\n" +
+		VehicleLine("BR_JET", kVehicleBody) +
+		"$ BR_JET\t1.0\t0.5\t0.002\t0.1\t0.01\t0.01\t0.001\t0.01\t0.1\t0.1\t0.1\t0.5\t0.8\t1.0\t0.2\t0.5\t0.5\t0.9\t0.9\t0.9\t0.1\n" +
+		VehicleLine("BR_YACHT", kVehicleBody) +
+		"% BR_YACHT\t0.9\t0.9\t0.9\t0.1\t0.1\t0.1\t0.05\t0.05\t0.05\t0.01\t0.01\t0.01\t1.0\t5.0\n" +
+		"& PORT_CRANE\t1.5\t2.0\t3.0\t0.4\t0.5\t0.6\t0.7\n" +
+		";the end\n";
+
+	const uint32 parsed = ParseHandlingFileEx(
+		reinterpret_cast<const uint8 *>(cfg.data()), (uint32)cfg.size(), true);
+	Check(parsed == 9, "ParseHandlingFileEx returns parsed record count (4 cars + bike + air + boat + crane)");
+	Check(mod_HandlingManager.GetNumHandlings() == 214, "GetNumHandlings reflects 4 dynamic entries (210..213)");
+
+	// Exact-word match must not match MONSTER inside MONSTER_A.
+	Check(mod_HandlingManager.GetHandlingId("MONSTER") == (int32)HANDLING_MONSTER,
+		"MONSTER resolves to base SA slot");
+	int32 s63Id = mod_HandlingManager.GetHandlingId("BR_S63_COUPE_LONGNAME");
+	Check(s63Id == 210, "BR_S63_COUPE_LONGNAME allocated at slot 210");
+	tHandlingData *s63 = mod_HandlingManager.GetVehiclePointer((uint32)s63Id);
+	Check(std::fabs(s63->m_fBrField36 - 0.95f) < 1e-4f, "field 36 parsed");
+	Check(s63->m_nBrField37 == 3, "field 37 parsed");
+	Check(std::fabs(s63->m_fBrField38 - 1.75f) < 1e-4f, "field 38 parsed");
+
+	int32 bikeId = mod_HandlingManager.GetHandlingId("BR_DUCATI");
+	int32 jetId = mod_HandlingManager.GetHandlingId("BR_JET");
+	int32 boatId = mod_HandlingManager.GetHandlingId("BR_YACHT");
+	Check(mod_HandlingManager.GetBikeHandlingPointer((uint32)bikeId) != nil, "dynamic bike pointer allocated");
+	Check(mod_HandlingManager.GetFlyingPointer((uint32)jetId) != nil, "dynamic flying pointer allocated");
+	Check(mod_HandlingManager.GetBoatPointer((uint32)boatId) != nil, "dynamic boat pointer allocated");
+
+	// Crane '&' data must be retained without crashing or failing ParseHandlingFileEx.
+	Check(mod_HandlingManager.m_nNumCraneHandlings == 1, "one crane handling parsed");
+	const tCraneHandlingData &crane = mod_HandlingManager.CraneHandlingData[0];
+	Check(std::strcmp(crane.m_szName, "PORT_CRANE") == 0 && crane.m_nNumParams == 7 &&
+	      std::fabs(crane.m_afParams[0] - 1.5f) < 1e-4f &&
+	      std::fabs(crane.m_afParams[6] - 0.7f) < 1e-4f, "crane fields preserved");
+
+	tHandlingData *monsterA = mod_HandlingManager.GetVehiclePointer(HANDLING_MONSTER_A);
+	Check(std::fabs(monsterA->m_fBrField36 - 1.25f) < 1e-4f && monsterA->m_nBrField37 == 7 &&
+	      std::fabs(monsterA->m_fBrField38 - 2.5f) < 1e-4f, "MONSTER_A 39-col BR fields preserved");
+}
+
 int main(void)
 {
 	TestVehicleRecord();
@@ -283,6 +343,7 @@ int main(void)
 	TestNameLookup();
 	TestPointerBounds();
 	TestUnknownNameRejected();
+	TestBlackRussiaHandlingExtensions();
 	std::puts("cHandlingDataMgrTests: ALL PASSED");
 	return 0;
 }
