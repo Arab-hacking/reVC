@@ -13,6 +13,7 @@
 #include "MBlur.h"
 #include "GL3Atmosphere.h"
 #include "postfx.h"
+#include <cstring>
 
 RwRaster *CPostFX::pFrontBuffer;
 RwRaster *CPostFX::pBackBuffer;
@@ -38,6 +39,9 @@ int32 u_blurcolor;
 int32 u_blurTexel;
 int32 u_contrastAdd;
 int32 u_contrastMult;
+int32 contrastAdd;
+int32 contrastMult;
+bool useArchiveContrast = false;
 rw::gl3::Shader *colourFilterVC;
 rw::gl3::Shader *contrast;
 #endif
@@ -50,6 +54,8 @@ CPostFX::InitOnce(void)
 	u_blurTexel = rw::gl3::registerUniform("u_blurTexel");
 	u_contrastAdd = rw::gl3::registerUniform("u_contrastAdd");
 	u_contrastMult = rw::gl3::registerUniform("u_contrastMult");
+	contrastAdd = rw::gl3::registerUniform("contrastAdd");
+	contrastMult = rw::gl3::registerUniform("contrastMult");
 #endif
 }
 
@@ -170,14 +176,24 @@ CPostFX::Open(RwCamera *cam)
 	assert(colourFilterVC);
 	}
 
-	{
+	useArchiveContrast = shaderDecl &&
+		std::strncmp(shaderDecl, "#version 300 es", sizeof("#version 300 es") - 1) == 0;
+	if(useArchiveContrast){
+#include "shaders/obj/postfx_revc_vert.inc"
+#include "shaders/obj/postfx_contrast_frag.inc"
+		const char *vs[] = { postfx_revc_vert_src, nil };
+		const char *fs[] = { postfx_contrast_frag_src, nil };
+		contrast = Shader::create(vs, fs);
+	}
+	if(!contrast){
+		useArchiveContrast = false;
 #include "shaders/obj/im2d_vert.inc"
 #include "shaders/obj/contrast_frag.inc"
-	const char *vs[] = { shaderDecl, header_vert_src, im2d_vert_src, nil };
-	const char *fs[] = { shaderDecl, header_frag_src, contrast_frag_src, nil };
-	contrast = Shader::create(vs, fs);
-	assert(contrast);
+		const char *vs[] = { shaderDecl, header_vert_src, im2d_vert_src, nil };
+		const char *fs[] = { shaderDecl, header_frag_src, contrast_frag_src, nil };
+		contrast = Shader::create(vs, fs);
 	}
+	assert(contrast);
 
 #endif
 }
@@ -212,6 +228,7 @@ CPostFX::Close(void)
 		contrast->destroy();
 		contrast = nil;
 	}
+	useArchiveContrast = false;
 #endif
 }
 
@@ -292,8 +309,13 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 #ifdef RW_OPENGL
 		rw::gl3::im2dOverrideShader = contrast;
 		contrast->use();
-		glUniform3fv(contrast->uniformLocations[u_contrastMult], 1, mult);
-		glUniform3fv(contrast->uniformLocations[u_contrastAdd], 1, add);
+		if(useArchiveContrast){
+			glUniform3fv(contrast->uniformLocations[contrastMult], 1, mult);
+			glUniform3fv(contrast->uniformLocations[contrastAdd], 1, add);
+		}else{
+			glUniform3fv(contrast->uniformLocations[u_contrastMult], 1, mult);
+			glUniform3fv(contrast->uniformLocations[u_contrastAdd], 1, add);
+		}
 #endif
 	}else{
 		float f = Intensity;

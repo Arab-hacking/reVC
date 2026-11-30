@@ -1,0 +1,266 @@
+// Все строки-фрагменты, которые генератор VS 0x156e358 дописывает в шейдер (в порядке кода).
+// формат: адрес инструкции | адрес строки
+
+//==== insn 0x156e3d4 | str 0x450d8e
+precision highp float;
+precision highp int;
+
+//==== insn 0x156e404 | str 0x45447c
+#define ATTRIB_POS    0
+#define ATTRIB_NORMAL      1
+#define ATTRIB_COLOR       2
+#define ATTRIB_WEIGHTS     3
+#define ATTRIB_INDICES     4
+#define ATTRIB_TEXCOORDS0  5
+
+//==== insn 0x156e438 | str 0x4422a6
+#define ATTRIB_TEXCOORDS1    6
+
+//==== insn 0x156e46c | str 0x45859c
+VSIN(ATTRIB_POS)    vec4 in_pos;
+
+//==== insn 0x156e478 | str 0x43e474
+VSIN(ATTRIB_POS)    vec3 in_pos;
+
+//==== insn 0x156e4ac | str 0x450dbb
+VSIN(ATTRIB_NORMAL)       vec3 in_normal;
+VSIN(ATTRIB_COLOR)         vec4 in_color;
+VSIN(ATTRIB_WEIGHTS)       vec4 in_weights;
+VSIN(ATTRIB_INDICES)       vec4 in_indices;
+VSIN(ATTRIB_TEXCOORDS0)    vec2 in_tex0;
+
+//==== insn 0x156e4e0 | str 0x415276
+VSIN(ATTRIB_TEXCOORDS1)    vec2 in_tex1;
+
+//==== insn 0x156e514 | str 0x4585be
+uniform highp mat4 u_proj;
+uniform highp mat4 u_view;
+uniform highp mat4 u_world;
+uniform highp mat4 u_uvMatrix;
+uniform mediump vec4 u_materialAmbient;
+uniform mediump vec2 u_fogData;
+uniform mediump vec4 u_surfProps;    // amb, spec, diff, extra
+#define surfAmbient (u_surfProps.x)
+#define surfSpecular (u_surfProps.y)
+#define surfDiffuse (u_surfProps.z)
+
+//==== insn 0x156e558 | str 0x45c148
+uniform mediump vec4 u_clipPlane;
+
+//==== insn 0x156e58c | str 0x420718
+uniform highp vec3 u_eye;
+
+//==== insn 0x156e5d0 | str 0x43e496
+uniform highp vec3 u_sunDir;
+
+//==== insn 0x156e608 | str 0x450e91
+uniform mediump vec2 u_directionalLightOverride;
+
+//==== insn 0x156e648 | str 0x458724
+uniform float u_outlineThickness;
+
+//==== insn 0x156e67c | str 0x43a4b9
+VSOUT mediump vec4 v_color;
+
+//==== insn 0x156e6b4 | str 0x42b55e
+VSOUT mediump float v_fog;
+
+//==== insn 0x156e6fc | str 0x423d48
+VSOUT highp vec4 v_ndc;
+
+//==== insn 0x156e730 | str 0x4152a0
+VSOUT highp vec2 v_tex0;
+
+//==== insn 0x156e768 | str 0x474277
+VSOUT highp vec2 v_tex1;
+
+//==== insn 0x156e7a0 | str 0x454526
+VSOUT highp vec2 v_textureCoords;
+
+//==== insn 0x156e7d0 | str 0x423d61
+const float tiling = 0.25;
+
+//==== insn 0x156e810 | str 0x469256
+VSOUT highp vec3 v_worldPosition;
+
+//==== insn 0x156e854 | str 0x42f10e
+VSOUT highp vec3 v_worldNormal;
+
+//==== insn 0x156e894 | str 0x44d9b0
+VSOUT mediump float diffuse;
+
+//==== insn 0x156e8c8 | str 0x461539
+VSOUT highp vec3 v_eyePos;
+VSOUT highp vec3 v_eyeNormal;
+
+//==== insn 0x156e900 | str 0x44966f
+VSOUT highp vec2 v_tileUv;
+
+//==== insn 0x156e938 | str 0x47771f
+VSOUT highp vec2 v_snowTileUv;
+
+//==== insn 0x156e968 | str 0x454549
+uniform highp float u_snowCoverTileMult;
+
+//==== insn 0x156e998 | str 0x47773f
+void main(void) {
+
+//==== insn 0x156e9c8 | str 0x474291
+  highp vec4 Vertex = vec4(0.0, 0.0, 0.0, 0.0);
+  highp vec3 Normal = vec3(0.0, 0.0, 0.0);
+
+//==== insn 0x156ea00 | str 0x423df7
+  Vertex = u_world * vec4(in_pos, 1.0);
+
+//==== insn 0x156ea10 | str 0x432e84
+  Vertex = u_worldInstancing[gl_InstanceID] * vec4(in_pos, 1.0);
+
+//==== insn 0x156ea44 | str 0x477752
+  Normal = mat3(u_world) * in_normal;
+
+//==== insn 0x156ea74 | str 0x419079
+  vec4 ViewPos = u_view * Vertex;
+  gl_Position = u_proj * ViewPos;
+
+//==== insn 0x156ea80 | str 0x41ca74
+  Vertex.xyz = Vertex.xyz + Normal * u_outlineThickness;
+
+//==== insn 0x156ea8c | str 0x432cee
+uniform highp mat4 u_worldInstancing[40];
+
+//==== insn 0x156eabc | str 0x432d19
+uniform mediump vec4 u_materialAmbientInstancing[40];
+
+//==== insn 0x156eaf0 | str 0x43a478
+uniform highp mat4 u_projLight;
+uniform highp mat4 u_viewLight;
+
+//==== insn 0x156eb28 | str 0x4206f2
+uniform mediump float u_colorInterp;
+
+//==== insn 0x156eb64 | str 0x46591b
+uniform highp mat4 u_boneMatrices[32];
+
+//==== insn 0x156eb9c | str 0x43e4b4
+uniform highp vec4 u_xform;
+
+//==== insn 0x156ebd8 | str 0x4422c6
+VSOUT mediump float clipDistance;
+
+//==== insn 0x156ec10 | str 0x44964f
+VSOUT highp vec3 v_shadowProj;
+
+//==== insn 0x156ec4c | str 0x432d50
+  highp vec3 SkinVertex = vec3(0.0, 0.0, 0.0);
+  highp vec3 SkinNormal = vec3(0.0, 0.0, 0.0);
+for(int i = 0; i < 4; i++){
+		SkinVertex += (u_boneMatrices[int(in_indices[i])] * vec4(in_pos, 1.0)).xyz * in_weights[i];
+		SkinNormal += (mat3(u_boneMatrices[int(in_indices[i])]) * in_normal) * in_weights[i];
+	}
+
+//==== insn 0x156ec7c | str 0x470b43
+  Normal = mat3(u_world) * SkinNormal;
+
+//==== insn 0x156ecac | str 0x43a4d6
+  Vertex = u_world * vec4(SkinVertex, 1.0);
+
+//==== insn 0x156ecdc | str 0x419079
+  vec4 ViewPos = u_view * Vertex;
+  gl_Position = u_proj * ViewPos;
+
+//==== insn 0x156ece8 | str 0x42b57a
+  Vertex.xyz += Normal * u_outlineThickness;
+
+//==== insn 0x156ecf4 | str 0x423d7d
+  gl_Position = in_pos;
+  gl_Position.xy = gl_Position.xy * u_xform.xy + u_xform.zw;
+  gl_Position.xyz *= gl_Position.w;
+
+//==== insn 0x156ed00 | str 0x45c16b
+  vec3 ReflVector = Vertex.xyz - u_eye.xyz;
+  vec3 ReflPos = normalize(ReflVector);
+  ReflPos.xy = normalize(ReflPos.xy) * (ReflPos.z * 0.5 + 0.5);
+  gl_Position = vec4(ReflPos.xy, length(ReflVector) * 0.002, 1.0);
+
+//==== insn 0x156ed80 | str 0x44d9ce
+  v_worldPosition = Vertex.xyz;
+
+//==== insn 0x156edb8 | str 0x4422e9
+  v_worldNormal = normalize(Normal);
+
+//==== insn 0x156edf0 | str 0x4777ac
+  v_ndc = gl_Position;
+
+//==== insn 0x156ee28 | str 0x454573
+  v_textureCoords = vec2(in_pos.x / 2.0 + 0.5, in_pos.y / 2.0 + 0.5) * tiling;
+
+//==== insn 0x156ee68 | str 0x406301
+  diffuse = max(dot(normalize(Normal), normalize(-u_sunDir)), 0.0);
+
+//==== insn 0x156ee9c | str 0x4545c3
+  v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;
+  v_color = in_color;
+
+//==== insn 0x156eedc | str 0x406346
+  v_color = mix(in_weights, v_color, u_colorInterp);
+
+//==== insn 0x156ef10 | str 0x442348
+  v_eyeNormal = mat3(u_view) * Normal;
+
+//==== insn 0x156ef48 | str 0x40aa11
+  v_eyePos = (u_view * Vertex).xyz;
+
+//==== insn 0x156ef90 | str 0x46928e
+  v_color = vec4(normalize(Normal), 1.0);
+
+//==== insn 0x156ef9c | str 0x406279
+  v_tileUv = Vertex.xy / 5.0;
+
+//==== insn 0x156efd4 | str 0x477779
+  v_snowTileUv = Vertex.xy * u_snowCoverTileMult;
+
+//==== insn 0x156f010 | str 0x445ed3
+  clipDistance  = dot(Vertex, u_clipPlane);
+
+//==== insn 0x156f048 | str 0x44230f
+  vec4 shadowProj = u_projLight * u_viewLight * Vertex;
+
+//==== insn 0x156f080 | str 0x406298
+  mediump float bias = max(0.01 * pow(1.0 - dot(normalize(Normal), normalize(-u_sunDir)), 4.0), 0.0001);
+
+//==== insn 0x156f0b0 | str 0x44d9ef
+  shadowProj.z -= bias;
+
+//==== insn 0x156f0e0 | str 0x4742ed
+  shadowProj /= shadowProj.w;
+
+//==== insn 0x156f110 | str 0x44968b
+  v_shadowProj = shadowProj.xyz * 0.5 + 0.5;
+
+//==== insn 0x156f148 | str 0x469279
+  v_tex1 = in_tex1;
+
+//==== insn 0x156f180 | str 0x42f12f
+   v_fog = clamp((length(Vertex.xyz - u_eye.xyz) - u_fogData.x) * u_fogData.y, 0.0, 1.0);
+
+//==== insn 0x156f1bc | str 0x4692b9
+  v_color.rgb += u_materialAmbientInstancing[gl_InstanceID].rgb;
+  v_color.a *= u_materialAmbientInstancing[gl_InstanceID].a;
+
+//==== insn 0x156f1c8 | str 0x458747
+  v_color.rgb += u_materialAmbient.rgb;
+  v_color.a *= u_materialAmbient.a;
+
+//==== insn 0x156f20c | str 0x46d2f3
+  v_color = clamp(v_color, 0.0, 1.0);
+}
+
+//==== insn 0x156f218 | str 0x43a503
+  v_color.rgb += v_color.rgb * diffuse * mix(1.0, u_directionalLightOverride.y, u_directionalLightOverride.x);
+
+//==== insn 0x156f220 | str 0x442370
+  v_color.rgb += v_color.rgb * diffuse * u_directionalLightOverride.x * u_directionalLightOverride.y;
+
+//==== insn 0x156f22c | str 0x46d2f3
+  v_color = clamp(v_color, 0.0, 1.0);
+}

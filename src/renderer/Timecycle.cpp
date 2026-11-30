@@ -10,6 +10,9 @@
 #include "FileMgr.h"
 #include "Game.h"
 #include "Timecycle.h"
+#ifdef ANDROID
+#include "CustomTimecycle.h"
+#endif
 
 uint8 CTimeCycle::m_nAmbientRed[NUMHOURS][NUMWEATHERS];
 uint8 CTimeCycle::m_nAmbientGreen[NUMHOURS][NUMWEATHERS];
@@ -522,6 +525,17 @@ CTimeCycle::Update(void)
 	m_fCurrentDirectionalRed /= 255.0f;
 	m_fCurrentDirectionalGreen /= 255.0f;
 	m_fCurrentDirectionalBlue /= 255.0f;
+
+#if defined(ANDROID) && defined(RW_OPENGL)
+	// The Android colour-cycle matrix is uploaded alongside the GL3 environment
+	// uniforms; the mobile material shaders apply it after gamma conversion.
+	float colorGrade[12];
+	float fHour = CClock::GetHours() +
+		(CClock::GetMinutes() + CClock::GetSeconds()/60.0f) / 60.0f;
+	CCustomTimecycle::EvaluateColorGrade(fHour, CWeather::OldWeatherType,
+		CWeather::NewWeatherType, CWeather::InterpolationValue, colorGrade);
+	rw::setColorGradeMatrix(colorGrade);
+#endif
 
 	CShadows::CalcPedShadowValues(sunPos, 
 		&m_fShadowFrontX[m_CurrentStoredValue], &m_fShadowFrontY[m_CurrentStoredValue],

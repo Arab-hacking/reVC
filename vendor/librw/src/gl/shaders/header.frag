@@ -93,9 +93,18 @@ vec3 BR_TonemapAces(vec3 hdrLinear, float whitePoint, float gamma)
 	return pow(max(mapped, vec3(0.0)), vec3((1.0 / max(gamma, 0.1)) * u_localInvGamma.x));
 }
 
+vec3 BR_ApplyColorGradeMatrix(vec3 c)
+{
+	return clamp(vec3(
+		dot(c, u_colorGrade[0].rgb) + u_colorGrade[0].a,
+		dot(c, u_colorGrade[1].rgb) + u_colorGrade[1].a,
+		dot(c, u_colorGrade[2].rgb) + u_colorGrade[2].a), 0.0, 1.0);
+}
+
 vec3 BR_ApplyMobileColorGrade(vec3 c)
 {
-	return pow(clamp(c, 0.0, 1.0), vec3(u_localInvGamma.x));
+	vec3 gammaCorrected = pow(clamp(c, 0.0, 1.0), vec3(u_localInvGamma.x));
+	return BR_ApplyColorGradeMatrix(gammaCorrected);
 }
 
 float AtmosphereVisibility(vec3 worldPos, float oldVisibility)

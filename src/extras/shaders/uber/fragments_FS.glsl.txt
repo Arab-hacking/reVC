@@ -1,0 +1,547 @@
+// Все строки-фрагменты, которые генератор FS 0x156f304 дописывает в шейдер (в порядке кода).
+// формат: адрес инструкции | адрес строки
+
+//==== insn 0x156f380 | str 0x42f18a
+precision mediump float;
+precision mediump int;
+
+//==== insn 0x156f3b0 | str 0x420733
+uniform sampler2D tex0;
+
+//==== insn 0x156f3ec | str 0x454610
+uniform sampler2D tex1; 
+
+//==== insn 0x156f41c | str 0x4190be
+uniform mediump float u_emissiveSaturation; 
+
+//==== insn 0x156f44c | str 0x458794
+uniform mediump vec4 u_pbrModelEmissionColorAlpha; 
+
+//==== insn 0x156f47c | str 0x45c243
+uniform mediump float u_pbrModelEmissionStrength; 
+
+//==== insn 0x156f4ac | str 0x41caae
+uniform mediump float u_lightmapMulti; 
+
+//==== insn 0x156f4e0 | str 0x454610
+uniform sampler2D tex1; 
+
+//==== insn 0x156f510 | str 0x427be7
+uniform sampler2D tex2; 
+
+//==== insn 0x156f540 | str 0x402e21
+uniform sampler2D tex4; 
+
+//==== insn 0x156f570 | str 0x402e3b
+uniform sampler2D tex6; 
+
+//==== insn 0x156f5a0 | str 0x40aa36
+uniform sampler2D tex7; 
+
+//==== insn 0x156f5d0 | str 0x4190ec
+uniform highp vec4 u_terrainTileMult;
+
+//==== insn 0x156f600 | str 0x461573
+uniform mediump vec4 u_fogColor;
+out vec4 fragColor;
+
+//==== insn 0x156f630 | str 0x450ec3
+uniform mediump vec4 u_debugColor;
+
+//==== insn 0x156f670 | str 0x40aa50
+void DoThresholdAlphaTest(float a, float threshold)
+{
+    if(a < threshold)
+        discard;
+}
+
+//==== insn 0x156f6a0 | str 0x47430b
+void DoAlphaTest(float a)
+{
+    DoThresholdAlphaTest(a, 0.5);
+}
+
+//==== insn 0x156f6d4 | str 0x45c277
+uniform mediump float u_smoothAlphaThreshold;
+
+//==== insn 0x156f708 | str 0x420718
+uniform highp vec3 u_eye;
+
+//==== insn 0x156f738 | str 0x45462a
+uniform highp vec3 u_sunPos;
+
+//==== insn 0x156f768 | str 0x43e496
+uniform highp vec3 u_sunDir;
+
+//==== insn 0x156f7c0 | str 0x46935d
+FSIN highp vec4 v_ndc;
+
+//==== insn 0x156f7f8 | str 0x465943
+uniform sampler2D tex6;
+
+//==== insn 0x156f828 | str 0x42074c
+FSIN highp vec2 v_textureCoords;
+
+//==== insn 0x156f858 | str 0x4152d3
+const float waveStrength = 0.015;
+
+//==== insn 0x156f8a0 | str 0x44da08
+FSIN highp vec3 v_worldPosition;
+
+//==== insn 0x156f8e4 | str 0x419113
+FSIN highp vec3 v_worldNormal;
+
+//==== insn 0x156f938 | str 0x4152ba
+uniform sampler2D tex2;
+
+//==== insn 0x156f968 | str 0x4496b9
+uniform float u_envMapCoef;
+
+//==== insn 0x156f99c | str 0x469338
+uniform highp sampler2DShadow tex5;
+
+//==== insn 0x156f9d4 | str 0x40aab0
+uniform float u_moveFactor;
+
+//==== insn 0x156fa0c | str 0x43a573
+uniform sampler2D tex8;
+
+//==== insn 0x156fa44 | str 0x42f1bb
+uniform sampler2D tex4;
+
+//==== insn 0x156fa90 | str 0x469375
+FSIN mediump float clipDistance;
+
+//==== insn 0x156fac8 | str 0x42076e
+FSIN mediump float diffuse;
+
+//==== insn 0x156faf8 | str 0x450e91
+uniform mediump vec2 u_directionalLightOverride;
+
+//==== insn 0x156fb3c | str 0x4496d6
+FSIN highp vec3 v_shadowProj;
+
+//==== insn 0x156fb74 | str 0x419133
+uniform mediump vec3 u_skySunDir;
+
+//==== insn 0x156fba4 | str 0x432ec6
+uniform mediump vec3 u_skyColor;
+
+//==== insn 0x156fbd4 | str 0x42078b
+uniform mediump vec3 u_skyTopColor;
+
+//==== insn 0x156fc04 | str 0x470b6b
+uniform mediump vec3 u_skyUnderColor;
+
+//==== insn 0x156fc34 | str 0x432ee8
+uniform mediump vec3 u_sunColor;
+
+//==== insn 0x156fc64 | str 0x437186
+uniform mediump vec4 u_cloudsColor;
+
+//==== insn 0x156fc94 | str 0x4152f6
+uniform mediump vec4 u_cloudsTopColor;
+
+//==== insn 0x156fcc4 | str 0x4423d7
+uniform sampler2D tex1;
+
+//==== insn 0x156fcf8 | str 0x4371ab
+FSIN float v_fog;
+
+//==== insn 0x156fd30 | str 0x454648
+uniform mediump vec4 u_clipRectangleInner;
+
+//==== insn 0x156fd60 | str 0x42f1d4
+uniform mediump vec4 u_clipRectangleOuter;
+
+//==== insn 0x156fd9c | str 0x43e4d1
+uniform sampler2D tex3;
+
+//==== insn 0x156fdd4 | str 0x450ee7
+uniform mediump float u_snowEnable;
+
+//==== insn 0x156fe14 | str 0x42b5a8
+FSIN highp vec2 v_snowTileUv;
+
+//==== insn 0x156fe44 | str 0x469397
+uniform mediump float u_snowCoverAmount;
+
+//==== insn 0x156fe74 | str 0x45c2a6
+uniform mediump vec4 u_snowCoverColor;
+
+//==== insn 0x156fea4 | str 0x432f0a
+FSIN vec4 v_color;
+FSIN vec2 v_tex0;
+
+//==== insn 0x156fedc | str 0x419156
+FSIN vec2 v_tex1;
+
+//==== insn 0x156ff10 | str 0x43a58c
+FSIN vec3 v_eyePos;
+FSIN vec3 v_eyeNormal;
+
+//==== insn 0x156ff48 | str 0x42f200
+FSIN highp vec2 v_tileUv;
+
+//==== insn 0x156ff7c | str 0x47773f
+void main(void) {
+
+//==== insn 0x156ffbc | str 0x402e88
+  if ( clipDistance < 0.0 )
+      discard;
+
+//==== insn 0x1570004 | str 0x454674
+  DoThresholdAlphaTest(color.a, u_smoothAlphaThreshold);
+
+//==== insn 0x1570038 | str 0x43e52a
+  float shadow = 0.0;
+
+//==== insn 0x1570074 | str 0x44240e
+  shadow = 0.3 * mix(1.0, u_directionalLightOverride.y, u_directionalLightOverride.x) * pow((1.0 - diffuse), 24.0);
+
+//==== insn 0x1570080 | str 0x4423f0
+uniform vec4 u_outlineColor;
+
+//==== insn 0x15700b8 | str 0x470b92
+uniform mediump float u_localInvGamma;
+
+//==== insn 0x15700f4 | str 0x445f00
+  FRAGCOLOR(u_outlineColor);
+}
+
+//==== insn 0x1570100 | str 0x43e4ea
+mediump vec3 eyeToVertex = normalize(u_eye - v_worldPosition);
+
+//==== insn 0x1570140 | str 0x402e55
+mediump vec3 normals = texture(tex1, v_tex0).rgb;
+
+//==== insn 0x1570170 | str 0x4615a9
+normals = normalize(normals * 2.0 - 1.0);
+
+//==== insn 0x15701a0 | str 0x419169
+mediump float cloudDensity = texture(tex0, v_tex0).g;
+
+//==== insn 0x15701d0 | str 0x43a5b8
+mediump float cloudLighting = max(dot(u_skySunDir, normals), 0.0);
+
+//==== insn 0x1570200 | str 0x427c01
+mediump float blendSkyBottomTop = dot(eyeToVertex, vec3(0.0, 0.0, 1.0));
+
+//==== insn 0x1570230 | str 0x46595c
+mediump vec3 color = mix(u_skyColor, u_skyTopColor, abs(blendSkyBottomTop));
+
+//==== insn 0x1570260 | str 0x4371be
+color = mix(color, u_skyUnderColor, (clamp(blendSkyBottomTop, 0.0, 0.2) * 5.0));
+
+//==== insn 0x1570290 | str 0x42b5c7
+highp float coef = max(dot(u_skySunDir, eyeToVertex), 0.0);
+
+//==== insn 0x15702c0 | str 0x427c4b
+coef = max(coef - 0.995, 0.0) * 200.0;
+
+//==== insn 0x15702f0 | str 0x470bba
+FRAGCOLOR(vec4(color, 1.0));
+
+//==== insn 0x15702f8 | str 0x42b604
+color = mix(color, u_sunColor, coef * cloudDensity);
+
+//==== insn 0x1570300 | str 0x4693c1
+color = mix(cloudColor, color, cloudDensity);
+
+//==== insn 0x1570308 | str 0x432f30
+mediump vec3 cloudColor = mix(u_cloudsColor.rgb, u_cloudsTopColor.rgb, cloudLighting);
+
+//==== insn 0x1570470 | str 0x470bd8
+FRAGCOLOR(color);
+
+//==== insn 0x1570478 | str 0x4207b0
+vec4 color = v_color;
+
+//==== insn 0x1570484 | str 0x450f0c
+  FRAGCOLOR(color);
+
+//==== insn 0x157048c | str 0x4659aa
+  DoAlphaTest(color.a);
+
+//==== insn 0x1570494 | str 0x40aacd
+  color *= v_color;
+
+//==== insn 0x157049c | str 0x41cad7
+  mediump vec4 color = texture(tex0, v_tex0);
+
+//==== insn 0x15704a8 | str 0x40637c
+  vec4 terrainMask = texture(tex7, vec2(v_tex0.x, 1.0 + v_tex0.y));
+  vec4 layer0 = texture(tex1, v_tileUv * u_terrainTileMult.x);
+  vec4 layer1 = texture(tex2, v_tileUv * u_terrainTileMult.y);
+  vec4 layer2 = texture(tex4, v_tileUv * u_terrainTileMult.z);
+  vec4 layer3 = texture(tex6, v_tileUv * u_terrainTileMult.w);
+  vec4 color = vec4(layer0.rgb * terrainMask.r, 1.0);
+  color.rgb += layer1.rgb * terrainMask.g;
+  color.rgb += layer2.rgb * terrainMask.b;
+  float baseWeight = 1.0 - min(1.0, terrainMask.r + terrainMask.g + terrainMask.b);
+  color.rgb += layer3.rgb * baseWeight;
+
+//==== insn 0x15704b0 | str 0x42b63a
+  vec4 color = texture(tex0, v_tex0);
+
+//==== insn 0x15704c8 | str 0x427c73
+  vec4 color = vec4(1.0);
+
+//==== insn 0x1570500 | str 0x44da2a
+float snowStrength = step(u_snowCoverAmount, v_worldNormal.z);
+vec4 snowTex = texture(tex3, v_snowTileUv);
+color.rgb = mix(color.rgb, snowTex.rgb * u_snowCoverColor.rgb, snowStrength * snowTex.a * u_snowCoverColor.a);
+
+//==== insn 0x157053c | str 0x432f88
+  vec2 poissonDisk[4] = vec2[](
+  vec2( -0.94201624, -0.39906216 ),
+  vec2( 0.94558609, -0.76890725 ),
+  vec2( -0.094184101, -0.92938870 ),
+  vec2( 0.34495938, 0.29387760 ));
+
+//==== insn 0x1570580 | str 0x437210
+  shadow = 0.3 * (1.0 - visibility);
+
+//==== insn 0x1570588 | str 0x40e048
+  for (int i=0;i<4;i++)
+  {
+      visibility += 0.25 * texture(tex5, vec3(v_shadowProj.x + poissonDisk[i].x * 0.0005, v_shadowProj.y + poissonDisk[i].y * 0.0005, v_shadowProj.z));
+  }
+
+//==== insn 0x1570590 | str 0x4659c3
+  float visibility = 0.0;
+
+//==== insn 0x157059c | str 0x41cb06
+  if(v_shadowProj.x > 1.0 || v_shadowProj.y > 1.0 || v_shadowProj.x < 0.0 || v_shadowProj.y < 0.0)
+                    {
+                    
+                    }
+
+//==== insn 0x15705cc | str 0x445f1f
+  else {
+
+//==== insn 0x15705fc | str 0x4659c3
+  float visibility = 0.0;
+
+//==== insn 0x1570634 | str 0x437210
+  shadow = 0.3 * (1.0 - visibility);
+
+//==== insn 0x157063c | str 0x40e048
+  for (int i=0;i<4;i++)
+  {
+      visibility += 0.25 * texture(tex5, vec3(v_shadowProj.x + poissonDisk[i].x * 0.0005, v_shadowProj.y + poissonDisk[i].y * 0.0005, v_shadowProj.z));
+  }
+
+//==== insn 0x15706d8 | str 0x44240e
+  shadow = 0.3 * mix(1.0, u_directionalLightOverride.y, u_directionalLightOverride.x) * pow((1.0 - diffuse), 24.0);
+
+//==== insn 0x15706e8 | str 0x4191a0
+  shadow = max(shadow, 0.3 * mix(1.0, u_directionalLightOverride.y, u_directionalLightOverride.x) * pow((1.0 - diffuse), 24.0));
+
+//==== insn 0x1570730 | str 0x41531e
+  vec2 v_ndc_pxl = (v_ndc.xy/v_ndc.w) / 2.0 + 0.5;
+
+//==== insn 0x1570778 | str 0x4496f5
+  vec2 v_waterTexCoords = v_tex0;
+
+//==== insn 0x15707b8 | str 0x4659dd
+  v_waterTexCoords.x += u_moveFactor;
+
+//==== insn 0x15707e8 | str 0x46d31c
+  v_waterTexCoords.y += u_moveFactor;
+
+//==== insn 0x1570818 | str 0x4587c9
+  vec4 color = texture(tex0, v_waterTexCoords);
+
+//==== insn 0x157084c | str 0x465a04
+  float moveFactorDist = u_moveFactor * 3.0f;
+
+//==== insn 0x157088c | str 0x402eb4
+  vec2 distortion1 = (texture(tex6, vec2(v_textureCoords.x + moveFactorDist, v_textureCoords.y)).rg * 2.0 - 1.0) * waveStrength;
+
+//==== insn 0x15708bc | str 0x4065c5
+  vec2 distortion2 = (texture(tex6, vec2(-v_textureCoords.x + moveFactorDist, v_textureCoords.y + moveFactorDist)).rg * 2.0 - 1.0) * waveStrength;
+
+//==== insn 0x15708ec | str 0x4777c4
+  vec2 totalDistortion = distortion1 + distortion2;
+
+//==== insn 0x1570928 | str 0x43e540
+  vec2 v_reflectTexCoords = vec2(v_ndc_pxl.x, 1.0 - v_ndc_pxl.y);
+
+//==== insn 0x1570958 | str 0x46d343
+  v_reflectTexCoords += totalDistortion;
+
+//==== insn 0x1570988 | str 0x40e101
+  v_reflectTexCoords = clamp(v_reflectTexCoords, 0.001, 0.999);
+
+//==== insn 0x15709b8 | str 0x406659
+  vec4 reflectColour = texture(tex8, v_reflectTexCoords);
+
+//==== insn 0x15709e8 | str 0x40e142
+  color = mix(color, reflectColour, 0.8);
+
+//==== insn 0x1570a18 | str 0x41cbab
+  vec3 viewVec = normalize(u_eye - v_worldPosition);
+
+//==== insn 0x1570a48 | str 0x415352
+  mediump float fresnelFactor = abs(dot(viewVec, vec3(0.0, 0.0, 1.0)));
+
+//==== insn 0x1570a78 | str 0x46d36d
+  fresnelFactor = pow(fresnelFactor, 0.5);
+
+//==== insn 0x1570aac | str 0x4615d4
+  color.a = max(1.0 - fresnelFactor, 0.4);
+
+//==== insn 0x1570ab4 | str 0x41cbe1
+  color = mix(color, v_color, 0.4);
+
+//==== insn 0x1570abc | str 0x423e57
+  color = mix(color, vec4(0.0, 0.3, 0.5, 0.65), 0.3);
+
+//==== insn 0x1570ac8 | str 0x470beb
+  vec2 v_refractTexCoords = vec2(v_ndc_pxl.x, v_ndc_pxl.y);
+
+//==== insn 0x1570af8 | str 0x4207c7
+  v_refractTexCoords += totalDistortion;
+
+//==== insn 0x1570b28 | str 0x42f21b
+  v_refractTexCoords = clamp(v_refractTexCoords, 0.001, 0.999);
+
+//==== insn 0x1570b58 | str 0x4122f7
+  vec4 refractColour = texture(tex4, v_refractTexCoords);
+
+//==== insn 0x1570b88 | str 0x4777f9
+  color = mix(color, v_color, 0.3);
+
+//==== insn 0x1570b90 | str 0x406694
+  color = mix(color, vec4(0.0, 0.3, 0.5, 1.0), 0.15);
+
+//==== insn 0x1570b98 | str 0x449718
+  color = mix(color, refractColour, fresnelFactor);
+
+//==== insn 0x1570c34 | str 0x40aacd
+  color *= v_color;
+
+//==== insn 0x1570c74 | str 0x46d399
+  vec4 snowColor = texture(tex3, v_tex0);
+
+//==== insn 0x1570cac | str 0x45c2ce
+  color.rgb = mix(color.rgb, snowColor.rgb, snowColor.a * u_snowEnable);
+
+//==== insn 0x1570cdc | str 0x44974d
+  color.rgb = color.rgb * (1.0 - shadow);
+
+//==== insn 0x1570d38 | str 0x4546ae
+  FRAGCOLOR(color);
+}
+
+//==== insn 0x1570d48 | str 0x4546ae
+  FRAGCOLOR(color);
+}
+
+//==== insn 0x1570d54 | str 0x43e583
+    color.rgb = mix(color.rgb, u_fogColor.rgb, v_fog);
+
+//==== insn 0x1570d8c | str 0x427c8e
+  color.rgb = pow(color.rgb, vec3(u_localInvGamma));
+
+//==== insn 0x1570dc4 | str 0x4546c4
+vec4 lightmapColor = texture(tex1, v_tex1);
+color.rgb = mix(color.rgb, lightmapColor.rgb * texture(tex0, v_tex0).rgb * 3.0, lightmapColor.a);
+color.rgb *= u_lightmapMulti;
+
+//==== insn 0x1570dfc | str 0x43a621
+if (u_clipRectangleOuter.x < u_clipRectangleInner.x)
+  color.a *= smoothstep(u_clipRectangleOuter.x, u_clipRectangleInner.x, v_ndc_pxl.x);
+if (u_clipRectangleInner.z < u_clipRectangleOuter.z)
+  color.a *= (1.0 - smoothstep(u_clipRectangleInner.z, u_clipRectangleOuter.z, v_ndc_pxl.x));
+if (u_clipRectangleOuter.y < u_clipRectangleInner.y)
+  color.a *= smoothstep(u_clipRectangleOuter.y, u_clipRectangleInner.y, v_ndc_pxl.y);
+if (u_clipRectangleInner.w < u_clipRectangleOuter.w)
+  color.a *= (1.0 - smoothstep(u_clipRectangleInner.w, u_clipRectangleOuter.w, v_ndc_pxl.y));
+
+//==== insn 0x1570e34 | str 0x42b661
+  highp vec3 viewVec = normalize(v_worldPosition - u_eye);
+
+//==== insn 0x1570e6c | str 0x46d3c4
+  highp vec3 Out_Refl = reflect(viewVec, v_worldNormal);
+
+//==== insn 0x1570e9c | str 0x465a33
+vec2 ReflPos = normalize(Out_Refl.xy) * (Out_Refl.z * 0.5 + 0.5);
+
+//==== insn 0x1570ecc | str 0x42f25c
+ReflPos = (ReflPos * vec2(0.5,0.5)) + vec2(0.5,0.5);
+
+//==== insn 0x1570efc | str 0x40e16d
+  vec3 envmap = texture(tex2, vec2(ReflPos.x, ReflPos.y)).rgb;
+
+//==== insn 0x1570f2c | str 0x43e5bb
+highp vec3 lightDir   = normalize(u_sunPos - v_worldPosition);
+highp vec3 viewDir    = normalize(u_eye - v_worldPosition);
+highp vec3 halfwayDir = normalize(lightDir + viewDir);
+
+//==== insn 0x1570f5c | str 0x4207f1
+vec3 u_sunLightingColor = vec3(0.2, 0.2, 0.2);
+
+//==== insn 0x1570f8c | str 0x43e66e
+float spec = pow(max(dot(normalize(v_worldNormal), halfwayDir), 0.0), 50.0);
+vec3 specular = u_sunLightingColor * spec * 0.4;
+
+//==== insn 0x1570fbc | str 0x423e8e
+highp float diffuseCoef = max(dot(normalize(v_worldNormal), lightDir), 0.0);
+
+//==== insn 0x1570fec | str 0x4693f0
+vec3 diffuseVec = diffuseCoef * diffuse * u_sunLightingColor;
+
+//==== insn 0x157101c | str 0x470c28
+  highp float fresnelFactor = 1.0 - abs(dot(-viewVec, v_worldNormal));
+
+//==== insn 0x157104c | str 0x4066cb
+  fresnelFactor = pow(fresnelFactor, 3.5);
+
+//==== insn 0x157107c | str 0x47781e
+  fresnelFactor = clamp(fresnelFactor, 0.15, 0.7);
+
+//==== insn 0x15710ac | str 0x470c70
+envmap.rgb = pow(envmap.rgb, vec3(0.8));
+
+//==== insn 0x15710dc | str 0x43a85e
+envmap.rgb = envmap.rgb * fresnelFactor * u_envMapCoef;
+
+//==== insn 0x157110c | str 0x461600
+color.rgb += (diffuseVec + specular + envmap.rgb);
+
+//==== insn 0x1571140 | str 0x454771
+if (u_pbrModelEmissionStrength <= 0.0)
+{
+   vec4 emissiveColor = texture(tex1, v_tex0);
+   color.rgb += emissiveColor.rgb * emissiveColor.a * u_emissiveSaturation;
+}
+else
+{
+   float emissionStrength = texture(tex1, v_tex0).r * u_pbrModelEmissionStrength;
+   vec3 emissionColor = emissionStrength * u_pbrModelEmissionColorAlpha.rgb * mix(vec3(1.0), color.rgb, u_pbrModelEmissionColorAlpha.a);
+   color.rgb += emissionColor.rgb * u_emissiveSaturation;
+}
+
+//==== insn 0x1571178 | str 0x4659aa
+  DoAlphaTest(color.a);
+
+//==== insn 0x15711ac | str 0x4546ae
+  FRAGCOLOR(color);
+}
+
+//==== insn 0x15711b8 | str 0x41539b
+  if (u_debugColor.a > 2.5) color.rgb = vec3(0.25, 0.11, 0.08);
+  else if (u_debugColor.a > 1.5) color.rgb = normalize(v_eyeNormal) * 0.5 + 0.5;
+  else color.rgb = mix(color.rgb, u_debugColor.rgb, u_debugColor.a);
+
+//==== insn 0x15711c4 | str 0x4546ae
+  FRAGCOLOR(color);
+}
+
+//==== insn 0x15711cc | str 0x43a5fc
+  color = mix(color, v_color, 0.5);
+
+//==== insn 0x15711d4 | str 0x423e20
+  color = mix(color, vec4(0.2, 0.4, 0.6, 0.75), 0.7);

@@ -8,7 +8,9 @@
 // light and native shadow strengths. With [Rendering] GL3Atmosphere=1, GL3
 // also imports sky/sun/cloud colours and scales fog start to the existing VC
 // far clip; it does not import water, draw distance, PostFX, snow or other ZIPs.
-// Without a valid file the native timecycle is left intact.
+// Without a valid timecycle JSON the native timecycle is left intact. On Android,
+// data/colorcycle.dat is also loaded independently and its matrix is supplied to
+// the GL3 material shader path each frame.
 class CCustomTimecycle
 {
 public:

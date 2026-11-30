@@ -1,0 +1,84 @@
+#version 300 es
+#define VSIN(index) layout(location = index) in
+#define VSOUT out
+#define FSIN in
+#define pow2(a) ((a) * (a))
+#define FRAGCOLOR(c) (fragColor = c)
+
+precision highp float;
+precision highp int;
+
+#define ATTRIB_POS    0
+#define ATTRIB_NORMAL      1
+#define ATTRIB_COLOR       2
+#define ATTRIB_WEIGHTS     3
+#define ATTRIB_INDICES     4
+#define ATTRIB_TEXCOORDS0  5
+
+#define ATTRIB_TEXCOORDS1    6
+
+VSIN(ATTRIB_POS)    vec3 in_pos;
+
+VSIN(ATTRIB_NORMAL)       vec3 in_normal;
+VSIN(ATTRIB_COLOR)         vec4 in_color;
+VSIN(ATTRIB_WEIGHTS)       vec4 in_weights;
+VSIN(ATTRIB_INDICES)       vec4 in_indices;
+VSIN(ATTRIB_TEXCOORDS0)    vec2 in_tex0;
+
+VSIN(ATTRIB_TEXCOORDS1)    vec2 in_tex1;
+
+uniform highp mat4 u_proj;
+uniform highp mat4 u_view;
+uniform highp mat4 u_world;
+uniform highp mat4 u_uvMatrix;
+uniform mediump vec4 u_materialAmbient;
+uniform mediump vec2 u_fogData;
+uniform mediump vec4 u_surfProps;    // amb, spec, diff, extra
+#define surfAmbient (u_surfProps.x)
+#define surfSpecular (u_surfProps.y)
+#define surfDiffuse (u_surfProps.z)
+
+uniform mediump float u_colorInterp;
+
+uniform mediump vec4 u_clipPlane;
+
+uniform highp vec3 u_eye;
+
+VSOUT mediump vec4 v_color;
+
+VSOUT highp vec2 v_tex0;
+
+VSOUT highp vec2 v_tex1;
+
+VSOUT mediump float clipDistance;
+
+VSOUT highp vec3 v_eyePos;
+VSOUT highp vec3 v_eyeNormal;
+
+void main(void) {
+
+  highp vec4 Vertex = vec4(0.0, 0.0, 0.0, 0.0);
+  highp vec3 Normal = vec3(0.0, 0.0, 0.0);
+
+  Vertex = u_world * vec4(in_pos, 1.0);
+
+  Normal = mat3(u_world) * in_normal;
+
+  vec4 ViewPos = u_view * Vertex;
+  gl_Position = u_proj * ViewPos;
+
+  clipDistance  = dot(Vertex, u_clipPlane);
+
+  v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;
+  v_color = in_color;
+
+  v_tex1 = in_tex1;
+
+  v_color = mix(in_weights, v_color, u_colorInterp);
+
+  v_eyeNormal = mat3(u_view) * Normal;
+
+  v_eyePos = (u_view * Vertex).xyz;
+
+}
+

@@ -1,0 +1,89 @@
+#version 300 es
+#define VSIN(index) layout(location = index) in
+#define VSOUT out
+#define FSIN in
+#define pow2(a) ((a) * (a))
+#define FRAGCOLOR(c) (fragColor = c)
+
+precision mediump float;
+precision mediump int;
+
+uniform sampler2D tex0;
+
+uniform sampler2D tex1; 
+
+uniform sampler2D tex2; 
+
+uniform sampler2D tex4; 
+
+uniform sampler2D tex6; 
+
+uniform sampler2D tex7; 
+
+uniform highp vec4 u_terrainTileMult;
+
+uniform mediump vec4 u_fogColor;
+out vec4 fragColor;
+
+uniform mediump vec4 u_debugColor;
+
+void DoThresholdAlphaTest(float a, float threshold)
+{
+    if(a < threshold)
+        discard;
+}
+
+void DoAlphaTest(float a)
+{
+    DoThresholdAlphaTest(a, 0.5);
+}
+
+uniform highp vec3 u_eye;
+
+uniform highp vec3 u_sunPos;
+
+uniform highp vec3 u_sunDir;
+
+FSIN mediump float diffuse;
+
+uniform mediump vec2 u_directionalLightOverride;
+
+FSIN float v_fog;
+
+FSIN vec4 v_color;
+FSIN vec2 v_tex0;
+
+FSIN vec3 v_eyePos;
+FSIN vec3 v_eyeNormal;
+
+FSIN highp vec2 v_tileUv;
+
+void main(void) {
+
+  vec4 terrainMask = texture(tex7, vec2(v_tex0.x, 1.0 + v_tex0.y));
+  vec4 layer0 = texture(tex1, v_tileUv * u_terrainTileMult.x);
+  vec4 layer1 = texture(tex2, v_tileUv * u_terrainTileMult.y);
+  vec4 layer2 = texture(tex4, v_tileUv * u_terrainTileMult.z);
+  vec4 layer3 = texture(tex6, v_tileUv * u_terrainTileMult.w);
+  vec4 color = vec4(layer0.rgb * terrainMask.r, 1.0);
+  color.rgb += layer1.rgb * terrainMask.g;
+  color.rgb += layer2.rgb * terrainMask.b;
+  float baseWeight = 1.0 - min(1.0, terrainMask.r + terrainMask.g + terrainMask.b);
+  color.rgb += layer3.rgb * baseWeight;
+
+  float shadow = 0.0;
+  shadow = 0.3 * mix(1.0, u_directionalLightOverride.y, u_directionalLightOverride.x) * pow((1.0 - diffuse), 24.0);
+  color *= v_color;
+
+  color.rgb = color.rgb * (1.0 - shadow);
+
+    color.rgb = mix(color.rgb, u_fogColor.rgb, v_fog);
+
+  DoAlphaTest(color.a);
+
+  if (u_debugColor.a > 2.5) color.rgb = vec3(0.25, 0.11, 0.08);
+  else if (u_debugColor.a > 1.5) color.rgb = normalize(v_eyeNormal) * 0.5 + 0.5;
+  else color.rgb = mix(color.rgb, u_debugColor.rgb, u_debugColor.a);
+
+  FRAGCOLOR(color);
+}

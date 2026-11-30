@@ -1,0 +1,25 @@
+const char *postfx_revc_vert_src =
+"#version 300 es\n"
+"#define VSIN(index) layout(location = index) in\n"
+"#define VSOUT out\n"
+"#define FSIN in\n"
+"#define pow2(a) ((a) * (a))\n"
+"#define FRAGCOLOR(c) (fragColor = c)\n"
+"#define ATTRIB_POS 0\n"
+"#define ATTRIB_TEXCOORDS0 5\n"
+
+"// reVC's Im2D vertices are supplied in screen-space coordinates. Keep librw's\n"
+"// viewport transform while using the PostFX interface from the shader archive.\n"
+"uniform vec4 u_xform;\n"
+"VSIN(ATTRIB_POS) vec4 in_pos;\n"
+"VSIN(ATTRIB_TEXCOORDS0) vec2 in_tex0;\n"
+"VSOUT mediump vec2 v_tex0;\n"
+
+"void main(void)\n"
+"{\n"
+"    gl_Position = in_pos;\n"
+"    gl_Position.xy = gl_Position.xy * u_xform.xy + u_xform.zw;\n"
+"    gl_Position.xyz *= gl_Position.w;\n"
+"    v_tex0 = vec2(in_tex0.x, 1.0 - in_tex0.y);\n"
+"}\n"
+;

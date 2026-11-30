@@ -684,6 +684,9 @@ CCustomTimecycle::EvaluateColorGrade(float fHour, int oldWeather, int newWeather
 void
 CCustomTimecycle::Apply(void)
 {
+#ifdef ANDROID
+	LoadColorcycleDat();
+#endif
 	std::vector<uint8> data;
 	bool fromCommon = false;
 	if(!CCustomModels::ReadDataFile("data/timecyc.json", data, &fromCommon))

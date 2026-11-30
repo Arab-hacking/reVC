@@ -1,0 +1,74 @@
+#version 300 es
+#define VSIN(index) layout(location = index) in
+#define VSOUT out
+#define FSIN in
+#define pow2(a) ((a) * (a))
+#define FRAGCOLOR(c) (fragColor = c)
+
+precision mediump float;
+precision mediump int;
+
+uniform sampler2D tex0;
+
+uniform sampler2D tex1; 
+
+uniform mediump float u_emissiveSaturation; 
+
+uniform mediump vec4 u_pbrModelEmissionColorAlpha; 
+
+uniform mediump float u_pbrModelEmissionStrength; 
+
+uniform mediump float u_lightmapMulti; 
+
+uniform mediump vec4 u_fogColor;
+out vec4 fragColor;
+
+uniform mediump vec4 u_debugColor;
+
+uniform highp vec3 u_eye;
+
+uniform highp vec3 u_sunPos;
+
+uniform highp vec3 u_sunDir;
+
+FSIN highp vec3 v_worldNormal;
+
+uniform sampler2D tex3;
+
+FSIN highp vec2 v_snowTileUv;
+
+uniform mediump float u_snowCoverAmount;
+
+uniform mediump vec4 u_snowCoverColor;
+
+FSIN vec4 v_color;
+FSIN vec2 v_tex0;
+
+FSIN vec2 v_tex1;
+
+FSIN vec3 v_eyePos;
+FSIN vec3 v_eyeNormal;
+
+void main(void) {
+
+  vec4 color = texture(tex0, v_tex0);
+
+float snowStrength = step(u_snowCoverAmount, v_worldNormal.z);
+vec4 snowTex = texture(tex3, v_snowTileUv);
+color.rgb = mix(color.rgb, snowTex.rgb * u_snowCoverColor.rgb, snowStrength * snowTex.a * u_snowCoverColor.a);
+
+  float shadow = 0.0;
+  color *= v_color;
+
+  color.rgb = color.rgb * (1.0 - shadow);
+
+vec4 lightmapColor = texture(tex1, v_tex1);
+color.rgb = mix(color.rgb, lightmapColor.rgb * texture(tex0, v_tex0).rgb * 3.0, lightmapColor.a);
+color.rgb *= u_lightmapMulti;
+
+  if (u_debugColor.a > 2.5) color.rgb = vec3(0.25, 0.11, 0.08);
+  else if (u_debugColor.a > 1.5) color.rgb = normalize(v_eyeNormal) * 0.5 + 0.5;
+  else color.rgb = mix(color.rgb, u_debugColor.rgb, u_debugColor.a);
+
+  FRAGCOLOR(color);
+}
