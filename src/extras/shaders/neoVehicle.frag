@@ -49,6 +49,7 @@ main(void)
 	vec4 texSample = texture(tex0, vec2(v_tex0.x, 1.0-v_tex0.y));
 	float alpha = clamp(v_color.a * texSample.a, 0.0, 1.0);
 	DoAlphaTest(alpha);
+	BR_CheckClipPlane(v_worldPos);
 
 	float hasVertNormal;
 	vec3 N = ResolveWorldNormal(v_worldPos, v_worldNormal, hasVertNormal);
@@ -84,12 +85,12 @@ main(void)
 	float texLum = br_luminance(texSample.rgb);
 	float isOpaque = step(0.95, alpha);
 
-	float rawEnv = clamp(u_surfProps.y / 0.72, 0.0, 1.0);
+	float rawEnv = clamp(max(u_surfProps.y / 0.72, u_envMapCoef.x), 0.0, 1.0);
 	float rubberKill = mix(1.0, smoothstep(0.04, 0.18, texLum), hasTex * isOpaque);
 	float envMapCoef = rawEnv * rubberKill;
 
 	if(u_atmosphere.x >= 1.5){
-		vec3 mBase = v_color.rgb * texSample.rgb;
+		vec3 mBase = BR_ApplySnow(v_color.rgb * texSample.rgb, v_worldPos, N, max(1.0 - isOpaque, u_emissiveStrength.z));
 		if(isLitLamp > 0.5){
 			vec4 lampOut;
 			lampOut.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, clamp(mBase * 1.35, 0.0, 1.0), visibility));
@@ -188,7 +189,7 @@ main(void)
 	float reflectance = mix(BR_DEFAULT_REFLECTANCE, 0.80, max(envMapCoef, isGlass));
 
 	// Vehicle.fs lines 43-49: SRGBtoLINEAR(tex0) * matColor
-	vec3 baseSrgb = v_color.rgb * texSample.rgb;
+	vec3 baseSrgb = BR_ApplySnow(v_color.rgb * texSample.rgb, v_worldPos, N, max(1.0 - isOpaque, u_emissiveStrength.z));
 	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(baseSrgb, 1.0)).rgb * (vec3(1.0) + v_pointSpot);
 
 	float sunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);

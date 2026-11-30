@@ -42,6 +42,7 @@ uniform vec4  u_fogColor;
 uniform vec4 u_eye;		// xyz: camera world position
 uniform vec4 u_sunDir;	// xyz: direction TO the sun
 uniform vec4 u_atmosphere;	// x: enabled, y: clouds, z: fog, w: dayNightBalance
+uniform vec4 u_colorInterp;	// x: BR night vertex-color blend factor [0..1]
 uniform mat4 u_uvMatrix;
 
 

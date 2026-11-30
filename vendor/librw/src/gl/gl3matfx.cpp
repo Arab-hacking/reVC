@@ -40,6 +40,9 @@ matfxDefaultRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits,
 	setMaterial(flags, m->color, m->surfaceProps, (flags & Geometry::PRELIT) ? 1.0f : 0.0f);
 
 	setTexture(0, m->texture);
+	uint32 prevCull = rw::CULLBACK;
+	bool restoreCull = false;
+	setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 	rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
@@ -55,7 +58,8 @@ matfxDefaultRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits,
 			defaultShader_fullLight_noAT->use();
 	}
 
-	drawInst(header, inst);
+	drawBrInstWithSmoothAlpha(header, inst, m);
+	finishBrMaterialForMesh(prevCull, restoreCull);
 }
 
 static Frame *lastEnvFrame;
@@ -108,6 +112,9 @@ matfxEnvRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits, uin
 	uploadEnvMatrix(env->frame);
 
 	setMaterial(flags, m->color, m->surfaceProps, (flags & Geometry::PRELIT) ? 1.0f : 0.0f);
+	uint32 prevCull = rw::CULLBACK;
+	bool restoreCull = false;
+	setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 	float fxparams[4];
 	fxparams[0] = env->coefficient;
@@ -144,7 +151,8 @@ matfxEnvRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits, uin
 			envShader_fullLight_noAT->use();
 	}
 
-	drawInst(header, inst);
+	drawBrInstWithSmoothAlpha(header, inst, m);
+	finishBrMaterialForMesh(prevCull, restoreCull);
 
 	rw::SetRenderState(SRCBLEND, BLENDSRCALPHA);
 }

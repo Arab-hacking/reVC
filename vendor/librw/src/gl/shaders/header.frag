@@ -31,7 +31,20 @@ uniform vec4 u_sceneLightPosRad[8]; // xyz: world pos, w: radius
 uniform vec4 u_sceneLightColor[8];  // rgb: linear intensity
 uniform vec4 u_sceneLightDir[8];    // xyz: cone dir, w: >0.5 for directional spotlight
 uniform vec4 u_colorGrade[3];       // 3x4 RGB grading matrix from data/colorcycle.dat
-uniform sampler2D tex3;		// directional sun shadow depth map
+uniform vec4 u_colorInterp;         // x: night factor [0..1]
+uniform vec4 u_clipPlane;           // xyz: plane normal, w: plane offset (for RT water reflection)
+uniform vec4 u_lightmapMulti;       // x: BR lightmap multiplier
+uniform vec4 u_snowParams;          // x: tileMult, y: amount, z: enable
+uniform vec4 u_snowColor;           // rgba: snow tint & alpha
+uniform vec4 u_skyUnderColor;       // rgba: horizon-below colour
+uniform vec4 u_emissiveColorAlpha;  // rgb: emissive color, a: 1 if emissionTex bound on tex2
+uniform vec4 u_emissiveStrength;    // x: strength, y: 1 if lightMapTex bound on tex4, z: noSnow, w: smoothAlpha
+uniform vec4 u_emissiveSaturation;  // x: emissive saturation
+uniform vec4 u_envMapCoef;          // x: reflection coefficient
+uniform vec4 u_postfxVignette;      // x: aspectSq, y: scaleY, z: biasZ, w: vigAlpha
+uniform vec4 u_postfxContrast;      // rgb: vigColor, w: >0.5 to apply u_colorGrade inline
+uniform sampler2D tex3;		// BR snow texture
+uniform sampler2D tex5;		// directional sun shadow depth map
 
 #define BR_PI 3.14159265
 #define BR_INV_PI 0.318309886
@@ -87,15 +100,63 @@ vec3 BR_Aces(vec3 color, float whitePoint)
 	return max(odt / wt, vec3(0.0));
 }
 
+vec3 BR_ApplyColorGradeMatrix(vec3 c)
+{
+	vec4 v = vec4(clamp(c, 0.0, 1.0), 1.0);
+	return clamp(vec3(
+		dot(u_colorGrade[0], v),
+		dot(u_colorGrade[1], v),
+		dot(u_colorGrade[2], v)), 0.0, 1.0);
+}
+
 vec3 BR_TonemapAces(vec3 hdrLinear, float whitePoint, float gamma)
 {
 	vec3 mapped = BR_Aces(hdrLinear, whitePoint);
-	return pow(max(mapped, vec3(0.0)), vec3((1.0 / max(gamma, 0.1)) * u_localInvGamma.x));
+	vec3 ldr = pow(max(mapped, vec3(0.0)), vec3((1.0 / max(gamma, 0.1)) * u_localInvGamma.x));
+	if(u_postfxContrast.w > 0.5)
+		ldr = BR_ApplyColorGradeMatrix(ldr);
+	return ldr;
 }
 
 vec3 BR_ApplyMobileColorGrade(vec3 c)
 {
-	return pow(clamp(c, 0.0, 1.0), vec3(u_localInvGamma.x));
+	vec3 g = pow(clamp(c, 0.0, 1.0), vec3(u_localInvGamma.x));
+	if(u_postfxContrast.w > 0.5)
+		g = BR_ApplyColorGradeMatrix(g);
+	return g;
+}
+
+void BR_CheckClipPlane(vec3 worldPos)
+{
+	if(dot(u_clipPlane.xyz, u_clipPlane.xyz) > 0.001){
+		if(dot(vec4(worldPos, 1.0), u_clipPlane) < 0.0)
+			discard;
+	}
+}
+
+vec3 BR_ApplySnow(vec3 baseCol, vec3 worldPos, vec3 worldNormal, float noSnow)
+{
+	if(u_snowParams.z < 0.5 || noSnow > 0.5)
+		return baseCol;
+	float up = smoothstep(0.35, 0.85, worldNormal.z);
+	float snowCov = clamp(u_snowParams.y, 0.0, 1.0) * up;
+	if(snowCov <= 0.001)
+		return baseCol;
+	vec2 snowUV = worldPos.xy * (0.125 * max(u_snowParams.x, 0.1));
+	vec3 snowTex = texture(tex3, snowUV).rgb;
+	float lum = dot(snowTex, vec3(0.299, 0.587, 0.114));
+	vec3 snowCol = mix(u_snowColor.rgb, snowTex * u_snowColor.rgb * 1.25, step(0.01, lum));
+	return mix(baseCol, snowCol, snowCov * u_snowColor.a);
+}
+
+vec3 BR_EvalEmissiveContribution(vec3 baseTexSrgb, vec3 emTexSample)
+{
+	if(u_emissiveStrength.x <= 0.001)
+		return vec3(0.0);
+	vec3 src = u_emissiveColorAlpha.a > 0.5 ? emTexSample : baseTexSrgb;
+	float lum = br_luminance(src);
+	vec3 sat = mix(vec3(lum), src, clamp(u_emissiveSaturation.x, 0.0, 2.5));
+	return sat * u_emissiveColorAlpha.rgb * u_emissiveStrength.x;
 }
 
 float AtmosphereVisibility(vec3 worldPos, float oldVisibility)
@@ -167,10 +228,10 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 		float mRad = max(u_shadowParams.y * 1.10, 0.0005);
 		float mZRef = mProj.z - max(0.0018 * s4, 0.0001);
 		float mVis = 0.0;
-		mVis += (mZRef <= texture(tex3, mProj.xy + vec2(-0.94201624, -0.39906216) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex3, mProj.xy + vec2( 0.94558609, -0.76890725) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex3, mProj.xy + vec2(-0.09418410,  0.92938870) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex3, mProj.xy + vec2( 0.34495938,  0.29387760) * mRad).r) ? 1.0 : 0.0;
+		mVis += (mZRef <= texture(tex5, mProj.xy + vec2(-0.94201624, -0.39906216) * mRad).r) ? 1.0 : 0.0;
+		mVis += (mZRef <= texture(tex5, mProj.xy + vec2( 0.94558609, -0.76890725) * mRad).r) ? 1.0 : 0.0;
+		mVis += (mZRef <= texture(tex5, mProj.xy + vec2(-0.09418410,  0.92938870) * mRad).r) ? 1.0 : 0.0;
+		mVis += (mZRef <= texture(tex5, mProj.xy + vec2( 0.34495938,  0.29387760) * mRad).r) ? 1.0 : 0.0;
 		mVis *= 0.25;
 		float mapShadowVis = 1.0 - clamp(u_shadowParams.x, 0.0, 1.0) * 0.30 * (1.0 - mVis);
 		return mix(planarVis, min(planarVis, mapShadowVis), mFade);
@@ -192,19 +253,21 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 	float cs = cos(ang);
 	float sn = sin(ang);
 	mat2 rot = mat2(cs, sn, -sn, cs);
-	float rad = u_shadowParams.y * 1.85;
-	float zRef = proj.z - (0.00020 + 0.00060 * slope * slope);
+	float rad = max(u_shadowParams.y * 1.85, 0.0005);
+	float s2 = slope * slope;
+	float s4 = s2 * s2;
+	float zRef = proj.z - max(0.01 * s4, 0.0001);
 
 	float vis = 0.0;
-	vis += (zRef <= texture(tex3, proj.xy).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2(-0.94201624, -0.39906216)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2( 0.94558609, -0.76890725)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2(-0.09418410, -0.92938870)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2( 0.34495938,  0.29387760)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2(-0.91588581,  0.45771432)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2(-0.38277543,  0.27676845)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2( 0.97484398,  0.75648379)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex3, proj.xy + (rot * vec2( 0.44323325, -0.97511554)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.94201624, -0.39906216)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.94558609, -0.76890725)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.09418410, -0.92938870)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.34495938,  0.29387760)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.91588581,  0.45771432)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.38277543,  0.27676845)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.97484398,  0.75648379)) * rad).r) ? 1.0 : 0.0;
+	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.44323325, -0.97511554)) * rad).r) ? 1.0 : 0.0;
 	vis *= (1.0 / 9.0);
 	return mix(1.0, vis, clamp(u_shadowParams.x, 0.0, 1.0) * cascadeFade);
 }
@@ -506,7 +569,7 @@ vec3 BR_ShadeMobileWorldLinear(
 	vec3 sunLightCol = mix(vec3(0.24, 0.19, 0.14), vec3(0.20, 0.20, 0.20), highSun);
 	sunLightCol = mix(sunLightCol, sunLightCol * clamp(u_sunMaterial.rgb, vec3(0.55), vec3(1.15)), 0.30);
 
-	vec3 baseCol = texSrgb * clamp(vertColor, vec3(0.36), vec3(1.20));
+	vec3 baseCol = BR_ApplySnow(texSrgb, worldPos, N, max(isSkinDynamic, u_emissiveStrength.z)) * clamp(vertColor, vec3(0.36), vec3(1.20));
 	vec3 diffuseVec = ndotl * baseCol * sunLightCol * (day * (1.0 - 0.35 * cloud));
 
 	vec3 toEye = u_eye.xyz - worldPos;
@@ -573,7 +636,8 @@ vec3 ShadeWorldSurfaceEx(
 
 	float hasVertNormal;
 	vec3 N = ResolveWorldNormal(worldPos, worldNormal, hasVertNormal);
-	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(texSrgb, 1.0)).rgb * max(vertColor, vec3(0.0));
+	vec3 snowAlbedoSrgb = BR_ApplySnow(texSrgb, worldPos, N, max(isSkinDynamic, u_emissiveStrength.z));
+	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowAlbedoSrgb, 1.0)).rgb * max(vertColor, vec3(0.0));
 
 	float isFoliage = (isSkinDynamic < 0.5 && u_alphaRef.x > 0.01) ? 1.0 : 0.0;
 	if(isFoliage > 0.5 && hasVertNormal < 0.5){

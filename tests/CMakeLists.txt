@@ -693,6 +693,47 @@ if(TARGET custom_archive_integration_tests)
     target_link_options(ped_spawn_fallback_tests PRIVATE -Wl,--gc-sections)
     set_target_properties(ped_spawn_fallback_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME ped_spawn_fallback_tests COMMAND ped_spawn_fallback_tests)
+
+    foreach(gfx_target br_graphics_parity_tests android_br_graphics_parity_tests)
+        add_executable(${gfx_target}
+            BrGraphicsParityTests.cpp
+            ../src/extras/custom/SAStaticModel.cpp
+            ../src/extras/custom/CustomTimecycle.cpp
+            ../src/extras/custom/CustomZones.cpp
+            ../src/extras/custom/CustomModels.cpp
+            ../src/extras/custom/CustomZip.cpp
+            ../src/extras/custom/CustomCol.cpp
+            ../src/extras/custom/br/third_party/astc_decomp.cpp
+            ../src/extras/postfx.cpp
+            ../src/renderer/Timecycle.cpp
+            ../src/renderer/Weather.cpp
+            ../src/rw/Lights.cpp
+            ../src/rw/TxdStore.cpp
+            ../src/core/KeyGen.cpp
+            ../src/core/Placeable.cpp
+            ../src/math/Matrix.cpp
+            ../src/math/Vector.cpp)
+        if(gfx_target STREQUAL "android_br_graphics_parity_tests")
+            target_include_directories(${gfx_target} PRIVATE
+                android_shim
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+            target_compile_definitions(${gfx_target} PRIVATE
+                ANDROID REVC_BPC_CPU_ONLY SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        else()
+            target_include_directories(${gfx_target} PRIVATE
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+            target_compile_definitions(${gfx_target} PRIVATE
+                REVC_BPC_CPU_ONLY SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        endif()
+        target_compile_options(${gfx_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+        target_link_options(${gfx_target} PRIVATE -Wl,--gc-sections)
+        target_link_libraries(${gfx_target} PRIVATE librw::librw Threads::Threads)
+        set_target_properties(${gfx_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${gfx_target} COMMAND ${gfx_target})
+    endforeach()
 endif()
 
 add_executable(duck_movement_tests DuckMovementTests.cpp)

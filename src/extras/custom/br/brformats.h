@@ -168,8 +168,37 @@ static inline std::string normTexName(std::string l) {
     if (l.size() > 31) l.resize(31);
     return l;
 }
-static const uint32_t rw2DFX = 0x253F2F9;        // 2d Effect (geometry extension)
+static const uint32_t rw2DFX = 0x0253F2F8;        // 2d Effect (geometry extension)
+static const uint32_t rwEXTRAVERTCOL = 0x0253F2F9;// ExtraVertColors (night prelit, geometry extension)
 static const uint32_t rwMATFX = 0x120;          // RpMatFX (material/atomic extension)
+static const uint32_t rwBRMAT = 0x52424D54;     // 'RBMT': Black Russia material metadata plugin
+
+enum BrMatFlag : uint32_t {
+    BR_MAT_OPACITY_BLEND   = 1u << 0, // opacityMode == 1
+    BR_MAT_OPACITY_CUTOUT  = 1u << 1, // opacityMode == 2
+    BR_MAT_SMOOTH_ALPHA    = 1u << 2, // opacityMode == 1 || opacityMode == 2 (0x04)
+    BR_MAT_TWO_SIDED       = 1u << 3, // isTwoSided != 0 (0x08)
+    BR_MAT_BILLBOARD       = 1u << 5, // billboardMode != 0 (0x20)
+    BR_MAT_BILLBOARD_AXIS  = 1u << 6, // billboardMode == 1 (0x40)
+    BR_MAT_EMISSIVE        = 1u << 8,
+    BR_MAT_LIGHTMAP        = 1u << 9,
+    BR_MAT_FOLIAGE         = 1u << 10,
+    BR_MAT_TERRAIN         = 1u << 11,
+    BR_MAT_VEHICLE         = 1u << 12,
+    BR_MAT_BUILDING        = 1u << 13,
+    BR_MAT_HAS_EMISSION    = 1u << 14,
+};
+
+struct BrMatExtData {
+    uint32_t version = 1;
+    uint32_t flags = 0;
+    float emissionColor[4] = { 1.f, 1.f, 1.f, 1.f };
+    float emissionStrength = 1.f;
+    float emissionPulse = 0.f;
+    float reserved = 0.f;
+    char emissionTex[32] = {};
+    char lightMapTex[32] = {};
+};
 
 static inline bool isContainerId(uint32_t id) {
     switch (id) {
@@ -805,19 +834,116 @@ static inline void fixMatFxBlob(std::vector<uint8_t>& data, RwFixStats& st) {
 #ifdef _MSC_VER
 __declspec(noinline)   // иначе оптимизатор Release (C1001) падает при инлайне в fixTree
 #endif
+static inline void extractGenericTexName(const uint8_t* blob, const GenericTexEntry* te, char out[32]) {
+    memset(out, 0, 32);
+    if (!blob || !te || te->len < 12) return;
+    std::vector<RwNode> nodes;
+    if (!parseChildren(blob + te->off, te->len, nodes, 8) || nodes.size() != 1 || !nodes[0].container) return;
+    for (auto& k : nodes[0].kids) {
+        if (k.id == rwSTRING && !k.container && !k.data.empty()) {
+            std::string nm((const char*)k.data.data(), strnlen((const char*)k.data.data(), k.data.size()));
+            size_t dot = nm.find('.');
+            if (dot != std::string::npos && dot > 0) nm.resize(dot);
+            if (nm.size() > 31) nm.resize(31);
+            memcpy(out, nm.data(), nm.size());
+            return;
+        }
+    }
+}
+
+static inline void wrf(uint8_t* p, float v) { memcpy(p, &v, 4); }
+
+static inline RwNode buildBrMatNode(const BrMatExtData& m) {
+    RwNode n;
+    n.id = rwBRMAT;
+    n.libid = SA_LIBID;
+    n.container = false;
+    n.data.assign(100, 0);
+    wr32(&n.data[0], m.version);
+    wr32(&n.data[4], m.flags);
+    for (int i = 0; i < 4; i++) wrf(&n.data[8 + i * 4], m.emissionColor[i]);
+    wrf(&n.data[24], m.emissionStrength);
+    wrf(&n.data[28], m.emissionPulse);
+    wrf(&n.data[32], m.reserved);
+    memcpy(&n.data[36], m.emissionTex, 32);
+    memcpy(&n.data[68], m.lightMapTex, 32);
+    return n;
+}
+
 static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx, size_t fxIdx, bool hasTex, uint32_t type, const std::vector<MatFxTex>& texs, RwFixStats& st) {
                     RwNode extracted; bool got = false;
                     // Клиентская постобработка Generic: словарь разбираем целиком;
                     // materialName с «pbrTerrain» запрещает назначать материалу
                     // diffuse/albedo — там свои слои ландшафта (рецепт ниже).
                     GenericParams gen; bool genOk = false; bool isTerrainMat = false;
+                    BrMatExtData brm; bool hasBrMat = false;
                     if (type == 10) {
                         const auto& blob0 = node.kids[extIdx].kids[fxIdx].data;
                         genOk = parseGenericParams(blob0.data(), blob0.size(), gen);
                         if (genOk) {
                             const std::string* mn = genericString(gen, "materialName");
                             isTerrainMat = (mn && mn->find("pbrTerrain") != std::string::npos);
+                            if (mn) {
+                                if (mn->find("emissive") != std::string::npos || mn->find("pbrEmissive") != std::string::npos) brm.flags |= BR_MAT_EMISSIVE;
+                                if (mn->find("normal") != std::string::npos || mn->find("pbrNormal") != std::string::npos) brm.flags |= BR_MAT_LIGHTMAP;
+                                if (mn->find("foliage") != std::string::npos || mn->find("pbrFoliage") != std::string::npos) brm.flags |= BR_MAT_FOLIAGE;
+                                if (isTerrainMat || mn->find("terrain") != std::string::npos) brm.flags |= BR_MAT_TERRAIN;
+                                if (mn->find("vehicle") != std::string::npos || mn->find("pbrVehicle") != std::string::npos) brm.flags |= BR_MAT_VEHICLE;
+                                if (mn->find("building") != std::string::npos || mn->find("pbrBuilding") != std::string::npos ||
+                                    mn->find("landMesh") != std::string::npos || mn->find("pbrLandMesh") != std::string::npos) brm.flags |= BR_MAT_BUILDING;
+                            }
+                            uint32_t opacityMode = 0, isTwoSided = 0, billboardMode = 0;
+                            if (genericInt(gen, "opacityMode", opacityMode)) {
+                                if (opacityMode == 1) brm.flags |= BR_MAT_OPACITY_BLEND | BR_MAT_SMOOTH_ALPHA;
+                                else if (opacityMode == 2) brm.flags |= BR_MAT_OPACITY_CUTOUT | BR_MAT_SMOOTH_ALPHA;
+                            }
+                            if (genericInt(gen, "isTwoSided", isTwoSided) && isTwoSided != 0)
+                                brm.flags |= BR_MAT_TWO_SIDED;
+                            if (genericInt(gen, "billboardMode", billboardMode) && billboardMode != 0) {
+                                brm.flags |= BR_MAT_BILLBOARD;
+                                if (billboardMode == 1) brm.flags |= BR_MAT_BILLBOARD_AXIS;
+                            }
+                            if (const GenericTexEntry* emTe = genericTex(gen, "emissionTex")) {
+                                extractGenericTexName(blob0.data(), emTe, brm.emissionTex);
+                                brm.flags |= BR_MAT_EMISSIVE;
+                            }
+                            if (const GenericTexEntry* lmTe = genericTex(gen, "lightMapTex")) {
+                                extractGenericTexName(blob0.data(), lmTe, brm.lightMapTex);
+                                brm.flags |= BR_MAT_LIGHTMAP;
+                            }
+                            float ec[4] = { 1.f, 1.f, 1.f, 1.f };
+                            float es = 1.f, ea = 1.f, ep = 0.f;
+                            bool hasEc = genericVec4(gen, "emissionColor", ec);
+                            bool hasEs = genericFloat(gen, "emissionStrength", es);
+                            bool hasEa = genericFloat(gen, "emissionAlbedoMult", ea);
+                            bool hasEp = genericFloat(gen, "emissionPulse", ep);
+                            if ((brm.flags & BR_MAT_EMISSIVE) || hasEc || hasEs || hasEa || hasEp) {
+                                for (int k = 0; k < 3; k++) {
+                                    float v = std::isfinite(ec[k]) && ec[k] > 0.f ? ec[k] : 0.f;
+                                    brm.emissionColor[k] = std::pow(v, 2.2f);
+                                }
+                                brm.emissionColor[3] = (std::isfinite(ea) && ea >= 0.f) ? ea : 1.f;
+                                float ca = (std::isfinite(ec[3]) && ec[3] >= 0.f) ? ec[3] : 1.f;
+                                brm.emissionStrength = ca * ((std::isfinite(es) && es >= 0.f) ? es : 1.f);
+                                brm.emissionPulse = (std::isfinite(ep) && ep >= 0.f) ? ep : 0.f;
+                                brm.flags |= BR_MAT_HAS_EMISSION;
+                            }
+                            hasBrMat = (brm.flags != 0 || brm.emissionTex[0] != '\0' || brm.lightMapTex[0] != '\0');
                         }
+                    } else if (type == 7) {
+                        for (auto& t : texs) {
+                            std::string nm = normTexName(matfxTexName(node.kids[extIdx].kids[fxIdx].data.data(), t));
+                            if (!nm.empty()) {
+                                strncpy(brm.emissionTex, nm.c_str(), 31);
+                                brm.flags |= BR_MAT_EMISSIVE;
+                                hasBrMat = true;
+                                break;
+                            }
+                        }
+                    } else if (type == 8 && node.kids[extIdx].kids[fxIdx].data.size() >= 5) {
+                        uint8_t mf = node.kids[extIdx].kids[fxIdx].data[4];
+                        brm.flags |= (uint32_t)(mf & 0xFF);
+                        hasBrMat = (brm.flags != 0);
                     }
                     {
                         const MatFxTex* pick = nullptr;
@@ -902,6 +1028,9 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                     // ВСЕГДА читает ещё 2 x u32 подэффектов -> перечитывал 8 байт из следующего чанка (Refl), поток
                     // сбивался, RpClumpStreamRead возвращал NULL и модель вечно перезапрашивалась (lf_kor_*_LOD2 и др.).
                     node.kids[extIdx].kids.erase(node.kids[extIdx].kids.begin() + fxIdx); st.matfxFixed++;
+                    if (hasBrMat) {
+                        node.kids[extIdx].kids.insert(node.kids[extIdx].kids.begin() + fxIdx, buildBrMatNode(brm));
+                    }
                     if (structIdx != SIZE_MAX && node.kids[structIdx].data.size() >= 28 && pbrRefl > 0.f) {
                         auto& sd = node.kids[structIdx].data;
                         float curSpec = 0.f; memcpy(&curSpec, &sd[20], 4);
@@ -1034,12 +1163,28 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
             }
             if (bad) { g.kids.erase(g.kids.begin() + i); st.binmeshDropped++; } else i++;
         }
+        // Validate ExtraVertColors (0x0253F2F9) in Geometry extension: must have >= 4 bytes,
+        // and when hasExtra != 0 must carry numVerts * 4 RGBA bytes.
+        if (!isNative && numVerts > 0) {
+            for (auto& g : node.kids) if (g.id == rwEXTENSION && g.container) for (size_t i = 0; i < g.kids.size();) {
+                auto& e = g.kids[i];
+                if (!e.container && e.id == rwEXTRAVERTCOL) {
+                    bool badExtra = e.data.size() < 4;
+                    if (!badExtra && rd32(e.data.data()) != 0 && e.data.size() < 4 + (size_t)numVerts * 4)
+                        badExtra = true;
+                    if (badExtra) { g.kids.erase(g.kids.begin() + i); st.fx2dDropped++; continue; }
+                }
+                i++;
+            }
+        }
     }
     if (node.container && node.id == rwEXTENSION) {
-        // BR-модели содержат 2dfx с count=0xFFFFFFFF и мусором: ридер SA (Rwt2dEffectPluginDataChunkReadCallBack)
+        // BR-модели содержат 2dfx (0x0253F2F8) с count=0xFFFFFFFF и мусором: ридер SA (Rwt2dEffectPluginDataChunkReadCallBack)
         // верит count -> Malloc/чтение мусора -> RpClumpStreamRead падает -> модель бесконечно перезапрашивается.
+        // ExtraVertColors (0x0253F2F9) сохраняем, отбрасывая только заведомо битые (< 4 байт).
         for (size_t i = 0; i < node.kids.size();) {
             if (!node.kids[i].container && node.kids[i].id == rw2DFX && !valid2dfx(node.kids[i].data)) { node.kids.erase(node.kids.begin() + i); st.fx2dDropped++; }
+            else if (!node.kids[i].container && node.kids[i].id == rwEXTRAVERTCOL && node.kids[i].data.size() < 4) { node.kids.erase(node.kids.begin() + i); st.fx2dDropped++; }
             else i++;
         }
     }

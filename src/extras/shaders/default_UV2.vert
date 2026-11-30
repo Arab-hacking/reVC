@@ -18,7 +18,8 @@ main(void)
 	v_tex1 = in_tex1;
 
 	if(u_atmosphere.x > 0.5 || u_surfProps.w >= 1.5){
-		v_color = BR_EvalBuildingVertexColor(in_color, u_matColor, Vertex.xyz, Normal);
+		vec4 brCol = mix(in_weights, in_color, clamp(u_colorInterp.x, 0.0, 1.0));
+		v_color = BR_EvalBuildingVertexColor(brCol, u_matColor, Vertex.xyz, Normal);
 	}else{
 		v_color = in_color;
 		v_color.rgb += u_ambLight.rgb*surfAmbient;

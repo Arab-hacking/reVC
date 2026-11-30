@@ -1,6 +1,8 @@
 uniform sampler2D tex0;
 uniform vec4 u_blurcolor;
 uniform vec4 u_blurTexel;
+uniform vec3 u_contrastMult;
+uniform vec3 u_contrastAdd;
 
 FSIN vec4 v_color;
 FSIN vec2 v_tex0;
@@ -99,10 +101,22 @@ main(void)
 		vec3 bloomTint = mix(vec3(1.03, 1.00, 0.95), 1.0 + u_blurcolor.rgb * 0.45, 0.30);
 		vec3 composed = scene + bloom * bloomTint * 0.24;
 
-		// postprocessing/Vignette.fs: subtle radial edge darkening
+		// Apply BR Colorcycle + PostFX1/2 + Brightness contrast when active
+		composed = clamp(composed * u_contrastMult + u_contrastAdd, 0.0, 1.0);
+
+		// postprocessing/Vignette.fs: server vignette or subtle radial edge darkening
 		vec2 screenUV = clamp(v_tex0 / max(u_blurTexel.zw, vec2(1.0e-4)), 0.0, 1.0) - vec2(0.5);
-		float vig = 1.0 - smoothstep(0.38, 0.78, length(screenUV)) * 0.085;
-		composed = clamp(composed * vig, 0.0, 1.0);
+		if(u_postfxVignette.w > 0.001){
+			vec2 dv = screenUV;
+			dv.x *= sqrt(max(u_postfxVignette.x, 0.01));
+			float vigDist = length(dv) * 2.0;
+			float vigT = clamp(vigDist * u_postfxVignette.y + u_postfxVignette.z, 0.0, 1.0);
+			float vigFactor = vigT * vigT * (3.0 - 2.0 * vigT) * u_postfxVignette.w;
+			composed = mix(composed, u_postfxContrast.rgb, vigFactor);
+		}else{
+			float vig = 1.0 - smoothstep(0.38, 0.78, length(screenUV)) * 0.085;
+			composed = clamp(composed * vig, 0.0, 1.0);
+		}
 
 		FRAGCOLOR(vec4(composed, 1.0));
 		return;
@@ -119,7 +133,14 @@ main(void)
 		prev = clamp(tmp, 0.0, 1.0);
 	}
 	vec4 color;
-	color.rgb = prev.rgb;
+	color.rgb = clamp(prev.rgb * u_contrastMult + u_contrastAdd, 0.0, 1.0);
+	if(u_postfxVignette.w > 0.001){
+		vec2 dv = v_tex0 - vec2(0.5);
+		dv.x *= sqrt(max(u_postfxVignette.x, 0.01));
+		float vigT = clamp(length(dv) * 2.0 * u_postfxVignette.y + u_postfxVignette.z, 0.0, 1.0);
+		float vigFactor = vigT * vigT * (3.0 - 2.0 * vigT) * u_postfxVignette.w;
+		color.rgb = mix(color.rgb, u_postfxContrast.rgb, vigFactor);
+	}
 	color.a = 1.0;
 
 	FRAGCOLOR(color);

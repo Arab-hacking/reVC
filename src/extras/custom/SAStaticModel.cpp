@@ -523,6 +523,7 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
     // we can access vertices/triangles. Don't call GL3's unsupported native
     // uninstancer (or a pipeline for another platform).
     int totalVertices = 0, totalTriangles = 0, uvSets = 0;
+    bool hasExtraColors = false;
     rw::uint32 flags = rw::Geometry::POSITIONS;
     for(size_t p = 0; p < parts.size(); p++){
         rw::Atomic *a = parts[p].atomic;
@@ -557,6 +558,8 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
                 return Fail(error, "missing texture coordinates");
         if((g->flags & rw::Geometry::PRELIT) && g->colors == nil)
             return Fail(error, "missing prelight colors");
+        if(rw::getExtraVertColors(g) != nil)
+            hasExtraColors = true;
         totalVertices += g->numVertices;
         totalTriangles += parts[p].triangles;
         if(uvSets < g->numTexCoordSets) uvSets = g->numTexCoordSets;
@@ -569,6 +572,7 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
     // No TRISTRIP or NATIVE flag: buildMeshes constructs a triangle list.
     rw::Geometry *merged = rw::Geometry::create(totalVertices, totalTriangles, flags);
     if(merged == nil) return Fail(error, "cannot allocate static geometry");
+    rw::RGBA *mergedExtra = (hasExtraColors && (flags & rw::Geometry::PRELIT)) ? rw::allocExtraVertColors(merged) : nil;
 
     std::unordered_map<rw::Material*, int> materials;
     int vbase = 0, tbase = 0;
@@ -611,6 +615,18 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
             else
                 for(int i = 0; i < g->numVertices; i++)
                     merged->colors[vbase+i] = { 255, 255, 255, 255 };
+            if(mergedExtra){
+                const rw::RGBA *srcExtra = rw::getExtraVertColors(g);
+                if(srcExtra)
+                    std::memcpy(mergedExtra+vbase, srcExtra,
+                                g->numVertices*sizeof(rw::RGBA));
+                else if(g->colors)
+                    std::memcpy(mergedExtra+vbase, g->colors,
+                                g->numVertices*sizeof(rw::RGBA));
+                else
+                    for(int i = 0; i < g->numVertices; i++)
+                        mergedExtra[vbase+i] = { 255, 255, 255, 255 };
+            }
         }
         for(int uv = 0; uv < uvSets; uv++){
             if(uv < g->numTexCoordSets)

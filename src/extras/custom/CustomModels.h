@@ -184,6 +184,8 @@ public:
 	static bool HasSkin(const char *skinname);
 	// Legacy entry point (no .btx sources are indexed in this layout).
 	static RwTexture *SkinTextureFromBtx(const char *skinname);
+	// Searches active TXDs, TexDB (.btx), and registered RW texture dictionaries.
+	static RwTexture *FindAnyTexture(const char *name);
 	static bool GetSkinImage(const char *skinname, std::vector<uint8> &out, char *ext, int extCap);
 	static int GetNumSkins(void);
 	// "name.bmp" style - the frontend skin list strips the extension itself

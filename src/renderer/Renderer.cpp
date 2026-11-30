@@ -25,6 +25,7 @@ bool GL3Atmosphere::Enabled = true;
 #include "Clock.h"
 #include "World.h"
 #include "Camera.h"
+#include "Timer.h"
 #include "ModelIndices.h"
 #include "Streaming.h"
 #include "Shadows.h"
@@ -38,6 +39,10 @@ bool GL3Atmosphere::Enabled = true;
 #include "CustomModels.h"
 #include "CustomWorld.h"
 #include "CustomTimecycle.h"
+#include "CustomZones.h"
+#endif
+#ifdef EXTENDED_COLOURFILTER
+#include "postfx.h"
 #endif
 
 bool gbShowPedRoadGroups;
@@ -1152,6 +1157,63 @@ CRenderer::ConstructRenderList(void)
 		GL3Atmosphere::Enabled ? GL3Atmosphere::Clamp01(CWeather::CloudCoverage) : 0.0f,
 		GL3Atmosphere::Enabled ? GL3Atmosphere::Clamp01(CWeather::Foggyness) : 0.0f,
 		GL3Atmosphere::Enabled ? dayNightBalance : 0.0f));
+#endif
+	rw::setSkyUnderColor(rw::makeRGBAf(
+		CTimeCycle::GetSkyUnderRed() / 255.0f,
+		CTimeCycle::GetSkyUnderGreen() / 255.0f,
+		CTimeCycle::GetSkyUnderBlue() / 255.0f,
+		1.0f));
+#ifdef ANDROID
+	rw::setLightmapMulti(0.65f);
+#else
+	rw::setLightmapMulti(1.0f);
+#endif
+	{
+		float grade12[12] = { 1,0,0,0, 0,1,0,0, 0,0,1,0 };
+		float inlineFlag = 0.0f;
+#ifdef CUSTOM_MODELS
+		if(CCustomTimecycle::HasColorcycle()){
+			float mult[3], add[3];
+			CCustomTimecycle::ComputePostFXContrast(
+				CWeather::OldWeatherType, CWeather::NewWeatherType, CWeather::InterpolationValue,
+				mult, add);
+			grade12[0] = mult[0]; grade12[3]  = add[0];
+			grade12[5] = mult[1]; grade12[7]  = add[1];
+			grade12[10] = mult[2]; grade12[11] = add[2];
+#ifdef EXTENDED_COLOURFILTER
+			inlineFlag = CPostFX::IsInlineGradingActive() ? 1.0f : 0.0f;
+#else
+			inlineFlag = 1.0f;
+#endif
+		}
+#endif
+		rw::setColorGradeMatrix(grade12);
+		float vigParams[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+		float vigColor[4] = { 0.0f, 0.0f, 0.0f, inlineFlag };
+#ifdef EXTENDED_COLOURFILTER
+		CPostFX::UpdateVignette(CTimer::GetTimeStep());
+		float aspect = (Scene.camera && RwCameraGetRaster(Scene.camera) && RwRasterGetHeight(RwCameraGetRaster(Scene.camera)) > 0)
+			? (float)RwRasterGetWidth(RwCameraGetRaster(Scene.camera)) / (float)RwRasterGetHeight(RwCameraGetRaster(Scene.camera))
+			: (16.0f / 9.0f);
+		CPostFX::GetVignetteShaderParams(vigParams, vigColor, aspect);
+		vigColor[3] = inlineFlag;
+#endif
+		rw::setPostFXVignette(vigParams, vigColor);
+	}
+#ifdef CUSTOM_MODELS
+	{
+		uint8 sr = 255, sg = 255, sb = 255, sa = 255;
+		CCustomZones::SnowColour(sr, sg, sb, sa);
+		float sc[4] = { sr / 255.0f, sg / 255.0f, sb / 255.0f, sa / 255.0f };
+		RwTexture *snowTex = CCustomZones::SnowEnabled()
+			? CCustomModels::FindAnyTexture(CCustomZones::SnowTexture())
+			: nil;
+		rw::setSnowParams(
+			CCustomZones::SnowTile(),
+			CCustomZones::SnowAmount(),
+			CCustomZones::SnowEnabled() ? 1.0f : 0.0f,
+			sc, snowTex);
+	}
 #endif
 #endif
 

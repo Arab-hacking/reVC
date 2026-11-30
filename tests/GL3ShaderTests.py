@@ -267,6 +267,246 @@ class GL3ShaderTests(unittest.TestCase):
             self.assertEqual(src.count("{"), src.count("}"), f"{name} unbalanced braces")
             self.assertEqual(src.count("("), src.count(")"), f"{name} unbalanced parens")
 
+    def test_all_glsl_variants_preprocessor_and_contracts(self):
+        """Static GLSL preprocessor + syntax/signature validator across all 5 GLSL versions."""
+        def strip_comments(src):
+            src = re.sub(r'/\*.*?\*/', '', src, flags=re.S)
+            return re.sub(r'//.*', '', src)
+
+        def eval_expr(expr, defs):
+            expr = expr.strip()
+            expr = re.sub(r'\bdefined\s*\(\s*(\w+)\s*\)', lambda m: "1" if m.group(1) in defs else "0", expr)
+            expr = re.sub(r'\bdefined\s+(\w+)\b', lambda m: "1" if m.group(1) in defs else "0", expr)
+            expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+            def repl_id(m):
+                w = m.group(0)
+                if w in ("and", "or", "not"):
+                    return w
+                val = defs.get(w, "0")
+                return str(val) if val not in ("", None) else "1"
+            expr = re.sub(r'\b[A-Za-z_]\w*\b', repl_id, expr)
+            try:
+                return bool(eval(expr, {"__builtins__": {}}, {}))
+            except Exception:
+                return True
+
+        def preprocess(src):
+            defs = {}
+            out = []
+            stack = []
+            for line in src.splitlines():
+                s = line.strip()
+                if s.startswith("#"):
+                    m = re.match(r'#\s*(\w+)(.*)', s)
+                    if m:
+                        kw, rest = m.group(1), m.group(2).strip()
+                        pa = all(x[2] for x in stack)
+                        if kw == "ifdef":
+                            c = pa and (rest.split()[0] in defs)
+                            stack.append([pa, c, c]); continue
+                        elif kw == "ifndef":
+                            c = pa and (rest.split()[0] not in defs)
+                            stack.append([pa, c, c]); continue
+                        elif kw == "if":
+                            c = pa and eval_expr(rest, defs)
+                            stack.append([pa, c, c]); continue
+                        elif kw == "elif":
+                            if stack:
+                                p_a, bt, _ = stack[-1]
+                                c = p_a and (not bt) and eval_expr(rest, defs)
+                                stack[-1] = [p_a, bt or c, c]
+                            continue
+                        elif kw == "else":
+                            if stack:
+                                p_a, bt, _ = stack[-1]
+                                stack[-1] = [p_a, True, p_a and (not bt)]
+                            continue
+                        elif kw == "endif":
+                            if stack:
+                                stack.pop()
+                            continue
+                        elif kw == "define" and pa:
+                            dm = re.match(r'(\w+)(?:\s+(.*))?$', rest)
+                            if dm:
+                                defs[dm.group(1)] = (dm.group(2) or "1").strip()
+                        elif kw == "undef" and pa:
+                            defs.pop(rest.split()[0], None)
+                if all(x[2] for x in stack):
+                    out.append(line)
+            return "\n".join(out), defs
+
+        def split_args(arg_str):
+            if not arg_str.strip():
+                return []
+            args, depth, cur = [], 0, []
+            for ch in arg_str:
+                if ch in "([{": depth += 1
+                elif ch in ")]}": depth -= 1
+                if ch == "," and depth == 0:
+                    args.append("".join(cur).strip()); cur = []
+                else:
+                    cur.append(ch)
+            if cur:
+                args.append("".join(cur).strip())
+            return args
+
+        def extract_cstr(text, var):
+            blk = text.split("static const char *" + var + " =\n", 1)[1].split(";\n", 1)[0]
+            return "".join(ast.literal_eval(t) for t in re.findall(r'"(?:[^"\\]|\\.)*"', blk))
+
+        pipes_cpp = (ROOT / "src/extras/custompipes_gl.cpp").read_text()
+        water_cpp = (ROOT / "src/renderer/WaterLevel.cpp").read_text()
+        sky_cpp = (ROOT / "src/extras/custom/CustomSky.cpp").read_text()
+        inline_pairs = [
+            ("skyDome", extract_cstr(sky_cpp, "s_skyDomeVertSrc"), extract_cstr(sky_cpp, "s_skyDomeFragSrc"), "", ""),
+            ("neoTerrain", extract_cstr(pipes_cpp, "neoTerrain_vert_src"), extract_cstr(pipes_cpp, "neoTerrain_frag_src"), FULL_LIGHTS, ""),
+            ("mobileWater", extract_cstr(water_cpp, "s_mobileWaterVS"), extract_cstr(water_cpp, "s_mobileWaterFS"), "", ""),
+        ]
+
+        h_vs = embedded_source(VENDOR / "header.vert")
+        h_fs = embedded_source(VENDOR / "header.frag")
+        for version in ("330", "120", "310es", "300es", "100es"):
+            decl = shader_decl(version)
+            combos = []
+            for name, vs, fs, vs_def, fs_def in PROGRAMS:
+                alpha_variants = (False, True) if name.startswith(("default", "skin", "matfx", "shadow_")) else (False,)
+                for no_alpha in alpha_variants:
+                    combos.append((
+                        f"{name}:noalpha={no_alpha}",
+                        decl + vs_def + h_vs + embedded_source(vs),
+                        decl + fs_def + ("#define NO_ALPHATEST\n" if no_alpha else "") + h_fs + embedded_source(fs),
+                    ))
+            for name, vs_b, fs_b, vs_def, fs_def in inline_pairs:
+                combos.append((name, decl + vs_def + h_vs + vs_b, decl + fs_def + h_fs + fs_b))
+
+            for label, vs_raw, fs_raw in combos:
+                with self.subTest(version=version, program=label):
+                    vs_pp, vs_defs = preprocess(strip_comments(vs_raw))
+                    fs_pp, fs_defs = preprocess(strip_comments(fs_raw))
+                    self.assertEqual(vs_pp.count("{"), vs_pp.count("}"))
+                    self.assertEqual(vs_pp.count("("), vs_pp.count(")"))
+                    self.assertEqual(fs_pp.count("{"), fs_pp.count("}"))
+                    self.assertEqual(fs_pp.count("("), fs_pp.count(")"))
+
+                    vs_outs = {re.sub(r'\s+', ' ', x.strip())
+                               for x in re.findall(r'\bVSOUT\s+((?:flat\s+|smooth\s+)?\w+\s+\w+(?:\[\d+\])?)\s*;', vs_pp)}
+                    fs_ins = {re.sub(r'\s+', ' ', x.strip())
+                              for x in re.findall(r'\bFSIN\s+((?:flat\s+|smooth\s+)?\w+\s+\w+(?:\[\d+\])?)\s*;', fs_pp)}
+                    self.assertEqual(fs_ins, vs_outs)
+
+                    decls_sampler = set(re.findall(r'\buniform\s+sampler\w+\s+(tex\d+)\s*;', fs_pp))
+                    used_sampler = set(re.findall(r'\btexture(?:2D|Lod|2DLod|Proj|2DProj)?\s*\(\s*(tex\d+)\b', fs_pp))
+                    self.assertEqual(used_sampler - decls_sampler, set())
+
+                    if version in ("120", "100es"):
+                        for code in (vs_pp, fs_pp):
+                            self.assertNotIn("layout(", code)
+                            self.assertIsNone(re.search(r'\bswitch\s*\(', code))
+                        if version == "100es":
+                            for code in (vs_pp, fs_pp):
+                                self.assertIsNone(re.search(r'\btextureLod\s*\(', code))
+
+                    for code, defs in ((vs_pp, vs_defs), (fs_pp, fs_defs)):
+                        fn_sigs = {}
+                        for m in re.finditer(r'(?:^|\n)\s*(?:void|float|vec[234]|mat[234]|int|bool)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:\{|;)', code):
+                            fname = m.group(1)
+                            pr = m.group(2).strip()
+                            fn_sigs.setdefault(fname, set()).add(0 if pr in ("", "void") else len(split_args(pr)))
+                        for m in re.finditer(r'\b([A-Za-z_]\w*)\s*\(', code):
+                            fname = m.group(1)
+                            if fname not in fn_sigs:
+                                continue
+                            if re.search(r'(?:void|float|vec[234]|mat[234]|int|bool)\s+$', code[max(0, m.start()-20):m.start()]):
+                                continue
+                            idx = m.end(); depth = 1; start = idx
+                            while idx < len(code) and depth > 0:
+                                if code[idx] == "(": depth += 1
+                                elif code[idx] == ")": depth -= 1
+                                idx += 1
+                            if depth == 0:
+                                self.assertIn(len(split_args(code[start:idx-1])), fn_sigs[fname],
+                                              f"{fname}() wrong arity")
+                        self.assertEqual(re.findall(r'(?<![A-Za-z0-9_])\d+\.\d*[fF]\b', code), [])
+                        code_no_pp = "\n".join(l for l in code.splitlines() if not l.strip().startswith("#"))
+                        declared_u = set(re.findall(r'\buniform\s+\w+\s+(\w+)(?:\[\w+\])?\s*;', code_no_pp)) | set(defs.keys())
+                        used_u = set(re.findall(r'\b(u_[A-Za-z0-9_]+)\b', code_no_pp))
+                        self.assertEqual(used_u - declared_u, set())
+
+    def test_br_stage1_to_3_shader_and_pipeline_contracts(self):
+        h_vs = embedded_source(VENDOR / "header.vert")
+        h_fs = embedded_source(VENDOR / "header.frag")
+        def_vs = embedded_source(VENDOR / "default.vert")
+        mat_vs = embedded_source(VENDOR / "matfx_env.vert")
+        uv2_vs = embedded_source(EXTRAS / "default_UV2.vert")
+        simple_fs = embedded_source(VENDOR / "simple.frag")
+        mat_fs = embedded_source(VENDOR / "matfx_env.frag")
+        world_fs = embedded_source(EXTRAS / "neoWorldVC.frag")
+        veh_fs = embedded_source(EXTRAS / "neoVehicle.frag")
+        cf_fs = embedded_source(EXTRAS / "colourfilterVC.frag")
+        ct_fs = embedded_source(EXTRAS / "contrast.frag")
+
+        gl3dev_cpp = (ROOT / "vendor/librw/src/gl/gl3device.cpp").read_text()
+        gl3render_cpp = (ROOT / "vendor/librw/src/gl/gl3render.cpp").read_text()
+        gl3matfx_cpp = (ROOT / "vendor/librw/src/gl/gl3matfx.cpp").read_text()
+        gl3skin_cpp = (ROOT / "vendor/librw/src/gl/gl3skin.cpp").read_text()
+        pipes_cpp = (ROOT / "src/extras/custompipes_gl.cpp").read_text()
+        water_cpp = (ROOT / "src/renderer/WaterLevel.cpp").read_text()
+        sky_cpp = (ROOT / "src/extras/custom/CustomSky.cpp").read_text()
+        postfx_cpp = (ROOT / "src/extras/postfx.cpp").read_text()
+        main_cpp = (ROOT / "src/core/main.cpp").read_text()
+
+        # Global BR Stage 1-3 uniforms declared & registered
+        for u in ("u_colorInterp", "u_clipPlane", "u_snowParams", "u_snowColor",
+                  "u_skyUnderColor", "u_emissiveColorAlpha", "u_emissiveStrength",
+                  "u_emissiveSaturation", "u_postfxVignette", "u_postfxContrast"):
+            self.assertIn(u, h_fs)
+            self.assertIn(f'registerUniform("{u}"', gl3dev_cpp)
+        self.assertIn("u_colorInterp", h_vs)
+        for s in ("uniform sampler2D tex3;", "uniform sampler2D tex5;"):
+            self.assertIn(s, h_fs)
+
+        # Day/night ExtraVertColors interpolation in all 4 world/building vertex shaders
+        for src in (def_vs, mat_vs, uv2_vs, pipes_cpp):
+            self.assertIn("u_colorInterp.x", src)
+
+        # BR helper functions in header.frag & usage across pipelines
+        for fn in ("BR_CheckClipPlane", "BR_ApplyColorGradeMatrix", "BR_ApplySnow", "BR_EvalEmissiveContribution"):
+            self.assertIn(fn, h_fs)
+        for src in (simple_fs, mat_fs, world_fs, veh_fs, pipes_cpp):
+            self.assertIn("BR_CheckClipPlane(", src)
+        for src in (simple_fs, world_fs):
+            self.assertIn("BR_EvalEmissiveContribution(", src)
+        for src in (cf_fs, ct_fs):
+            self.assertIn("u_postfxVignette", src)
+            self.assertIn("u_postfxContrast", src)
+
+        # 2-pass smooth alpha + snow stage 3 + BR material bind/finish
+        self.assertIn("setupBrMaterialForMesh", gl3dev_cpp)
+        self.assertIn("finishBrMaterialForMesh", gl3dev_cpp)
+        self.assertIn("bindSnowTextureStage", gl3dev_cpp)
+        self.assertIn("drawBrInstWithSmoothAlpha", gl3render_cpp)
+        self.assertIn("242", gl3render_cpp)
+        for src in (gl3render_cpp, gl3matfx_cpp, gl3skin_cpp):
+            self.assertIn("setupBrMaterialForMesh", src)
+            self.assertIn("finishBrMaterialForMesh", src)
+            self.assertIn("drawBrInstWithSmoothAlpha", src)
+
+        # Terrain texture stages {1, 2, 4, 6} + mask on stage 7 without clobbering 3 & 5
+        self.assertIn("{ 1, 2, 4, 6 }", pipes_cpp)
+        self.assertIn("setTexture(7,", pipes_cpp)
+        self.assertIn("uniform sampler2D tex6;", pipes_cpp)
+        self.assertIn("uniform sampler2D tex7;", pipes_cpp)
+
+        # Water RT planar reflection + pass wrappers + SkyUnderColor
+        self.assertIn("u_waterReflVP", water_cpp)
+        self.assertIn("uniform sampler2D tex8;", water_cpp)
+        self.assertIn("BeginWaterShaderPass", water_cpp)
+        self.assertIn("EndWaterShaderPass", water_cpp)
+        self.assertIn("RenderReflection", water_cpp)
+        self.assertIn("CWaterLevel::RenderReflection()", main_cpp)
+        self.assertIn("u_skyUnderColor", sky_cpp)
+        self.assertIn("ResetVignette()", postfx_cpp)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -228,9 +228,17 @@ defaultInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
 			a++;
 		}
 
-		// Prelighting
+		// Prelighting: ATTRIB_COLOR = night (ExtraVertColors), ATTRIB_WEIGHTS = day (geo->colors)
 		if(isPrelit){
 			a->index = ATTRIB_COLOR;
+			a->size = 4;
+			a->type = GL_UNSIGNED_BYTE;
+			a->normalized = GL_TRUE;
+			a->offset = stride;
+			stride += 4;
+			a++;
+
+			a->index = ATTRIB_WEIGHTS;
 			a->size = 4;
 			a->type = GL_UNSIGNED_BYTE;
 			a->normalized = GL_TRUE;
@@ -291,18 +299,28 @@ defaultInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
 			header->totalNumVertex, a->stride);
 	}
 
-	// Prelighting
+	// Prelighting: ATTRIB_COLOR = ExtraVertColors (fallback geo->colors), ATTRIB_WEIGHTS = geo->colors
 	if(isPrelit && (!reinstance || geo->lockedSinceInst&Geometry::LOCKPRELIGHT)){
+		AttribDesc *w;
 		for(a = attribs; a->index != ATTRIB_COLOR; a++)
 			;
+		for(w = attribs; w->index != ATTRIB_WEIGHTS; w++)
+			;
+		RGBA *extraCols = getExtraVertColors(geo);
+		RGBA *nightSrc = extraCols ? extraCols : geo->colors;
 		int n = header->numMeshes;
 		InstanceData *inst = header->inst;
 		while(n--){
 			assert(inst->minVert != 0xFFFFFFFF);
-			inst->vertexAlpha = instColor(VERT_RGBA,
-				verts + a->offset + a->stride*inst->minVert,
+			bool32 dayA = instColor(VERT_RGBA,
+				verts + w->offset + w->stride*inst->minVert,
 				geo->colors + inst->minVert,
+				inst->numVertices, w->stride);
+			bool32 nightA = instColor(VERT_RGBA,
+				verts + a->offset + a->stride*inst->minVert,
+				nightSrc + inst->minVert,
 				inst->numVertices, a->stride);
+			inst->vertexAlpha = dayA || nightA;
 			inst++;
 		}
 	}

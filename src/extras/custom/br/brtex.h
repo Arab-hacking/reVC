@@ -489,7 +489,7 @@ static inline void collectTextureNames(const uint8_t* p, size_t n, std::vector<s
                 o += 12 + csz;
             }
         } else if (id == 0x120 && sz >= 4) {
-            // текстуры внутри RpMatFX (envmap/bump/dual и BR-PBR тип 10): для типа 10 берём только ту, что станет диффузной
+            // текстуры внутри RpMatFX (envmap/bump/dual и BR-PBR тип 10): для типа 10 берём диффуз/emission/lightMap
             std::vector<br::MatFxTex> mt; uint32_t type = br::matfxTextures(body, sz, mt);
             const br::MatFxTex* pick = nullptr;
             if (type == 9) { for (auto& t : mt) { if (t.key == "landscapeMask") pick = &t; } }
@@ -498,7 +498,21 @@ static inline void collectTextureNames(const uint8_t* p, size_t n, std::vector<s
                 if (!pick) { for (auto& t : mt) { if (t.key == "albedoTex") pick = &t; } }
                 if (!pick) { for (auto& t : mt) { if (t.key == "baseColorTex" || t.key == "colorTex") pick = &t; } }
             }
-            for (auto& t : mt) { if ((type == 10 || type == 9) && &t != pick) continue; collectTextureNames(body + t.off, t.len, out, depth + 1); }
+            for (auto& t : mt) {
+                if (type == 9 && &t != pick) continue;
+                if (type == 10 && &t != pick && t.key != "emissionTex" && t.key != "lightMapTex") continue;
+                collectTextureNames(body + t.off, t.len, out, depth + 1);
+            }
+        } else if (id == br::rwBRMAT && sz >= 100) {
+            for (int f = 0; f < 2; f++) {
+                const char* raw = (const char*)(body + (f == 0 ? 36 : 68));
+                std::string s(raw, strnlen(raw, 32));
+                if (!s.empty()) {
+                    std::string l = br::normTexName(s);
+                    if (!l.empty() && std::find(out.begin(), out.end(), l) == out.end())
+                        out.push_back(l);
+                }
+            }
         } else if (depth < 32) {
             switch (id) { case 0x03: case 0x07: case 0x08: case 0x0E: case 0x0F: case 0x10: case 0x14: case 0x1A: case 0x2B: case 0x05: case 0x12:
                 collectTextureNames(body, sz, out, depth + 1); break; default: break; }

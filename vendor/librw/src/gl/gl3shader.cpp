@@ -355,7 +355,7 @@ Shader::create(const char **vsrc, const char **fsrc)
 	glUseProgram(program);
 	char name[64];
 	GLint loc;
-	for(i = 0; i < 8; i++){
+	for(i = 0; i < 10; i++){
 		sprintf(name, "tex%d", i);
 		loc = glGetUniformLocation(program, name);
 		if(loc >= 0)

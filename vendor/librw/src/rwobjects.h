@@ -446,7 +446,49 @@ struct Material
 	uint32 streamGetSize(void);
 };
 
+struct Geometry;
+
 void registerMaterialRightsPlugin(void);
+void registerExtraVertColorsPlugin(void);
+RGBA* getExtraVertColors(const Geometry *geo);
+RGBA* allocExtraVertColors(Geometry *geo);
+
+enum BrMaterialFlags
+{
+	BR_MATF_OPACITY_BLEND  = 1u << 0,
+	BR_MATF_OPACITY_CUTOUT = 1u << 1,
+	BR_MATF_SMOOTH_ALPHA   = 1u << 2,
+	BR_MATF_TWO_SIDED      = 1u << 3,
+	BR_MATF_BILLBOARD      = 1u << 5,
+	BR_MATF_BILLBOARD_AXIS = 1u << 6,
+	BR_MATF_EMISSIVE       = 1u << 8,
+	BR_MATF_LIGHTMAP       = 1u << 9,
+	BR_MATF_FOLIAGE        = 1u << 10,
+	BR_MATF_TERRAIN        = 1u << 11,
+	BR_MATF_VEHICLE        = 1u << 12,
+	BR_MATF_BUILDING       = 1u << 13,
+	BR_MATF_HAS_EMISSION   = 1u << 14,
+};
+
+struct BrMaterialExt
+{
+	uint32 flags;
+	float32 emissionColor[4];
+	float32 emissionStrength;
+	float32 emissionPulse;
+	Texture *emissionTex;
+	Texture *lightMapTex;
+	char emissionTexName[32];
+	char lightMapTexName[32];
+	uint8 localInvGammaKey;
+	float32 pulseAccum;
+	uint32 lastPulseTimeMs;
+};
+
+void registerBrMaterialPlugin(void);
+BrMaterialExt* getBrMaterialExt(Material *mat);
+const BrMaterialExt* getBrMaterialExt(const Material *mat);
+Texture* resolveBrMaterialTexture(Texture *&cached, const char *name);
 
 struct Mesh
 {

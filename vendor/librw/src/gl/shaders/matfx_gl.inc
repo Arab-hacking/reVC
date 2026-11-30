@@ -1,22 +1,28 @@
 const char *matfx_env_vert_src =
 "uniform vec4 u_colorClamp;\n"
 "uniform vec4 u_envColor;\n"
+
 "VSIN(ATTRIB_POS)	vec3 in_pos;\n"
+
 "VSOUT vec4 v_color;\n"
 "VSOUT vec4 v_envColor;\n"
 "VSOUT vec2 v_tex0;\n"
 "VSOUT float v_fog;\n"
 "VSOUT vec3 v_worldPos;\n"
 "VSOUT vec3 v_worldNormal;\n"
+
 "void\n"
 "main(void)\n"
 "{\n"
 "	vec4 Vertex = u_world * vec4(in_pos, 1.0);\n"
 "	gl_Position = u_proj * u_view * Vertex;\n"
 "	vec3 Normal = mat3(u_world) * in_normal;\n"
+
 "	v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;\n"
+
 "	if(u_atmosphere.x > 0.5 || u_surfProps.w >= 1.5){\n"
-"		v_color = BR_EvalBuildingVertexColor(in_color, u_matColor, Vertex.xyz, Normal);\n"
+"		vec4 brCol = mix(in_weights, in_color, clamp(u_colorInterp.x, 0.0, 1.0));\n"
+"		v_color = BR_EvalBuildingVertexColor(brCol, u_matColor, Vertex.xyz, Normal);\n"
 "		v_envColor = u_envColor;\n"
 "	}else{\n"
 "		v_color = in_color;\n"
@@ -26,6 +32,7 @@ const char *matfx_env_vert_src =
 "		v_envColor = max(v_color, u_colorClamp) * u_envColor;\n"
 "		v_color *= u_matColor;\n"
 "	}\n"
+
 "	v_worldPos = Vertex.xyz;\n"
 "	v_worldNormal = Normal;\n"
 "	v_fog = DoFogEye(Vertex.xyz);\n"
@@ -35,23 +42,30 @@ const char *matfx_env_frag_src =
 "uniform sampler2D tex0;\n"
 "uniform sampler2D tex1;\n"
 "uniform mat4 u_texMatrix;\n"
+
 "uniform vec4 u_fxparams;\n"
+
 "#define shininess (u_fxparams.x)\n"
 "#define disableFBA (u_fxparams.y)\n"
+
 "FSIN vec4 v_color;\n"
 "FSIN vec4 v_envColor;\n"
 "FSIN vec2 v_tex0;\n"
 "FSIN float v_fog;\n"
 "FSIN vec3 v_worldPos;\n"
 "FSIN vec3 v_worldNormal;\n"
+
 "void\n"
 "main(void)\n"
 "{\n"
 "	vec4 texCol = texture(tex0, vec2(v_tex0.x, 1.0-v_tex0.y));\n"
 "	float outAlpha = clamp(texCol.a * v_color.a, 0.0, 1.0);\n"
 "	DoAlphaTest(outAlpha);\n"
+"	BR_CheckClipPlane(v_worldPos);\n"
+
 "	float visibility = AtmosphereVisibility(v_worldPos, v_fog);\n"
 "	float fba = max(outAlpha, disableFBA);\n"
+
 "	if(u_atmosphere.x < 0.5){\n"
 "		vec4 pass1 = v_color * texCol;\n"
 "		float hasVN0;\n"
@@ -69,11 +83,13 @@ const char *matfx_env_frag_src =
 "		FRAGCOLOR(legacyCol);\n"
 "		return;\n"
 "	}\n"
+
 "	float hasVertNormal;\n"
 "	vec3 N = ResolveWorldNormal(v_worldPos, v_worldNormal, hasVertNormal);\n"
 "	vec3 toEye = u_eye.xyz - v_worldPos;\n"
 "	vec3 V = toEye * inversesqrt(max(dot(toEye, toEye), 1.0e-6));\n"
 "	float envCoef = clamp(shininess, 0.0, 1.0);\n"
+
 "	if(u_atmosphere.x >= 1.5){\n"
 "		vec3 mRefl = reflect(-V, N);\n"
 "		vec2 mEnvUV = (u_texMatrix * vec4(mRefl, 1.0)).xy;\n"
@@ -100,14 +116,18 @@ const char *matfx_env_frag_src =
 "		FRAGCOLOR(mOut);\n"
 "		return;\n"
 "	}\n"
+
 "	float smoothness = mix(0.25, 0.92, envCoef);\n"
 "	float linRough = 1.0 - smoothness;\n"
 "	float ggxAlpha = max(1.0e-4, linRough * linRough);\n"
+
 "	vec3 roughR = BR_GetRoughReflectionVec(reflect(-V, N), N, ggxAlpha);\n"
 "	vec2 envUV = (u_texMatrix * vec4(roughR, 1.0)).xy;\n"
 "	vec3 envLin = BR_SRGBtoLINEAR(texture(tex1, envUV)).rgb * v_envColor.rgb;\n"
-"	vec3 albedoLin = BR_SRGBtoLINEAR(texCol).rgb * max(v_color.rgb, vec3(0.0));\n"
+"	vec3 snowColSrgb = BR_ApplySnow(texCol.rgb, v_worldPos, N, u_emissiveStrength.z);\n"
+"	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowColSrgb, 1.0)).rgb * max(v_color.rgb, vec3(0.0));\n"
 "	float whitePoint = max(u_skyAmbient.a, 2.5);\n"
+
 "	vec4 color;\n"
 "	if(outAlpha >= 0.98){\n"
 "		vec3 hdr = BR_ShadeMaterialHDR(\n"
@@ -135,6 +155,7 @@ const char *matfx_env_frag_src =
 "		color.rgb = clamp(mix(u_fogColor.rgb, baseLdr, visibility) * outAlpha + specLdr * fba * visibility, 0.0, 1.0);\n"
 "		color.a = clamp(outAlpha + br_luminance(specLdr) * 0.35 * (1.0 - outAlpha), 0.0, 1.0);\n"
 "	}\n"
+
 "	FRAGCOLOR(color);\n"
 "}\n"
 ;

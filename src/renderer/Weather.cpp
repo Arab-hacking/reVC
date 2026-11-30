@@ -19,6 +19,9 @@
 #include "ZoneCull.h"
 #include "SpecialFX.h"
 #include "Replay.h"
+#ifdef CUSTOM_MODELS
+#include "CustomTimecycle.h"
+#endif
 
 int32 CWeather::SoundHandle = -1;
 
@@ -246,9 +249,14 @@ void CWeather::Update(void)
 		CloudCoverage = 0.0f;
 	if (NewWeatherType != WEATHER_SUNNY && OldWeatherType != WEATHER_EXTRA_SUNNY)
 		CloudCoverage += InterpolationValue;
-	
-	// Fog disabled globally
-	Foggyness = 0.0f;
+
+	// Foggyness (active for WEATHER_FOGGY == 3, matching BR CWeather::Update)
+	if (OldWeatherType == WEATHER_FOGGY)
+		Foggyness = 1.0f - InterpolationValue;
+	else
+		Foggyness = 0.0f;
+	if (NewWeatherType == WEATHER_FOGGY)
+		Foggyness += InterpolationValue;
 
 	// Extra Sunnyness
 	if (OldWeatherType == WEATHER_EXTRA_SUNNY)
@@ -280,9 +288,25 @@ void CWeather::Update(void)
 			SunGlare *= (1.0f - (CGeneral::GetRandomNumber()&0x1F)*0.007f);
 	}
 
-	Wind = InterpolationValue * Windyness[NewWeatherType] + (1.0f - InterpolationValue) * Windyness[OldWeatherType];
+	int oldWIdx = (OldWeatherType >= 0) ? (OldWeatherType % 6) : 0;
+	int newWIdx = (NewWeatherType >= 0) ? (NewWeatherType % 6) : 0;
+	Wind = InterpolationValue * Windyness[newWIdx] + (1.0f - InterpolationValue) * Windyness[oldWIdx];
 	WindClipped = Min(1.0f, Wind);
 
+#ifdef CUSTOM_MODELS
+	if (CCustomTimecycle::IsActive()) {
+		if (CClock::GetHours() >= 21)
+			TrafficLightBrightness = 1.0f;
+		else if (CClock::GetHours() >= 20)
+			TrafficLightBrightness = CClock::GetMinutes() / 60.0f;
+		else if (CClock::GetHours() >= 7)
+			TrafficLightBrightness = 0.0f;
+		else if (CClock::GetHours() >= 6)
+			TrafficLightBrightness = 1.0f - CClock::GetMinutes() / 60.0f;
+		else
+			TrafficLightBrightness = 1.0f;
+	} else
+#endif
 	if (CClock::GetHours() > 20)
 		TrafficLightBrightness = 1.0f;
 	else if (CClock::GetHours() > 19)

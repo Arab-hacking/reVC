@@ -80,6 +80,9 @@ public:		// the tables are written by the game code and the custom loader
 	static int32 m_nCurrentSkyBottomRed;
 	static int32 m_nCurrentSkyBottomGreen;
 	static int32 m_nCurrentSkyBottomBlue;
+	static int32 m_nCurrentSkyUnderRed;
+	static int32 m_nCurrentSkyUnderGreen;
+	static int32 m_nCurrentSkyUnderBlue;
 	static int32 m_nCurrentSunCoreRed;
 	static int32 m_nCurrentSunCoreGreen;
 	static int32 m_nCurrentSunCoreBlue;
@@ -123,6 +126,7 @@ public:
 	static float m_ExtraColourInter;
 	static int32 m_CurrentStoredValue;
 	static CVector m_VectorToSun[16];
+	static CVector m_ShadowSunVector[16];
 	static float m_fShadowFrontX[16];
 	static float m_fShadowFrontY[16];
 	static float m_fShadowSideX[16];
@@ -151,6 +155,9 @@ public:
 	static int32 GetSkyBottomRed(void) { return m_nCurrentSkyBottomRed; }
 	static int32 GetSkyBottomGreen(void) { return m_nCurrentSkyBottomGreen; }
 	static int32 GetSkyBottomBlue(void) { return m_nCurrentSkyBottomBlue; }
+	static int32 GetSkyUnderRed(void) { return m_nCurrentSkyUnderRed; }
+	static int32 GetSkyUnderGreen(void) { return m_nCurrentSkyUnderGreen; }
+	static int32 GetSkyUnderBlue(void) { return m_nCurrentSkyUnderBlue; }
 	static int32 GetSunCoreRed(void) { return m_nCurrentSunCoreRed; }
 	static int32 GetSunCoreGreen(void) { return m_nCurrentSunCoreGreen; }
 	static int32 GetSunCoreBlue(void) { return m_nCurrentSunCoreBlue; }
@@ -196,6 +203,7 @@ public:
 	static void StartExtraColour(int32 c, bool fade);
 	static void StopExtraColour(bool fade);
 	static CVector &GetSunDirection(void) { return m_VectorToSun[m_CurrentStoredValue]; }
+	static CVector &GetShadowSunDirection(void) { return m_ShadowSunVector[m_CurrentStoredValue]; }
 	static float GetShadowFrontX(void) { return m_fShadowFrontX[m_CurrentStoredValue]; }
 	static float GetShadowFrontY(void) { return m_fShadowFrontY[m_CurrentStoredValue]; }
 	static float GetShadowSideX(void) { return m_fShadowSideX[m_CurrentStoredValue]; }

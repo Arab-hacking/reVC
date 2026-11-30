@@ -35,8 +35,11 @@
 #include "CommonWater.h"
 #include "SavehDiag.h"
 #endif
-#if defined(ANDROID) && defined(LIBRW) && defined(RW_GL3)
+#if defined(LIBRW) && defined(RW_GL3)
 #include "GL3Atmosphere.h"
+#include "Renderer.h"
+#include "CustomSky.h"
+#include "Game.h"
 #endif
 
 #define RwIm3DVertexSet_RGBA(vert, rgba) RwIm3DVertexSetRGBA(vert, rgba.red, rgba.green, rgba.blue, rgba.alpha) // (RwRGBAAssign(&(_dst)->color, &_src))
@@ -348,22 +351,32 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	printf("Done Initing waterlevels\n");
 }
 
-#if defined(ANDROID) && defined(LIBRW) && defined(RW_GL3)
+#if defined(LIBRW) && defined(RW_GL3)
 static rw::gl3::Shader *s_mobileWaterShader = nil;
 static GLint s_uMobileWaterParamsLoc = -1;
+static GLint s_uWaterReflVPLoc = -1;
 static bool s_mobileWaterShaderTried = false;
 
+static rw::Camera *s_waterReflCam = nil;
+static rw::Texture *s_waterReflTex = nil;
+static bool s_waterReflInitTried = false;
+static bool s_waterReflValid = false;
+static float s_waterReflVP[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+
 static const char *s_mobileWaterVS =
+"uniform mat4 u_waterReflVP;\n"
 "VSIN(ATTRIB_POS) vec3 in_pos;\n"
 "VSOUT vec3 v_worldPos;\n"
 "VSOUT vec4 v_color;\n"
 "VSOUT vec2 v_tex0;\n"
 "VSOUT float v_fog;\n"
+"VSOUT vec4 v_reflPos;\n"
 "void main(void)\n"
 "{\n"
 "	vec4 Vertex = u_world * vec4(in_pos, 1.0);\n"
 "	v_worldPos = Vertex.xyz;\n"
 "	gl_Position = u_proj * u_view * Vertex;\n"
+"	v_reflPos = u_waterReflVP * Vertex;\n"
 "	v_color = in_color;\n"
 "	v_tex0 = in_tex0;\n"
 "	v_fog = DoFog(gl_Position.w);\n"
@@ -371,10 +384,12 @@ static const char *s_mobileWaterVS =
 
 static const char *s_mobileWaterFS =
 "uniform sampler2D tex0;\n"
+"uniform sampler2D tex8;\n"
 "FSIN vec3 v_worldPos;\n"
 "FSIN vec4 v_color;\n"
 "FSIN vec2 v_tex0;\n"
 "FSIN float v_fog;\n"
+"FSIN vec4 v_reflPos;\n"
 "uniform vec4 u_waterParams;\n"
 "void main(void)\n"
 "{\n"
@@ -397,6 +412,12 @@ static const char *s_mobileWaterFS =
 "	float highSun = smoothstep(0.02, 0.58, L.z);\n"
 "	vec3 skyRefl = mix(vec3(0.07, 0.12, 0.22), mix(vec3(0.70, 0.54, 0.42), vec3(0.46, 0.70, 0.92), highSun), day);\n"
 "	skyRefl = mix(skyRefl, clamp(u_skyAmbient.rgb * 1.30, vec3(0.10), vec3(0.96)), 0.38);\n"
+"	if(u_waterParams.z > 0.01 && v_reflPos.w > 0.05){\n"
+"		vec2 ndcRefl = v_reflPos.xy / v_reflPos.w;\n"
+"		vec2 reflUV = clamp(ndcRefl * 0.5 + 0.5 + dist * 1.35, 0.005, 0.995);\n"
+"		vec3 rtRefl = texture(tex8, reflUV).rgb;\n"
+"		skyRefl = mix(skyRefl, rtRefl, clamp(u_waterParams.z, 0.0, 1.0));\n"
+"	}\n"
 "	vec3 mobileTeal = vec3(0.0, 0.30, 0.50) * mix(0.38, 1.0, day);\n"
 "	vec3 tcWater = mix(mobileTeal, v_color.rgb, 0.42);\n"
 "	float foamDetail = dot(tA + tB, vec3(0.1667));\n"
@@ -429,21 +450,261 @@ EnsureMobileWaterShader(void)
 		const char *vs[] = { rw::gl3::shaderDecl, rw::gl3::header_vert_src, s_mobileWaterVS, nil };
 		const char *fs[] = { rw::gl3::shaderDecl, rw::gl3::header_frag_src, s_mobileWaterFS, nil };
 		s_mobileWaterShader = rw::gl3::Shader::create(vs, fs);
-		if(s_mobileWaterShader)
+		if(s_mobileWaterShader){
 			s_uMobileWaterParamsLoc = glGetUniformLocation(s_mobileWaterShader->program, "u_waterParams");
+			s_uWaterReflVPLoc = glGetUniformLocation(s_mobileWaterShader->program, "u_waterReflVP");
+		}
 	}
 	return s_mobileWaterShader;
+}
+
+static bool
+BeginWaterShaderPass(bool transparent)
+{
+	if(!GL3Atmosphere::Enabled || EnsureMobileWaterShader() == nil)
+		return false;
+	s_mobileWaterShader->use();
+	if(s_uMobileWaterParamsLoc >= 0){
+		float tMove = (float)(CTimer::GetTimeInMilliseconds() % 600000u) * 0.000032f;
+		float reflBlend = (s_waterReflValid && s_waterReflTex != nil) ? 0.72f : 0.0f;
+		float wp[4] = { tMove, transparent ? 1.0f : 0.0f, reflBlend, 0.0f };
+		glUniform4fv(s_uMobileWaterParamsLoc, 1, wp);
+	}
+	if(s_uWaterReflVPLoc >= 0)
+		glUniformMatrix4fv(s_uWaterReflVPLoc, 1, GL_FALSE, s_waterReflVP);
+	if(s_waterReflValid && s_waterReflTex != nil)
+		rw::gl3::setTexture(8, s_waterReflTex);
+	else
+		rw::gl3::setTexture(8, nil);
+	rw::gl3::im3dOverrideShader = s_mobileWaterShader;
+	return true;
+}
+
+static void
+EndWaterShaderPass(bool active)
+{
+	if(active){
+		rw::gl3::setTexture(8, nil);
+		rw::gl3::im3dOverrideShader = nil;
+	}
+}
+
+static bool
+EnsureWaterReflectionRT(void)
+{
+	if(s_waterReflCam != nil && s_waterReflTex != nil)
+		return true;
+	if(s_waterReflInitTried || Scene.world == nil)
+		return false;
+	s_waterReflInitTried = true;
+#ifdef ANDROID
+	const int size = 256;
+#else
+	const int size = 512;
+#endif
+	rw::Raster *fbuf = rw::Raster::create(size, size, 0, rw::Raster::CAMERATEXTURE);
+	if(fbuf == nil)
+		return false;
+	rw::Raster *zbuf = rw::Raster::create(size, size, 0, rw::Raster::ZBUFFER);
+	if(zbuf == nil){
+		fbuf->destroy();
+		return false;
+	}
+	rw::Frame *frame = rw::Frame::create();
+	if(frame == nil){
+		zbuf->destroy();
+		fbuf->destroy();
+		return false;
+	}
+	rw::Camera *cam = rw::Camera::create();
+	if(cam == nil){
+		frame->destroy();
+		zbuf->destroy();
+		fbuf->destroy();
+		return false;
+	}
+	cam->frameBuffer = fbuf;
+	cam->zBuffer = zbuf;
+	cam->setFrame(frame);
+	cam->setNearPlane(0.5f);
+	cam->setFarPlane(350.0f);
+	s_waterReflTex = rw::Texture::create(fbuf);
+	if(s_waterReflTex == nil){
+		cam->setFrame(nil);
+		cam->destroy();
+		frame->destroy();
+		zbuf->destroy();
+		fbuf->destroy();
+		return false;
+	}
+	s_waterReflTex->setFilter(rw::Texture::LINEAR);
+	s_waterReflTex->setAddressU(rw::Texture::CLAMP);
+	s_waterReflTex->setAddressV(rw::Texture::CLAMP);
+	((rw::World*)Scene.world)->addCamera(cam);
+	s_waterReflCam = cam;
+	return true;
+}
+
+static void
+DestroyWaterReflectionRT(void)
+{
+	s_waterReflValid = false;
+	s_waterReflInitTried = false;
+	if(s_waterReflTex){
+		s_waterReflTex->raster = nil;
+		s_waterReflTex->destroy();
+		s_waterReflTex = nil;
+	}
+	if(s_waterReflCam){
+		if(s_waterReflCam->frameBuffer){
+			s_waterReflCam->frameBuffer->destroy();
+			s_waterReflCam->frameBuffer = nil;
+		}
+		if(s_waterReflCam->zBuffer){
+			s_waterReflCam->zBuffer->destroy();
+			s_waterReflCam->zBuffer = nil;
+		}
+		rw::Frame *f = s_waterReflCam->getFrame();
+		if(f){
+			s_waterReflCam->setFrame(nil);
+			f->destroy();
+		}
+		if(s_waterReflCam->world)
+			s_waterReflCam->world->removeCamera(s_waterReflCam);
+		s_waterReflCam->destroy();
+		s_waterReflCam = nil;
+	}
 }
 #endif
 
 void
+CWaterLevel::RenderReflection(void)
+{
+#if defined(LIBRW) && defined(RW_GL3)
+	s_waterReflValid = false;
+	if(!GL3Atmosphere::Enabled || !CGame::CanSeeWaterFromCurrArea() || Scene.camera == nil)
+		return;
+#ifndef MASTER
+	if(gbDontRenderWater)
+		return;
+#endif
+	bool hasAnyWater = (ms_nNoOfWaterLevels > 0);
+#ifdef CUSTOM_MODELS
+	if(!customWaterQuads.empty())
+		hasAnyWater = true;
+#endif
+	if(!hasAnyWater)
+		return;
+
+	CVector camPos = TheCamera.GetPosition();
+	float waterZ = 0.0f;
+	if(!GetWaterLevelNoWaves(camPos.x, camPos.y, camPos.z, &waterZ)){
+#ifdef CUSTOM_MODELS
+		bool foundQuad = false;
+		float bestD2 = SQR(380.0f);
+		for(const commonwater::Quad &q : customWaterQuads){
+			float cx = Clamp(camPos.x, q.left, q.right);
+			float cy = Clamp(camPos.y, q.bottom, q.top);
+			float d2 = SQR(cx - camPos.x) + SQR(cy - camPos.y);
+			if(d2 < bestD2){
+				bestD2 = d2;
+				waterZ = q.Height(cx, cy);
+				foundQuad = true;
+			}
+		}
+		if(!foundQuad)
+			return;
+#else
+		if(CalcDistanceToWater(camPos.x, camPos.y) > 380.0f)
+			return;
+		waterZ = 0.0f;
+#endif
+	}
+	if(camPos.z < waterZ - 0.3f)
+		return;
+
+#ifdef ANDROID
+	static uint32 s_lastReflFrame = 0xFFFFFFFFu;
+	uint32 curFrame = CTimer::GetFrameCounter();
+	if(s_lastReflFrame != 0xFFFFFFFFu && (uint32)(curFrame - s_lastReflFrame) < 2u){
+		s_waterReflValid = (s_waterReflTex != nil);
+		return;
+	}
+	s_lastReflFrame = curFrame;
+#endif
+
+	if(!EnsureWaterReflectionRT())
+		return;
+
+	RwCamera *mainCam = Scene.camera;
+	RwFrame *srcF = RwCameraGetFrame(mainCam);
+	RwFrame *dstF = RwCameraGetFrame(s_waterReflCam);
+	if(srcF == nil || dstF == nil)
+		return;
+
+	RwMatrix *srcM = RwFrameGetLTM(srcF);
+	RwMatrix *dstM = RwFrameGetMatrix(dstF);
+	*dstM = *srcM;
+	dstM->right.z = -dstM->right.z;
+	dstM->up.z    = -dstM->up.z;
+	dstM->at.z    = -dstM->at.z;
+	dstM->pos.z   = 2.0f * waterZ - dstM->pos.z;
+	RwMatrixUpdate(dstM);
+	RwFrameUpdateObjects(dstF);
+
+	s_waterReflCam->setNearPlane(mainCam->nearPlane);
+	s_waterReflCam->setFarPlane(Min(mainCam->farPlane, 450.0f));
+	s_waterReflCam->fogPlane = mainCam->fogPlane;
+	rw::V2d vw = mainCam->viewWindow;
+	s_waterReflCam->setViewWindow(&vw);
+
+	rw::RGBA skycol;
+	skycol.red   = (uint8)CTimeCycle::GetSkyBottomRed();
+	skycol.green = (uint8)CTimeCycle::GetSkyBottomGreen();
+	skycol.blue  = (uint8)CTimeCycle::GetSkyBottomBlue();
+	skycol.alpha = 255;
+
+	float clipPlane[4] = { 0.0f, 0.0f, 1.0f, -waterZ + 0.08f };
+	rw::setClipPlane(clipPlane);
+	s_waterReflCam->clear(&skycol, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
+	RwCameraBeginUpdate(s_waterReflCam);
+
+	const float *V = (const float*)&s_waterReflCam->devView;
+	const float *P = (const float*)&s_waterReflCam->devProj;
+	for(int c = 0; c < 4; c++){
+		for(int r = 0; r < 4; r++){
+			s_waterReflVP[c*4 + r] =
+				P[0*4 + r] * V[c*4 + 0] +
+				P[1*4 + r] * V[c*4 + 1] +
+				P[2*4 + r] * V[c*4 + 2] +
+				P[3*4 + r] * V[c*4 + 3];
+		}
+	}
+
+	glFrontFace(GL_CW);
+	CCustomSky::Render(CVector(dstM->pos.x, dstM->pos.y, dstM->pos.z), true);
+	CRenderer::RenderRoads();
+	CRenderer::RenderEverythingBarRoads();
+	glFrontFace(GL_CCW);
+
+	RwCameraEndUpdate(s_waterReflCam);
+	float zeroClip[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	rw::setClipPlane(zeroClip);
+	rw::setWaterReflectionTexture(s_waterReflTex);
+	s_waterReflValid = true;
+#endif
+}
+
+void
 CWaterLevel::Shutdown()
 {
-#if defined(ANDROID) && defined(LIBRW) && defined(RW_GL3)
+#if defined(LIBRW) && defined(RW_GL3)
+	DestroyWaterReflectionRT();
 	if(s_mobileWaterShader){
 		s_mobileWaterShader->destroy();
 		s_mobileWaterShader = nil;
 		s_uMobileWaterParamsLoc = -1;
+		s_uWaterReflVPLoc = -1;
 	}
 	s_mobileWaterShaderTried = false;
 #endif
@@ -1107,17 +1368,8 @@ void RenderCustomWaterTile(const commonwater::Quad &q, float left, float bottom,
 
 void RenderCustomWaterQuads(bool transparent, const RwRGBA &color)
 {
-#if defined(ANDROID) && defined(LIBRW) && defined(RW_GL3)
-	bool useMobWater = GL3Atmosphere::Enabled && EnsureMobileWaterShader() != nil;
-	if(useMobWater){
-		s_mobileWaterShader->use();
-		if(s_uMobileWaterParamsLoc >= 0){
-			float tMove = (float)(CTimer::GetTimeInMilliseconds() % 600000u) * 0.000032f;
-			float wp[4] = { tMove, transparent ? 1.0f : 0.0f, 0.0f, 0.0f };
-			glUniform4fv(s_uMobileWaterParamsLoc, 1, wp);
-		}
-		rw::gl3::im3dOverrideShader = s_mobileWaterShader;
-	}
+#if defined(LIBRW) && defined(RW_GL3)
+	bool useMobWater = BeginWaterShaderPass(transparent);
 #endif
 	const float cell = 64.0f;
 	const float nearSqr = SQR(500.0f);
@@ -1152,9 +1404,8 @@ void RenderCustomWaterQuads(bool transparent, const RwRGBA &color)
 		}
 	}
 	CWaterLevel::RenderAndEmptyRenderBuffer();
-#if defined(ANDROID) && defined(LIBRW) && defined(RW_GL3)
-	if(useMobWater)
-		rw::gl3::im3dOverrideShader = nil;
+#if defined(LIBRW) && defined(RW_GL3)
+	EndWaterShaderPass(useMobWater);
 #endif
 }
 
@@ -1273,6 +1524,9 @@ CWaterLevel::RenderWater()
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE,     (void *)TRUE);
 	RwRenderStateSet(rwRENDERSTATESRCBLEND,      (void *)rwBLENDONE);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND,     (void *)rwBLENDZERO);
+#if defined(LIBRW) && defined(RW_GL3)
+	bool useWaterShader = BeginWaterShaderPass(false);
+#endif
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
 
@@ -1468,10 +1722,13 @@ CWaterLevel::RenderWater()
 	}
 	
 	RenderAndEmptyRenderBuffer();
+#if defined(LIBRW) && defined(RW_GL3)
+	EndWaterShaderPass(useWaterShader);
+#endif
 
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
-	
+
 	if ( WavesCalculatedThisFrame )
 	{
 		RenderSeaBirds();
@@ -1566,6 +1823,9 @@ CWaterLevel::RenderTransparentWater(void)
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+#endif
+#if defined(LIBRW) && defined(RW_GL3)
+	bool useTransWaterShader = BeginWaterShaderPass(true);
 #endif
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
@@ -1747,7 +2007,10 @@ CWaterLevel::RenderTransparentWater(void)
 	}
 	
 	RenderAndEmptyRenderBuffer();
-	
+#if defined(LIBRW) && defined(RW_GL3)
+	EndWaterShaderPass(useTransWaterShader);
+#endif
+
 #ifdef PC_WATER
 	if ( MaskCalculatedThisFrame
 		&& (m_nRenderWaterLayers == 0 || m_nRenderWaterLayers == 2 || m_nRenderWaterLayers == 3) )

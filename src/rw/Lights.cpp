@@ -10,6 +10,9 @@
 #include "ZoneCull.h"
 #include "Frontend.h"
 #include "MBlur.h"
+#ifdef CUSTOM_MODELS
+#include "CustomTimecycle.h"
+#endif
 
 RpLight *pAmbient;
 RpLight *pDirect;
@@ -57,6 +60,13 @@ SetLightsWithTimeOfDayColour(RpWorld *)
 			AmbientLightColourForFrame_PedsCarsAndObjects.green = CTimeCycle::GetAmbientGreen_Obj() * CCoronas::LightsMult;
 			AmbientLightColourForFrame_PedsCarsAndObjects.blue = CTimeCycle::GetAmbientBlue_Obj() * CCoronas::LightsMult;
 		}
+#ifdef CUSTOM_MODELS
+		if(CCustomTimecycle::IsActive()){
+			AmbientLightColourForFrame_PedsCarsAndObjects.red *= 1.5f;
+			AmbientLightColourForFrame_PedsCarsAndObjects.green *= 1.5f;
+			AmbientLightColourForFrame_PedsCarsAndObjects.blue *= 1.5f;
+		}
+#endif
 
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			AmbientLightColourForFrame.red = 1.0f;

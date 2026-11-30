@@ -42,6 +42,12 @@ public:
 	static bool NeedFrontBuffer(int32 type);
 	static void GetBackBuffer(RwCamera *cam);
 	static bool UseBlurColours(void) { return EffectSwitch != POSTFX_SIMPLE; }
+	static bool IsInlineGradingActive(void);
+
+	static void SetVignette(float inner, float outer, float r, float g, float b, float a, float period1 = 0.0f, float period2 = 0.0f);
+	static void ResetVignette(void);
+	static void UpdateVignette(float timeStep);
+	static void GetVignetteShaderParams(float outParams4[4], float outColor4[4], float aspectRatio);
 };
 
 #endif

@@ -214,6 +214,31 @@ void setSunDirection(V3d dir);
 V3d getSunDirection(void);
 void setLocalInvGamma(float32 g);
 float32 getLocalInvGamma(void);
+void setColorInterp(float32 interp);
+float32 getColorInterp(void);
+void setClipPlane(const float32 *plane4);
+void getClipPlane(float32 *outPlane4);
+void setLightmapMulti(float32 mult);
+float32 getLightmapMulti(void);
+void setSnowParams(float32 tileMult, float32 amount, float32 enable, const float32 *color4, Texture *tex);
+void getSnowParams(float32 *outParams4, float32 *outColor4);
+Texture *getSnowTexture(void);
+void setSkyUnderColor(RGBAf col);
+RGBAf getSkyUnderColor(void);
+void setPostFXVignette(const float32 *vignette4, const float32 *contrast4);
+void getPostFXVignette(float32 *outVignette4, float32 *outContrast4);
+void setWaterReflectionTexture(Texture *tex);
+Texture *getWaterReflectionTexture(void);
+void setWaterRefractionTexture(Texture *tex);
+Texture *getWaterRefractionTexture(void);
+void setEmissiveParams(const float32 *colorAlpha4, float32 strength, float32 saturation);
+void getEmissiveParams(float32 *outColorAlpha4, float32 *outStrength, float32 *outSaturation);
+void setEmissiveBlink(float32 blink);
+float32 getEmissiveBlink(void);
+void setEnvMapCoef(float32 coef);
+float32 getEnvMapCoef(void);
+void setTerrainTileMult(const float32 *mult4);
+void getTerrainTileMult(float32 *outMult4);
 #ifdef RW_OPENGL
 // Extra GL3 material lighting: directional timecycle RGB and shadow strength
 // (alpha, 0..1). This does not change RenderWare's ordinary vertex lights.

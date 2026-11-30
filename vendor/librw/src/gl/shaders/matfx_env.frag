@@ -20,6 +20,7 @@ main(void)
 	vec4 texCol = texture(tex0, vec2(v_tex0.x, 1.0-v_tex0.y));
 	float outAlpha = clamp(texCol.a * v_color.a, 0.0, 1.0);
 	DoAlphaTest(outAlpha);
+	BR_CheckClipPlane(v_worldPos);
 
 	float visibility = AtmosphereVisibility(v_worldPos, v_fog);
 	float fba = max(outAlpha, disableFBA);
@@ -82,7 +83,8 @@ main(void)
 	vec3 roughR = BR_GetRoughReflectionVec(reflect(-V, N), N, ggxAlpha);
 	vec2 envUV = (u_texMatrix * vec4(roughR, 1.0)).xy;
 	vec3 envLin = BR_SRGBtoLINEAR(texture(tex1, envUV)).rgb * v_envColor.rgb;
-	vec3 albedoLin = BR_SRGBtoLINEAR(texCol).rgb * max(v_color.rgb, vec3(0.0));
+	vec3 snowColSrgb = BR_ApplySnow(texCol.rgb, v_worldPos, N, u_emissiveStrength.z);
+	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowColSrgb, 1.0)).rgb * max(v_color.rgb, vec3(0.0));
 	float whitePoint = max(u_skyAmbient.a, 2.5);
 
 	vec4 color;

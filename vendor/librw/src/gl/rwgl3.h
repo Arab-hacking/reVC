@@ -195,6 +195,7 @@ int32 setLights(WorldLights *lightData);
 
 // per Mesh
 void setTexture(int32 n, Texture *tex);
+float32 evalLocalInvGamma(uint8 key);
 void setMaterial(const RGBA &color, const SurfaceProperties &surfaceprops, float extraSurfProp = 0.0f);
 inline void setMaterial(uint32 flags, const RGBA &color, const SurfaceProperties &surfaceprops, float extraSurfProp = 0.0f)
 {
@@ -205,6 +206,10 @@ inline void setMaterial(uint32 flags, const RGBA &color, const SurfaceProperties
 	else
 		setMaterial(white, surfaceprops, packedExtra);
 }
+void bindSnowTextureStage(void);
+void setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull = nil, bool *outRestoreCull = nil);
+void finishBrMaterialForMesh(uint32 prevCull, bool restoreCull);
+void drawBrInstWithSmoothAlpha(InstanceDataHeader *header, InstanceData *inst, const Material *m);
 
 void setAlphaBlend(bool32 enable);
 bool32 getAlphaBlend(void);

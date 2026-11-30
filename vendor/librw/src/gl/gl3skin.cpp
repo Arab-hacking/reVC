@@ -270,6 +270,9 @@ skinRenderCB(Atomic *atomic, InstanceDataHeader *header)
 		setMaterial(flags, m->color, m->surfaceProps);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
@@ -285,7 +288,8 @@ skinRenderCB(Atomic *atomic, InstanceDataHeader *header)
 				skinShader_fullLight_noAT->use();
 		}
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 	teardownVertexInput(header);

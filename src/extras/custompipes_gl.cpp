@@ -127,6 +127,12 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 		setMaterial(flags, m->color, m->surfaceProps, m->texture ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
+		CustomMatExt *cext = GetCustomMatExt(m);
+		float brEnvCoef = (cext && cext->hasSaEnv) ? cext->saShininess : m->surfaceProps.specular;
+		rw::setEnvMapCoef(brEnvCoef);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
@@ -134,7 +140,8 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 		reflProps[3] = m->surfaceProps.specular * VehicleSpecularity;
 		glUniform4fv(U(u_reflProps), 1, reflProps);
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 
@@ -213,7 +220,8 @@ static const char *neoTerrain_vert_src =
 "	vec3 Normal = mat3(u_world) * in_normal;\n"
 "	v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;\n"
 "	if(u_atmosphere.x > 0.5 || u_surfProps.w >= 1.5){\n"
-"		v_color = BR_EvalBuildingVertexColor(in_color, u_matColor, Vertex.xyz, Normal);\n"
+"		vec4 brCol = mix(in_weights, in_color, clamp(u_colorInterp.x, 0.0, 1.0));\n"
+"		v_color = BR_EvalBuildingVertexColor(brCol, u_matColor, Vertex.xyz, Normal);\n"
 "	}else{\n"
 "		v_color = in_color;\n"
 "		v_color.rgb += u_ambLight.rgb*surfAmbient;\n"
@@ -227,11 +235,11 @@ static const char *neoTerrain_vert_src =
 "}\n";
 
 static const char *neoTerrain_frag_src =
-"uniform sampler2D tex0;\n"
 "uniform sampler2D tex1;\n"
 "uniform sampler2D tex2;\n"
 "uniform sampler2D tex4;\n"
-"uniform sampler2D tex5;\n"
+"uniform sampler2D tex6;\n"
+"uniform sampler2D tex7;\n"
 "uniform vec4 u_terrainTileMult;\n"
 "uniform vec4 u_terrainLayerValid;\n"
 "uniform vec4 u_terrainFlipV;\n"
@@ -243,7 +251,8 @@ static const char *neoTerrain_frag_src =
 "FSIN vec3 v_worldNormal;\n"
 "void main(void)\n"
 "{\n"
-"	vec4 m = texture(tex0, vec2(v_tex0.x, 1.0 - v_tex0.y));\n"
+"	BR_CheckClipPlane(v_worldPos);\n"
+"	vec4 m = texture(tex7, vec2(v_tex0.x, 1.0 - v_tex0.y));\n"
 "	float w3 = u_terrainMaskAlpha > 0.5 ? m.a : max(0.0, 1.0 - min(1.0, m.r + m.g + m.b));\n"
 "	vec4 w = vec4(m.rgb, w3) * u_terrainLayerValid;\n"
 "	float wSum = w.x + w.y + w.z + w.w;\n"
@@ -271,7 +280,7 @@ static const char *neoTerrain_frag_src =
 "	}\n"
 "	if(w.w > 0.005){\n"
 "		vec2 uv3 = baseTile * u_terrainTileMult.w; if(u_terrainFlipV.w < 0.5) uv3.y = -uv3.y;\n"
-"		splat += texture(tex5, uv3).rgb * w.w;\n"
+"		splat += texture(tex6, uv3).rgb * w.w;\n"
 "	}\n"
 "	float visibility = AtmosphereVisibility(v_worldPos, v_fog);\n"
 "	vec4 color;\n"
@@ -337,11 +346,12 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 			RGBA color = { 255, 255, 255, 255 };
 			setMaterial(atomic->geometry->flags, color, m->surfaceProps,
 			            (atomic->geometry->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
+			bindSnowTextureStage();
 			m->texture->setAddressU(Texture::CLAMP);
 			m->texture->setAddressV(Texture::CLAMP);
-			setTexture(0, m->texture);
+			setTexture(7, m->texture);
 
-			static const int stageUnits[4] = { 1, 2, 4, 5 };
+			static const int stageUnits[4] = { 1, 2, 4, 6 };
 			float valid4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			float flip4[4]  = { 1.0f, 1.0f, 1.0f, 1.0f };
 			for(int li = 0; li < 4; li++){
@@ -370,8 +380,8 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 			setTexture(1, nil);
 			setTexture(2, nil);
 			setTexture(4, nil);
-			setTexture(5, nil);
-			setTexture(0, nil);
+			setTexture(6, nil);
+			setTexture(7, nil);
 			inst++;
 			continue;
 		}
@@ -379,6 +389,9 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 			setMaterial(atomic->geometry->flags, m->color, m->surfaceProps,
 			            (atomic->geometry->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
 			setTexture(0, m->texture);
+			uint32 prevCull = rw::CULLBACK;
+			bool restoreCull = false;
+			setupBrMaterialForMesh(m, atomic->geometry->flags, &prevCull, &restoreCull);
 			rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 			if((vsBits & VSLIGHT_MASK) == 0){
 				if(getAlphaTest()) defaultShader->use();
@@ -387,7 +400,8 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 				if(getAlphaTest()) defaultShader_fullLight->use();
 				else defaultShader_fullLight_noAT->use();
 			}
-			drawInst(header, inst);
+			drawBrInstWithSmoothAlpha(header, inst, m);
+			finishBrMaterialForMesh(prevCull, restoreCull);
 			inst++;
 			continue;
 		}
@@ -416,10 +430,14 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 		setMaterial(color, m->surfaceProps, (atomic->geometry->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, atomic->geometry->flags, &prevCull, &restoreCull);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 	setTexture(1, nil);

@@ -136,6 +136,7 @@ public:
 
 	static void    RenderWater();
 	static void    RenderTransparentWater(void);
+	static void    RenderReflection(void);
 	// unused 
 	static void RenderOneFlatSmallWaterPoly    (float fX, float fY, float fZ, RwRGBA const &color);
 	// inlined

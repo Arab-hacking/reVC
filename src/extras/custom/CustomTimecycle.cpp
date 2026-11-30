@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include "DebugLog.h"
 #include "SavehDiag.h"
 #include "Timecycle.h"
+#include "Weather.h"
 #ifdef RW_GL3
 #include "GL3Atmosphere.h"
 #endif
@@ -22,8 +24,7 @@
 #include <vector>
 
 // ---------------------------------------------------------------------------
-// a small JSON reader - only what the client's files need: objects, arrays,
-// numbers, strings, booleans, whitespace, a BOM at the front
+// Minimal JSON parser for timecyc.json and timecyclePreset*.json
 // ---------------------------------------------------------------------------
 
 struct JValue
@@ -34,7 +35,7 @@ struct JValue
 	double num;
 	std::string str;
 	std::vector<JValue> arr;
-	std::vector<std::string> keys;	// parallel to the members of an object
+	std::vector<std::string> keys;
 	std::vector<JValue> vals;
 
 	JValue() : type(NIL), b(false), num(0) {}
@@ -60,7 +61,6 @@ struct JParser
 			while(p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' ||
 			                  *p == '\xef' || *p == '\xbb' || *p == '\xbf'))
 				p++;
-			// tolerate // line comments (hand-edited files might have them)
 			if(p+1 < end && p[0] == '/' && p[1] == '/'){
 				while(p < end && *p != '\n')
 					p++;
@@ -71,8 +71,6 @@ struct JParser
 	}
 
 	bool Parse(JValue &out, int depth = 0) {
-		// The descent is recursive; a hostile or corrupted file of nested
-		// brackets would otherwise run the stack out at load.
 		if(depth > 64){ err = "nesting too deep"; return false; }
 		SkipWs();
 		if(p >= end){ err = "unexpected end"; return false; }
@@ -93,7 +91,7 @@ struct JParser
 	}
 	bool ParseObj(JValue &out, int depth) {
 		out.type = JValue::OBJ;
-		p++;	// {
+		p++;
 		SkipWs();
 		if(p < end && *p == '}'){ p++; return true; }
 		for(;;){
@@ -116,7 +114,7 @@ struct JParser
 	}
 	bool ParseArr(JValue &out, int depth) {
 		out.type = JValue::ARR;
-		p++;	// [
+		p++;
 		SkipWs();
 		if(p < end && *p == ']'){ p++; return true; }
 		for(;;){
@@ -130,7 +128,7 @@ struct JParser
 		}
 	}
 	bool ParseStr(std::string &out) {
-		p++;	// "
+		p++;
 		out.clear();
 		while(p < end && *p != '"'){
 			if(*p == '\\' && p+1 < end){
@@ -143,7 +141,6 @@ struct JParser
 				case 'u': {
 					if(end-p >= 5){
 						wchar_t w = (wchar_t)strtol(std::string(p+1, p+5).c_str(), nil, 16);
-						// a UTF-8 downcast is enough for the names in there
 						if(w < 0x80) out += (char)w;
 						else if(w < 0x800){ out += (char)(0xC0 | (w >> 6)); out += (char)(0x80 | (w & 0x3F)); }
 						else { out += (char)(0xE0 | (w >> 12)); out += (char)(0x80 | ((w >> 6) & 0x3F)); out += (char)(0x80 | (w & 0x3F)); }
@@ -158,7 +155,7 @@ struct JParser
 				out += *p++;
 		}
 		if(p >= end){ err = "unterminated string"; return false; }
-		p++;	// "
+		p++;
 		return true;
 	}
 };
@@ -166,12 +163,9 @@ struct JParser
 static bool
 JsonParse(const std::vector<uint8> &data, JValue &out, std::string &err)
 {
-	// skip a UTF-8 BOM
 	size_t off = 0;
 	if(data.size() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
 		off = 3;
-	// strtod needs a terminator the caller's byte vector does not promise;
-	// parse a terminated copy so a number at the very end cannot over-read.
 	std::string text;
 	if(data.size() > off)
 		text.assign((const char*)data.data() + off, data.size() - off);
@@ -186,13 +180,17 @@ JsonParse(const std::vector<uint8> &data, JValue &out, std::string &err)
 }
 
 // ---------------------------------------------------------------------------
-// the time cycle itself
+// Black Russia 22x8 timecycle table (periods 0, 5, 6, 7, 12, 19, 20, 22)
 // ---------------------------------------------------------------------------
 
-// the day-time slots of the San Andreas time cycle, which the client keeps
-static const int CycleHours[8] = { 0, 5, 7, 9, 12, 17, 19, 22 };
+enum {
+	BR_MAX_WEATHERS = 22,
+	BR_NUM_PERIODS = 8,
+	BR_EXTRACOLOURS_WEATHER = 6
+};
 
-// one day-time slot of one weather, with the client's own field names
+static const int kPeriodStartHour[BR_NUM_PERIODS + 1] = { 0, 5, 6, 7, 12, 19, 20, 22, 24 };
+
 struct CycleSlot
 {
 	enum {
@@ -201,6 +199,7 @@ struct CycleSlot
 		F_DIR_R, F_DIR_G, F_DIR_B,
 		F_SKYTOP_R, F_SKYTOP_G, F_SKYTOP_B,
 		F_SKYBOT_R, F_SKYBOT_G, F_SKYBOT_B,
+		F_SKYUND_R, F_SKYUND_G, F_SKYUND_B,
 		F_SUNCORE_R, F_SUNCORE_G, F_SUNCORE_B,
 		F_SUNCOR_R, F_SUNCOR_G, F_SUNCOR_B,
 		F_SUNSIZE, F_SPRITESIZE, F_SPRITEBRGHT,
@@ -209,6 +208,8 @@ struct CycleSlot
 		F_CLOUD_R, F_CLOUD_G, F_CLOUD_B,
 		F_FLUFFBOT_R, F_FLUFFBOT_G, F_FLUFFBOT_B,
 		F_WATER_R, F_WATER_G, F_WATER_B, F_WATER_A,
+		F_PFX1_A, F_PFX1_R, F_PFX1_G, F_PFX1_B,
+		F_PFX2_A, F_PFX2_R, F_PFX2_G, F_PFX2_B,
 		F_COUNT
 	};
 	bool has[F_COUNT];
@@ -253,11 +254,20 @@ struct CycleSlot
 		ReadRGB(obj, "DirectionalRGB", F_DIR_R);
 		ReadRGB(obj, "SkyTopRGB", F_SKYTOP_R);
 		ReadRGB(obj, "SkyBottomRGB", F_SKYBOT_R);
+		ReadRGB(obj, "SkyUnderRGB", F_SKYUND_R);
+		if(!has[F_SKYUND_R] && has[F_SKYBOT_R]){
+			has[F_SKYUND_R] = has[F_SKYUND_G] = has[F_SKYUND_B] = true;
+			v[F_SKYUND_R] = v[F_SKYBOT_R];
+			v[F_SKYUND_G] = v[F_SKYBOT_G];
+			v[F_SKYUND_B] = v[F_SKYBOT_B];
+		}
 		ReadRGB(obj, "SunCoreRGB", F_SUNCORE_R);
 		ReadRGB(obj, "SunCoronaRGB", F_SUNCOR_R);
 		ReadRGB(obj, "CloudRGB", F_CLOUD_R);
 		ReadRGB(obj, "FluffyBottomRGB", F_FLUFFBOT_R);
 		ReadRGBA(obj, "WaterRGBA", F_WATER_R);
+		ReadRGBA(obj, "PostFX1ARGB", F_PFX1_A);
+		ReadRGBA(obj, "PostFX2ARGB", F_PFX2_A);
 		ReadNum(obj, "SunSize", F_SUNSIZE);
 		ReadNum(obj, "SpriteSize", F_SPRITESIZE);
 		ReadNum(obj, "SpriteBrght", F_SPRITEBRGHT);
@@ -270,18 +280,31 @@ struct CycleSlot
 	}
 };
 
-// the slot grid of one weather
 struct SlotGrid
 {
-	bool present[8];		// the slots the client carries
-	CycleSlot slots[8];
+	bool present[BR_NUM_PERIODS];
+	CycleSlot slots[BR_NUM_PERIODS];
 };
 
-// the client has 22 weathers, the game four: the first four apply
-#define BR_WEATHERS_USED 4
+static bool s_tcActive = false;
+static SlotGrid s_grids[BR_MAX_WEATHERS];
+static int s_numWeathers = 0;
+
+static bool s_presetActive = false;
+static uint8 s_presetWeather = 0;
+static uint8 s_presetPeriod = 0;
+
+static int s_curPostFX1[4] = { 255, 128, 128, 128 };
+static int s_curPostFX2[4] = { 255, 128, 128, 128 };
+static float s_colorInterp = 0.0f;
+static float s_emissiveBlink = 1.0f;
+static uint32 s_blinkLastMs = 0;
+static bool s_blinkInit = false;
+static float s_blinkPhase = 0.0f;
+static const float kBlinkFreq = 0.25f;
 
 static bool
-ParseTimecycle(const std::vector<uint8> &data, SlotGrid grids[BR_WEATHERS_USED], int &weathersOut)
+ParseTimecycle(const std::vector<uint8> &data, SlotGrid grids[BR_MAX_WEATHERS], int &weathersOut)
 {
 	JValue root;
 	std::string err;
@@ -290,19 +313,19 @@ ParseTimecycle(const std::vector<uint8> &data, SlotGrid grids[BR_WEATHERS_USED],
 		return false;
 	}
 
-	for(int w = 0; w < BR_WEATHERS_USED; w++)
-		for(int sI = 0; sI < 8; sI++)
+	for(int w = 0; w < BR_MAX_WEATHERS; w++)
+		for(int sI = 0; sI < BR_NUM_PERIODS; sI++)
 			grids[w].slots[sI].Clear();
-	memset(grids, 0, sizeof(SlotGrid) * BR_WEATHERS_USED);
+	memset(grids, 0, sizeof(SlotGrid) * BR_MAX_WEATHERS);
 
-	int weathers = root.arr.size() < BR_WEATHERS_USED ? (int)root.arr.size() : BR_WEATHERS_USED;
+	int weathers = root.arr.size() < BR_MAX_WEATHERS ? (int)root.arr.size() : BR_MAX_WEATHERS;
 	int slotsRead = 0;
 
 	for(int w = 0; w < weathers; w++){
 		const JValue &jw = root.arr[w];
 		if(jw.type != JValue::ARR)
 			continue;
-		int n = jw.arr.size() < 8 ? (int)jw.arr.size() : 8;
+		int n = jw.arr.size() < BR_NUM_PERIODS ? (int)jw.arr.size() : BR_NUM_PERIODS;
 		for(int sI = 0; sI < n; sI++){
 			if(jw.arr[sI].type != JValue::OBJ)
 				continue;
@@ -313,36 +336,26 @@ ParseTimecycle(const std::vector<uint8> &data, SlotGrid grids[BR_WEATHERS_USED],
 	}
 	weathersOut = weathers;
 	if(slotsRead == 0){
-		CUSTOM_LOG("timecycle: timecyc.json holds no weathers this game can use\n");
+		CUSTOM_LOG("timecycle: timecyc.json holds no usable slots\n");
 		return false;
 	}
 	return true;
 }
 
-// One field of one weather, interpolated over the client's day-time slots.
-// Missing entries borrow the adjacent slot. Invalid values never reach casts
-// or camera/fog state (JSON can contain non-finite numbers via strtod).
 static bool
-SampleField(const SlotGrid &grid, int h, int f, float &val)
+SampleSlotHour(const SlotGrid &grid, int h, int f, float &val)
 {
-	int s0, s1;
-	float t;
-	if(h >= CycleHours[7]){
-		s0 = 7; s1 = 0;
-		t = (h - CycleHours[7]) / (float)(24 - CycleHours[7]);
-	}else{
-		int i = 0;
-		while(i < 6 && !(h >= CycleHours[i] && h < CycleHours[i+1]))
-			i++;
-		s0 = i; s1 = i+1;
-		t = (h - CycleHours[i]) / (float)(CycleHours[i+1] - CycleHours[i]);
-	}
-	bool has0 = grid.present[s0] && grid.slots[s0].has[f];
-	bool has1 = grid.present[s1] && grid.slots[s1].has[f];
+	int p0 = 0;
+	while(p0 < BR_NUM_PERIODS - 1 && h >= kPeriodStartHour[p0 + 1])
+		p0++;
+	int p1 = (p0 + 1) % BR_NUM_PERIODS;
+	float t = (float)(h - kPeriodStartHour[p0]) / (float)(kPeriodStartHour[p0 + 1] - kPeriodStartHour[p0]);
+	bool has0 = grid.present[p0] && grid.slots[p0].has[f];
+	bool has1 = grid.present[p1] && grid.slots[p1].has[f];
 	if(!has0 && !has1)
 		return false;
-	float a = has0 ? grid.slots[s0].v[f] : grid.slots[s1].v[f];
-	float b = has1 ? grid.slots[s1].v[f] : grid.slots[s0].v[f];
+	float a = has0 ? grid.slots[p0].v[f] : grid.slots[p1].v[f];
+	float b = has1 ? grid.slots[p1].v[f] : grid.slots[p0].v[f];
 	val = a + (b - a) * t;
 	return std::isfinite(val);
 }
@@ -354,7 +367,7 @@ ExpandField(T arr[NUMHOURS][NUMWEATHERS], int w, const SlotGrid &grid, int f,
 {
 	for(int h = 0; h < NUMHOURS; h++){
 		float val;
-		if(!SampleField(grid, h, f, val))
+		if(!SampleSlotHour(grid, h, f, val))
 			continue;
 		val *= scale;
 		if(val < lo) val = lo;
@@ -363,11 +376,13 @@ ExpandField(T arr[NUMHOURS][NUMWEATHERS], int w, const SlotGrid &grid, int f,
 	}
 }
 
-// the values live in the game's tables now: hour rows 0..23, weather columns
+// Mirror the first 6 base weathers into VC's [24][NUMWEATHERS] tables so legacy callers
+// see consistent entries (leaving column 6 = WEATHER_EXTRACOLOURS untouched).
 static void
-ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmosphere)
+ExpandGrids(const SlotGrid grids[BR_MAX_WEATHERS], int weathers, bool atmosphere)
 {
-	for(int w = 0; w < weathers; w++){
+	int expandCount = weathers < WEATHER_EXTRACOLOURS ? weathers : (int)WEATHER_EXTRACOLOURS;
+	for(int w = 0; w < expandCount; w++){
 		const SlotGrid &g = grids[w];
 		if(!g.present[0])
 			continue;
@@ -377,15 +392,14 @@ ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmospher
 			ExpandField(CTimeCycle::m_nAmbientRed, w, g, CycleSlot::F_AMBIENT_R, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientGreen, w, g, CycleSlot::F_AMBIENT_G, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientBlue, w, g, CycleSlot::F_AMBIENT_B, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nAmbientRed_Bl, w, g, CycleSlot::F_AMBIENT_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nAmbientGreen_Bl, w, g, CycleSlot::F_AMBIENT_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nAmbientBlue_Bl, w, g, CycleSlot::F_AMBIENT_B, 1.0f, 0, 255);
 		}
 		if(has[CycleSlot::F_AMBPHYS_R]){
 			ExpandField(CTimeCycle::m_nAmbientRed_Obj, w, g, CycleSlot::F_AMBPHYS_R, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientGreen_Obj, w, g, CycleSlot::F_AMBPHYS_G, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientBlue_Obj, w, g, CycleSlot::F_AMBPHYS_B, 1.0f, 0, 255);
-			// the client has one ambient; the bloom variants follow it
-			ExpandField(CTimeCycle::m_nAmbientRed_Bl, w, g, CycleSlot::F_AMBIENT_R, 1.0f, 0, 255);
-			ExpandField(CTimeCycle::m_nAmbientGreen_Bl, w, g, CycleSlot::F_AMBIENT_G, 1.0f, 0, 255);
-			ExpandField(CTimeCycle::m_nAmbientBlue_Bl, w, g, CycleSlot::F_AMBIENT_B, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientRed_Obj_Bl, w, g, CycleSlot::F_AMBPHYS_R, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientGreen_Obj_Bl, w, g, CycleSlot::F_AMBPHYS_G, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nAmbientBlue_Obj_Bl, w, g, CycleSlot::F_AMBPHYS_B, 1.0f, 0, 255);
@@ -395,52 +409,7 @@ ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmospher
 			ExpandField(CTimeCycle::m_nDirectionalGreen, w, g, CycleSlot::F_DIR_G, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nDirectionalBlue, w, g, CycleSlot::F_DIR_B, 1.0f, 0, 255);
 		}
-		// Reconcile SA/BR night timecyc anomalies (AmbientRGB ~0, AmbientPhysicalRGB ~249, DirectionalRGB 255 at midnight)
-		// so night buildings are clearly readable under moonlight while dynamic objects/vehicles match the night scene.
-		for(int h = 0; h < NUMHOURS; h++){
-			float nightWeight = 0.0f;
-			if(h <= 4 || h >= 22)
-				nightWeight = 1.0f;
-			else if(h == 5 || h == 21)
-				nightWeight = 0.75f;
-			else if(h == 6 || h == 20)
-				nightWeight = 0.35f;
-			if(nightWeight <= 0.0f)
-				continue;
-
-			const float minAmbR = 44.0f * nightWeight;
-			const float minAmbG = 50.0f * nightWeight;
-			const float minAmbB = 68.0f * nightWeight;
-			if(CTimeCycle::m_nAmbientRed[h][w] < (uint8)minAmbR)
-				CTimeCycle::m_nAmbientRed[h][w] = CTimeCycle::m_nAmbientRed_Bl[h][w] = (uint8)minAmbR;
-			if(CTimeCycle::m_nAmbientGreen[h][w] < (uint8)minAmbG)
-				CTimeCycle::m_nAmbientGreen[h][w] = CTimeCycle::m_nAmbientGreen_Bl[h][w] = (uint8)minAmbG;
-			if(CTimeCycle::m_nAmbientBlue[h][w] < (uint8)minAmbB)
-				CTimeCycle::m_nAmbientBlue[h][w] = CTimeCycle::m_nAmbientBlue_Bl[h][w] = (uint8)minAmbB;
-
-			// Clamp daytime-bright AmbientPhysicalRGB (157..249 at 0h..5h/22h) down to cool night bounce light
-			const float targetObjR = 58.0f + 55.0f * (1.0f - nightWeight);
-			const float targetObjG = 64.0f + 58.0f * (1.0f - nightWeight);
-			const float targetObjB = 82.0f + 62.0f * (1.0f - nightWeight);
-			if(CTimeCycle::m_nAmbientRed_Obj[h][w] > (uint8)targetObjR)
-				CTimeCycle::m_nAmbientRed_Obj[h][w] = CTimeCycle::m_nAmbientRed_Obj_Bl[h][w] = (uint8)targetObjR;
-			if(CTimeCycle::m_nAmbientGreen_Obj[h][w] > (uint8)targetObjG)
-				CTimeCycle::m_nAmbientGreen_Obj[h][w] = CTimeCycle::m_nAmbientGreen_Obj_Bl[h][w] = (uint8)targetObjG;
-			if(CTimeCycle::m_nAmbientBlue_Obj[h][w] > (uint8)targetObjB)
-				CTimeCycle::m_nAmbientBlue_Obj[h][w] = CTimeCycle::m_nAmbientBlue_Obj_Bl[h][w] = (uint8)targetObjB;
-
-			// Tone down [255,255,255] midnight DirectionalRGB to cool moonlight
-			const float maxDirR = 46.0f + 160.0f * (1.0f - nightWeight);
-			const float maxDirG = 54.0f + 160.0f * (1.0f - nightWeight);
-			const float maxDirB = 78.0f + 160.0f * (1.0f - nightWeight);
-			if(CTimeCycle::m_nDirectionalRed[h][w] > (uint8)maxDirR)
-				CTimeCycle::m_nDirectionalRed[h][w] = (uint8)maxDirR;
-			if(CTimeCycle::m_nDirectionalGreen[h][w] > (uint8)maxDirG)
-				CTimeCycle::m_nDirectionalGreen[h][w] = (uint8)maxDirG;
-			if(CTimeCycle::m_nDirectionalBlue[h][w] > (uint8)maxDirB)
-				CTimeCycle::m_nDirectionalBlue[h][w] = (uint8)maxDirB;
-		}
-		if(atmosphere){ // only GL3; native sky and clouds otherwise
+		if(atmosphere){
 			if(has[CycleSlot::F_SKYTOP_R]){
 				ExpandField(CTimeCycle::m_nSkyTopRed, w, g, CycleSlot::F_SKYTOP_R, 1.0f, 0, 255);
 				ExpandField(CTimeCycle::m_nSkyTopGreen, w, g, CycleSlot::F_SKYTOP_G, 1.0f, 0, 255);
@@ -461,7 +430,21 @@ ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmospher
 				ExpandField(CTimeCycle::m_nSunCoronaGreen, w, g, CycleSlot::F_SUNCOR_G, 1.0f, 0, 255);
 				ExpandField(CTimeCycle::m_nSunCoronaBlue, w, g, CycleSlot::F_SUNCOR_B, 1.0f, 0, 255);
 			}
+			if(has[CycleSlot::F_CLOUD_R]){
+				ExpandField(CTimeCycle::m_nFluffyCloudsTopRed, w, g, CycleSlot::F_CLOUD_R, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nFluffyCloudsTopGreen, w, g, CycleSlot::F_CLOUD_G, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nFluffyCloudsTopBlue, w, g, CycleSlot::F_CLOUD_B, 1.0f, 0, 255);
+			}
+			if(has[CycleSlot::F_FLUFFBOT_R]){
+				ExpandField(CTimeCycle::m_nLowCloudsRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nLowCloudsGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nLowCloudsBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nFluffyCloudsBottomRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nFluffyCloudsBottomGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
+				ExpandField(CTimeCycle::m_nFluffyCloudsBottomBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
+			}
 		}
+
 		auto expandShadowField = [&](uint8 table[NUMHOURS][NUMWEATHERS], int fieldIdx, bool enforceDayFloor){
 			bool hasArr[8];
 			float valArr[8];
@@ -470,9 +453,8 @@ ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmospher
 				valArr[sI] = g.slots[sI].v[fieldIdx];
 			}
 			float scale = 1.0f;
-			if(CustomTimecycleShadow::DetermineShadowFieldScale(g.present, hasArr, valArr, scale)){
+			if(CustomTimecycleShadow::DetermineShadowFieldScale(g.present, hasArr, valArr, scale))
 				ExpandField(table, w, g, fieldIdx, scale, 0, 255);
-			}
 			if(enforceDayFloor){
 				for(int h = 0; h < NUMHOURS; h++){
 					float dirPeak = Max(Max((float)CTimeCycle::m_nDirectionalRed[h][w],
@@ -486,90 +468,63 @@ ExpandGrids(const SlotGrid grids[BR_WEATHERS_USED], int weathers, bool atmospher
 		expandShadowField(CTimeCycle::m_nShadowStrength, CycleSlot::F_SHAD, true);
 		expandShadowField(CTimeCycle::m_nLightShadowStrength, CycleSlot::F_LIGHTSHAD, false);
 		expandShadowField(CTimeCycle::m_nPoleShadowStrength, CycleSlot::F_POLESHAD, false);
-#ifdef ANDROID
-		// On Android, apply mobile timecyc.json FarClip, FogStart, SpriteSize,
-		// SpriteBrght, SunSize, and WaterRGBA directly as in the mobile client.
-		if(has[CycleSlot::F_FARCLIP]){
-			ExpandField(CTimeCycle::m_fFarClip, w, g, CycleSlot::F_FARCLIP, 1.0f, 150.0f, 1500.0f);
-		}
-		if(has[CycleSlot::F_FOGSTART]){
-			for(int h = 0; h < NUMHOURS; h++){
-				float start;
-				if(!SampleField(g, h, CycleSlot::F_FOGSTART, start))
-					continue;
-				float maxStart = (float)CTimeCycle::m_fFarClip[h][w] - 25.0f;
-				if(start < -200.0f) start = -200.0f;
-				if(start > maxStart) start = maxStart;
-				CTimeCycle::m_fFogStart[h][w] = (int16)lroundf(start);
-			}
-		}
+
+		if(has[CycleSlot::F_FARCLIP])
+			ExpandField(CTimeCycle::m_fFarClip, w, g, CycleSlot::F_FARCLIP, 1.0f, 150.0f, 2200.0f);
+		if(has[CycleSlot::F_FOGSTART])
+			ExpandField(CTimeCycle::m_fFogStart, w, g, CycleSlot::F_FOGSTART, 1.0f, -200.0f, 2100.0f);
 		if(has[CycleSlot::F_SUNSIZE])
 			ExpandField(CTimeCycle::m_fSunSize, w, g, CycleSlot::F_SUNSIZE, 10.0f, 1.0f, 127.0f);
 		if(has[CycleSlot::F_SPRITESIZE])
 			ExpandField(CTimeCycle::m_fSpriteSize, w, g, CycleSlot::F_SPRITESIZE, 10.0f, 1.0f, 127.0f);
 		if(has[CycleSlot::F_SPRITEBRGHT])
-			ExpandField(CTimeCycle::m_fSpriteBrightness, w, g, CycleSlot::F_SPRITEBRGHT, 10.0f, 2.5f, 127.0f);
+			ExpandField(CTimeCycle::m_fSpriteBrightness, w, g, CycleSlot::F_SPRITEBRGHT, 10.0f, 1.0f, 127.0f);
 		if(has[CycleSlot::F_WATER_R]){
 			ExpandField(CTimeCycle::m_fWaterRed, w, g, CycleSlot::F_WATER_R, 1.0f, 0.0f, 255.0f);
 			ExpandField(CTimeCycle::m_fWaterGreen, w, g, CycleSlot::F_WATER_G, 1.0f, 0.0f, 255.0f);
 			ExpandField(CTimeCycle::m_fWaterBlue, w, g, CycleSlot::F_WATER_B, 1.0f, 0.0f, 255.0f);
 			ExpandField(CTimeCycle::m_fWaterAlpha, w, g, CycleSlot::F_WATER_A, 1.0f, 0.0f, 255.0f);
 		}
-#elif defined(RW_GL3)
-		if(atmosphere && has[CycleSlot::F_FOGSTART] && has[CycleSlot::F_FARCLIP]){
-			// Import the source fog *ratio*, not its far clip. Replacing VC's
-			// far distance would clip the user's map and its streaming objects.
-			for(int h = 0; h < NUMHOURS; h++){
-				float start, far;
-				if(!SampleField(g, h, CycleSlot::F_FOGSTART, start) ||
-				   !SampleField(g, h, CycleSlot::F_FARCLIP, far))
-					continue;
-				float nativeStart = CTimeCycle::m_fFogStart[h][w];
-				float nativeFar = CTimeCycle::m_fFarClip[h][w];
-				CTimeCycle::m_fFogStart[h][w] = (int16)lroundf(
-					GL3Atmosphere::MapFogStart(start, far, nativeStart, nativeFar));
-			}
-		}
-#endif
 		if(has[CycleSlot::F_LIGHTGND])
 			ExpandField(CTimeCycle::m_fLightsOnGroundBrightness, w, g, CycleSlot::F_LIGHTGND, 10.0f, 0, 255);
-		if(atmosphere){
-			if(has[CycleSlot::F_CLOUD_R]){
-				// the client has one cloud colour where this game has low clouds
-				// and fluffy tops; both take it
-				ExpandField(CTimeCycle::m_nLowCloudsRed, w, g, CycleSlot::F_CLOUD_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nLowCloudsGreen, w, g, CycleSlot::F_CLOUD_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nLowCloudsBlue, w, g, CycleSlot::F_CLOUD_B, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopRed, w, g, CycleSlot::F_CLOUD_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopGreen, w, g, CycleSlot::F_CLOUD_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopBlue, w, g, CycleSlot::F_CLOUD_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_FLUFFBOT_R]){
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
-			}
-		}
 	}
 }
 
-// The custom/common.zip timecyc.json wins; the loose file is a read fallback.
-// Game-root common/, other ZIPs, weather presets, water and PostFX are never
-// imported. Sky/cloud/sun colours and scaled fog start are GL3-only.
-#ifdef ANDROID
+// ---------------------------------------------------------------------------
+// Colorcycle (data/colorcycle.dat): 22 weathers x 8 periods, 12 floats/line
+// ---------------------------------------------------------------------------
+
 namespace {
 struct ColorcycleTable {
 	bool loaded;
 	int numWeathers;
-	float rows[24][8][12];
+	float rows[BR_NUM_PERIODS][BR_MAX_WEATHERS][12]; // [period][weather][12]
 };
 static ColorcycleTable s_colorcycle = { false, 0, {} };
+
+static void
+FixColorcycleRow(float r[4])
+{
+	// Colorcycle_Init (0x16b23c0): overbright rows get pulled down slightly,
+	// then every component is divided by 1.5.
+	float s = r[0] + r[1] + r[2];
+	if(s > 1.7f)
+		r[3] += (s - 1.7f) * -0.13f;
+	r[0] /= 1.5f; r[1] /= 1.5f; r[2] /= 1.5f; r[3] /= 1.5f;
+}
 
 static void
 LoadColorcycleDat(void)
 {
 	s_colorcycle.loaded = false;
 	s_colorcycle.numWeathers = 0;
+	for(int p = 0; p < BR_NUM_PERIODS; p++){
+		for(int w = 0; w < BR_MAX_WEATHERS; w++){
+			static const float id12[12] = { 1,0,0,0, 0,1,0,0, 0,0,1,0 };
+			memcpy(s_colorcycle.rows[p][w], id12, sizeof(id12));
+		}
+	}
+
 	std::vector<uint8> raw;
 	if(!CCustomModels::ReadDataFile("data/colorcycle.dat", raw) || raw.empty())
 		return;
@@ -598,124 +553,436 @@ LoadColorcycleDat(void)
 	}
 
 	int totalSlots = (int)(vals.size() / 12);
-	int weathers = totalSlots / 8;
+	int weathers = totalSlots / BR_NUM_PERIODS;
 	if(weathers <= 0)
 		return;
-	if(weathers > 24)
-		weathers = 24;
+	if(weathers > BR_MAX_WEATHERS)
+		weathers = BR_MAX_WEATHERS;
 
-	float maxDiag = 0.0f;
 	for(int w = 0; w < weathers; w++){
-		for(int s = 0; s < 8; s++){
-			const float *src = &vals[(w * 8 + s) * 12];
-			for(int k = 0; k < 12; k++)
-				s_colorcycle.rows[w][s][k] = src[k];
-			if(src[0] > maxDiag) maxDiag = src[0];
-			if(src[5] > maxDiag) maxDiag = src[5];
-			if(src[10] > maxDiag) maxDiag = src[10];
-		}
-	}
-	// SA/mobile colorcycle.dat uses the legacy 2x colour scale (~2.0 diagonal); normalize to 1x.
-	if(maxDiag > 1.35f){
-		for(int w = 0; w < weathers; w++){
-			for(int s = 0; s < 8; s++){
-				float *r = s_colorcycle.rows[w][s];
-				r[0] *= 0.5f; r[1] *= 0.5f; r[2] *= 0.5f;
-				r[4] *= 0.5f; r[5] *= 0.5f; r[6] *= 0.5f;
-				r[8] *= 0.5f; r[9] *= 0.5f; r[10] *= 0.5f;
-			}
+		for(int s = 0; s < BR_NUM_PERIODS; s++){
+			const float *src = &vals[(w * BR_NUM_PERIODS + s) * 12];
+			float *dst = s_colorcycle.rows[s][w];
+			memcpy(dst, src, sizeof(float) * 12);
+			FixColorcycleRow(&dst[0]);
+			FixColorcycleRow(&dst[4]);
+			FixColorcycleRow(&dst[8]);
 		}
 	}
 	s_colorcycle.numWeathers = weathers;
 	s_colorcycle.loaded = true;
-	CUSTOM_LOG("common.bpc data/colorcycle.dat: %d weather(s) x 8 time slots loaded\n", weathers);
-}
-
-static void
-SampleColorcycleWeather(int w, float fHour, float out12[12])
-{
-	if(w < 0) w = 0;
-	if(w >= s_colorcycle.numWeathers) w = s_colorcycle.numWeathers - 1;
-	while(fHour < 0.0f) fHour += 24.0f;
-	while(fHour >= 24.0f) fHour -= 24.0f;
-
-	int s0 = 7, s1 = 0;
-	float t = 0.0f;
-	if(fHour >= (float)CycleHours[7]){
-		s0 = 7; s1 = 0;
-		t = (fHour - (float)CycleHours[7]) / (float)(24 - CycleHours[7]);
-	}else{
-		int i = 0;
-		while(i < 6 && !(fHour >= (float)CycleHours[i] && fHour < (float)CycleHours[i + 1]))
-			i++;
-		s0 = i; s1 = i + 1;
-		t = (fHour - (float)CycleHours[i]) / (float)(CycleHours[i + 1] - CycleHours[i]);
-	}
-	if(t < 0.0f) t = 0.0f;
-	if(t > 1.0f) t = 1.0f;
-	for(int k = 0; k < 12; k++)
-		out12[k] = s_colorcycle.rows[w][s0][k] + (s_colorcycle.rows[w][s1][k] - s_colorcycle.rows[w][s0][k]) * t;
+	CUSTOM_LOG("data/colorcycle.dat: %d weather(s) x 8 periods loaded\n", weathers);
 }
 } // namespace
 
+// ---------------------------------------------------------------------------
+// CustomBuilding day/night interpolation & emissive triangular blink
+// ---------------------------------------------------------------------------
+
+static float
+EvalNightFactor(int hour, int minute)
+{
+	float t = (float)minute + (float)hour * 60.0f;
+	if(t < 360.0f) return 1.0f;                          // 00:00..06:00 night
+	if(t < 420.0f) return (420.0f - t) / 60.0f;          // 06:00..07:00 dawn 1 -> 0
+	if(t < 1200.0f) return 0.0f;                         // 07:00..20:00 day
+	if(t < 1260.0f) return (t - 1200.0f) / 60.0f;        // 20:00..21:00 dusk 0 -> 1
+	return 1.0f;                                         // 21:00..24:00 night
+}
+
+static float
+EvalEmissiveBlink(float freq, uint32 nowMs)
+{
+	if(freq < 0.0f) return 0.0f;
+	if(freq == 0.0f) return 1.0f;
+	if(!s_blinkInit){
+		s_blinkLastMs = nowMs;
+		s_blinkInit = true;
+	}
+	uint32 d = nowMs - s_blinkLastMs;
+	s_blinkLastMs = nowMs;
+	float period = 1.0f / freq;
+	float p = s_blinkPhase + (float)d / 1000.0f;
+	if(p > period) p = 0.0f;
+	s_blinkPhase = p;
+	float halfP = period * 0.5f;
+	float tri = (p <= halfP) ? p : (period - p);
+	return tri / halfP;
+}
+
 void
-CCustomTimecycle::EvaluateColorGrade(float fHour, int oldWeather, int newWeather, float weatherInterp, float outRows12[12])
+CCustomTimecycle::Apply(void)
+{
+	s_tcActive = false;
+	s_numWeathers = 0;
+	s_presetActive = false;
+
+	std::vector<uint8> data;
+	bool fromCommon = false;
+	if(CCustomModels::ReadDataFile("data/timecyc.json", data, &fromCommon)){
+		if(ParseTimecycle(data, s_grids, s_numWeathers)){
+			s_tcActive = true;
+			bool atmosphere = false;
+#ifdef RW_GL3
+			atmosphere = GL3Atmosphere::Enabled;
+#endif
+			ExpandGrids(s_grids, s_numWeathers, atmosphere);
+			CUSTOM_LOG("%s: %d weather(s) x 8 periods loaded (22-weather BR mode active)\n",
+				fromCommon ? "custom/common:data/timecyc.json" : "custom/data/timecyc.json",
+				s_numWeathers);
+		}
+	}
+	LoadColorcycleDat();
+}
+
+bool CCustomTimecycle::IsActive(void) { return s_tcActive; }
+bool CCustomTimecycle::HasColorcycle(void) { return s_colorcycle.loaded; }
+bool CCustomTimecycle::IsPresetActive(void) { return s_presetActive; }
+uint8 CCustomTimecycle::GetPresetWeather(void) { return s_presetWeather; }
+uint8 CCustomTimecycle::GetPresetPeriod(void) { return s_presetPeriod; }
+int CCustomTimecycle::GetPeriodStartHour(int period)
+{
+	if(period < 0) period = 0;
+	if(period >= BR_NUM_PERIODS) period = BR_NUM_PERIODS - 1;
+	return kPeriodStartHour[period];
+}
+
+bool
+CCustomTimecycle::LoadPreset(int presetId)
+{
+	if(!s_tcActive)
+		return false;
+	char relPath[128];
+	snprintf(relPath, sizeof(relPath), "data/timecyclePresets/timecyclePreset%d.json", presetId);
+	std::vector<uint8> data;
+	if(!CCustomModels::ReadDataFile(relPath, data)){
+		s_presetActive = false;
+		return false;
+	}
+	JValue obj;
+	std::string err;
+	if(!JsonParse(data, obj, err) || obj.type != JValue::OBJ){
+		s_presetActive = false;
+		return false;
+	}
+	int period = obj.Find("TimePeriod") ? obj.Find("TimePeriod")->NumInt(-1) : -1;
+	int weather = obj.Find("Weather") ? obj.Find("Weather")->NumInt(-1) : -1;
+	if(period < 0 || period >= BR_NUM_PERIODS || weather < 0 || weather >= s_numWeathers){
+		s_presetActive = false;
+		return false;
+	}
+	s_grids[weather].slots[period].Clear();
+	s_grids[weather].slots[period].Read(&obj);
+	s_grids[weather].present[period] = true;
+	s_presetPeriod = (uint8)period;
+	s_presetWeather = (uint8)weather;
+	s_presetActive = true;
+	return true;
+}
+
+void
+CCustomTimecycle::ClearPreset(void)
+{
+	s_presetActive = false;
+}
+
+static float
+SampleField22(int w0, int w1, int p0, int p1, float f, float wi,
+              bool applyExtra, int extraPeriod, float extraInter, int field, float defVal)
+{
+	auto getVal = [&](int w, int p) -> float {
+		if(w < 0 || w >= s_numWeathers || p < 0 || p >= BR_NUM_PERIODS)
+			return defVal;
+		const SlotGrid &g = s_grids[w];
+		if(g.present[p] && g.slots[p].has[field])
+			return g.slots[p].v[field];
+		return defVal;
+	};
+	float o = getVal(w0, p0) + (getVal(w0, p1) - getVal(w0, p0)) * f;
+	float n = getVal(w1, p0) + (getVal(w1, p1) - getVal(w1, p0)) * f;
+	float v = o * (1.0f - wi) + n * wi;
+	if(applyExtra && extraInter > 0.0f && s_numWeathers > BR_EXTRACOLOURS_WEATHER){
+		float e = getVal(BR_EXTRACOLOURS_WEATHER, extraPeriod);
+		v = v * (1.0f - extraInter) + e * extraInter;
+	}
+	return v;
+}
+
+void
+CCustomTimecycle::UpdateFrame(int hour, int minute, int second,
+                              int oldWeather, int newWeather, float weatherInterp,
+                              uint32 nowMs, int extraColour, float extraInter)
+{
+	s_colorInterp = EvalNightFactor(hour, minute);
+	s_emissiveBlink = EvalEmissiveBlink(kBlinkFreq, nowMs);
+#ifdef LIBRW
+	rw::setColorInterp(s_colorInterp);
+	rw::setEmissiveBlink(s_emissiveBlink);
+#endif
+
+	if(!s_tcActive || s_numWeathers <= 0)
+		return;
+
+	float tod = (float)hour + (float)minute / 60.0f + (float)second / 3600.0f;
+	if(tod < 0.0f) tod = 0.0f;
+	if(tod > 23.999f) tod = 23.999f;
+
+	int p0 = 0;
+	while(p0 < BR_NUM_PERIODS - 1 && tod >= (float)kPeriodStartHour[p0 + 1])
+		p0++;
+	int p1 = (p0 + 1) % BR_NUM_PERIODS;
+	float f = (tod - (float)kPeriodStartHour[p0]) / (float)(kPeriodStartHour[p0 + 1] - kPeriodStartHour[p0]);
+	if(f < 0.0f) f = 0.0f;
+	if(f > 1.0f) f = 1.0f;
+
+	int w0 = oldWeather;
+	if(w0 < 0) w0 = 0;
+	if(w0 >= s_numWeathers) w0 = s_numWeathers - 1;
+	int w1 = newWeather;
+	if(w1 < 0) w1 = 0;
+	if(w1 >= s_numWeathers) w1 = s_numWeathers - 1;
+	float wi = weatherInterp < 0.0f ? 0.0f : (weatherInterp > 1.0f ? 1.0f : weatherInterp);
+
+	int ep = 0;
+	if(extraColour >= 0 && extraColour < BR_NUM_PERIODS){
+		ep = extraColour;
+	}else if(extraColour >= BR_NUM_PERIODS){
+		int eh = extraColour % 24;
+		while(ep < BR_NUM_PERIODS - 1 && eh >= kPeriodStartHour[ep + 1])
+			ep++;
+	}
+
+	auto F = [&](int field, bool useExtra, float defVal) -> float {
+		return SampleField22(w0, w1, p0, p1, f, wi, useExtra, ep, extraInter, field, defVal);
+	};
+
+	// BR ambient brightening (asm 0x1709550..0x17096d8):
+	// m = max(r,g,b); c += 2.6*m; if(m < 0.15599) c *= 0.15599/m
+	float ambR = F(CycleSlot::F_AMBIENT_R, true, 64.0f) / 255.0f;
+	float ambG = F(CycleSlot::F_AMBIENT_G, true, 64.0f) / 255.0f;
+	float ambB = F(CycleSlot::F_AMBIENT_B, true, 64.0f) / 255.0f;
+	float m = Max(ambR, Max(ambG, ambB));
+	ambR += 2.6f * m;
+	ambG += 2.6f * m;
+	ambB += 2.6f * m;
+	if(m > 1.0e-6f && m < 0.15599f){
+		float k = 0.15599f / m;
+		ambR *= k;
+		ambG *= k;
+		ambB *= k;
+	}else if(m <= 1.0e-6f){
+		ambR = ambG = ambB = 0.5616f;
+	}
+
+	CTimeCycle::m_fCurrentAmbientRed = ambR;
+	CTimeCycle::m_fCurrentAmbientGreen = ambG;
+	CTimeCycle::m_fCurrentAmbientBlue = ambB;
+	CTimeCycle::m_fCurrentAmbientRed_Bl = ambR;
+	CTimeCycle::m_fCurrentAmbientGreen_Bl = ambG;
+	CTimeCycle::m_fCurrentAmbientBlue_Bl = ambB;
+
+	float objR = F(CycleSlot::F_AMBPHYS_R, true, 128.0f) / 255.0f;
+	float objG = F(CycleSlot::F_AMBPHYS_G, true, 128.0f) / 255.0f;
+	float objB = F(CycleSlot::F_AMBPHYS_B, true, 128.0f) / 255.0f;
+	CTimeCycle::m_fCurrentAmbientRed_Obj = objR;
+	CTimeCycle::m_fCurrentAmbientGreen_Obj = objG;
+	CTimeCycle::m_fCurrentAmbientBlue_Obj = objB;
+	CTimeCycle::m_fCurrentAmbientRed_Obj_Bl = objR;
+	CTimeCycle::m_fCurrentAmbientGreen_Obj_Bl = objG;
+	CTimeCycle::m_fCurrentAmbientBlue_Obj_Bl = objB;
+
+	CTimeCycle::m_fCurrentDirectionalRed = F(CycleSlot::F_DIR_R, true, 255.0f) / 255.0f;
+	CTimeCycle::m_fCurrentDirectionalGreen = F(CycleSlot::F_DIR_G, true, 255.0f) / 255.0f;
+	CTimeCycle::m_fCurrentDirectionalBlue = F(CycleSlot::F_DIR_B, true, 255.0f) / 255.0f;
+
+	CTimeCycle::m_nCurrentSkyTopRed = (int32)F(CycleSlot::F_SKYTOP_R, true, 80.0f);
+	CTimeCycle::m_nCurrentSkyTopGreen = (int32)F(CycleSlot::F_SKYTOP_G, true, 130.0f);
+	CTimeCycle::m_nCurrentSkyTopBlue = (int32)F(CycleSlot::F_SKYTOP_B, true, 210.0f);
+
+	CTimeCycle::m_nCurrentSkyBottomRed = (int32)F(CycleSlot::F_SKYBOT_R, true, 120.0f);
+	CTimeCycle::m_nCurrentSkyBottomGreen = (int32)F(CycleSlot::F_SKYBOT_G, true, 160.0f);
+	CTimeCycle::m_nCurrentSkyBottomBlue = (int32)F(CycleSlot::F_SKYBOT_B, true, 220.0f);
+
+	CTimeCycle::m_nCurrentSkyUnderRed = (int32)F(CycleSlot::F_SKYUND_R, true, (float)CTimeCycle::m_nCurrentSkyBottomRed);
+	CTimeCycle::m_nCurrentSkyUnderGreen = (int32)F(CycleSlot::F_SKYUND_G, true, (float)CTimeCycle::m_nCurrentSkyBottomGreen);
+	CTimeCycle::m_nCurrentSkyUnderBlue = (int32)F(CycleSlot::F_SKYUND_B, true, (float)CTimeCycle::m_nCurrentSkyBottomBlue);
+
+	// BR parity: fog colour == SkyBottomRGB
+	CTimeCycle::m_nCurrentFogColourRed = CTimeCycle::m_nCurrentSkyBottomRed;
+	CTimeCycle::m_nCurrentFogColourGreen = CTimeCycle::m_nCurrentSkyBottomGreen;
+	CTimeCycle::m_nCurrentFogColourBlue = CTimeCycle::m_nCurrentSkyBottomBlue;
+
+	CTimeCycle::m_nCurrentSunCoreRed = (int32)F(CycleSlot::F_SUNCORE_R, true, 255.0f);
+	CTimeCycle::m_nCurrentSunCoreGreen = (int32)F(CycleSlot::F_SUNCORE_G, true, 240.0f);
+	CTimeCycle::m_nCurrentSunCoreBlue = (int32)F(CycleSlot::F_SUNCORE_B, true, 200.0f);
+
+	CTimeCycle::m_nCurrentSunCoronaRed = (int32)F(CycleSlot::F_SUNCOR_R, true, 255.0f);
+	CTimeCycle::m_nCurrentSunCoronaGreen = (int32)F(CycleSlot::F_SUNCOR_G, true, 220.0f);
+	CTimeCycle::m_nCurrentSunCoronaBlue = (int32)F(CycleSlot::F_SUNCOR_B, true, 180.0f);
+
+	CTimeCycle::m_fCurrentSunSize = F(CycleSlot::F_SUNSIZE, true, 2.0f);
+	CTimeCycle::m_fCurrentSpriteSize = F(CycleSlot::F_SPRITESIZE, true, 1.0f);
+	CTimeCycle::m_fCurrentSpriteBrightness = F(CycleSlot::F_SPRITEBRGHT, true, 1.0f);
+
+	float shadVal = F(CycleSlot::F_SHAD, true, 160.0f);
+	float dirPeak = Max(CTimeCycle::m_fCurrentDirectionalRed,
+	                    Max(CTimeCycle::m_fCurrentDirectionalGreen, CTimeCycle::m_fCurrentDirectionalBlue)) * 255.0f;
+	if(shadVal <= 1.0f && s_grids[w0].slots[p0].has[CycleSlot::F_SHAD]){
+		bool hasArr[8]; float valArr[8];
+		for(int sI = 0; sI < 8; sI++){
+			hasArr[sI] = s_grids[w0].slots[sI].has[CycleSlot::F_SHAD];
+			valArr[sI] = s_grids[w0].slots[sI].v[CycleSlot::F_SHAD];
+		}
+		float scale = 1.0f;
+		if(CustomTimecycleShadow::DetermineShadowFieldScale(s_grids[w0].present, hasArr, valArr, scale))
+			shadVal *= scale;
+		else
+			shadVal = 160.0f;
+	}
+	CTimeCycle::m_nCurrentShadowStrength = CustomTimecycleShadow::EnsureDaytimeShadowFloor(
+		(int)shadVal, hour, w0, dirPeak);
+	CTimeCycle::m_nCurrentLightShadowStrength = (int32)F(CycleSlot::F_LIGHTSHAD, true, 128.0f);
+	CTimeCycle::m_nCurrentPoleShadowStrength = (int32)F(CycleSlot::F_POLESHAD, true, 128.0f);
+
+	CTimeCycle::m_fCurrentFarClip = F(CycleSlot::F_FARCLIP, true, 700.0f);
+	CTimeCycle::m_fCurrentFogStart = F(CycleSlot::F_FOGSTART, true, 64.0f);
+	if(CTimeCycle::m_FogReduction != 0)
+		CTimeCycle::m_fCurrentFarClip = Max(CTimeCycle::m_fCurrentFarClip, CTimeCycle::m_FogReduction / 64.0f * 650.0f);
+
+	CTimeCycle::m_fCurrentLightsOnGroundBrightness = F(CycleSlot::F_LIGHTGND, true, 1.0f);
+
+	CTimeCycle::m_nCurrentLowCloudsRed = (int32)F(CycleSlot::F_FLUFFBOT_R, true, 200.0f);
+	CTimeCycle::m_nCurrentLowCloudsGreen = (int32)F(CycleSlot::F_FLUFFBOT_G, true, 200.0f);
+	CTimeCycle::m_nCurrentLowCloudsBlue = (int32)F(CycleSlot::F_FLUFFBOT_B, true, 210.0f);
+
+	CTimeCycle::m_nCurrentFluffyCloudsTopRed = (int32)F(CycleSlot::F_CLOUD_R, true, 240.0f);
+	CTimeCycle::m_nCurrentFluffyCloudsTopGreen = (int32)F(CycleSlot::F_CLOUD_G, true, 240.0f);
+	CTimeCycle::m_nCurrentFluffyCloudsTopBlue = (int32)F(CycleSlot::F_CLOUD_B, true, 245.0f);
+
+	CTimeCycle::m_nCurrentFluffyCloudsBottomRed = CTimeCycle::m_nCurrentLowCloudsRed;
+	CTimeCycle::m_nCurrentFluffyCloudsBottomGreen = CTimeCycle::m_nCurrentLowCloudsGreen;
+	CTimeCycle::m_nCurrentFluffyCloudsBottomBlue = CTimeCycle::m_nCurrentLowCloudsBlue;
+
+	CTimeCycle::m_fCurrentBlurRed = 200.0f;
+	CTimeCycle::m_fCurrentBlurGreen = 200.0f;
+	CTimeCycle::m_fCurrentBlurBlue = 200.0f;
+
+	CTimeCycle::m_fCurrentWaterRed = F(CycleSlot::F_WATER_R, true, 64.0f);
+	CTimeCycle::m_fCurrentWaterGreen = F(CycleSlot::F_WATER_G, true, 128.0f);
+	CTimeCycle::m_fCurrentWaterBlue = F(CycleSlot::F_WATER_B, true, 160.0f);
+	CTimeCycle::m_fCurrentWaterAlpha = F(CycleSlot::F_WATER_A, true, 200.0f);
+
+	// PostFX1/2 do NOT participate in extra colours (verified against BR Update)
+	s_curPostFX1[0] = (int)F(CycleSlot::F_PFX1_A, false, 255.0f);
+	s_curPostFX1[1] = (int)F(CycleSlot::F_PFX1_R, false, 128.0f);
+	s_curPostFX1[2] = (int)F(CycleSlot::F_PFX1_G, false, 128.0f);
+	s_curPostFX1[3] = (int)F(CycleSlot::F_PFX1_B, false, 128.0f);
+
+	s_curPostFX2[0] = (int)F(CycleSlot::F_PFX2_A, false, 255.0f);
+	s_curPostFX2[1] = (int)F(CycleSlot::F_PFX2_R, false, 128.0f);
+	s_curPostFX2[2] = (int)F(CycleSlot::F_PFX2_G, false, 128.0f);
+	s_curPostFX2[3] = (int)F(CycleSlot::F_PFX2_B, false, 128.0f);
+}
+
+float CCustomTimecycle::GetColorInterp(void) { return s_colorInterp; }
+float CCustomTimecycle::GetEmissiveBlink(void) { return s_emissiveBlink; }
+
+void
+CCustomTimecycle::GetPostFXColors(int outPfx1[4], int outPfx2[4])
+{
+	for(int i = 0; i < 4; i++){
+		outPfx1[i] = s_curPostFX1[i];
+		outPfx2[i] = s_curPostFX2[i];
+	}
+}
+
+void
+CCustomTimecycle::ComputeColorcycleMatrix(int oldWeather, int newWeather, float weatherInterp, float outRows12[12])
 {
 	static const float id12[12] = { 1,0,0,0, 0,1,0,0, 0,0,1,0 };
 	if(!s_colorcycle.loaded || s_colorcycle.numWeathers <= 0){
 		memcpy(outRows12, id12, sizeof(id12));
 		return;
 	}
-	float a[12], b[12];
-	SampleColorcycleWeather(oldWeather, fHour, a);
-	SampleColorcycleWeather(newWeather, fHour, b);
+	int w0 = oldWeather < 0 ? 0 : (oldWeather >= s_colorcycle.numWeathers ? s_colorcycle.numWeathers - 1 : oldWeather);
+	int w1 = newWeather < 0 ? 0 : (newWeather >= s_colorcycle.numWeathers ? s_colorcycle.numWeathers - 1 : newWeather);
 	float wi = weatherInterp < 0.0f ? 0.0f : (weatherInterp > 1.0f ? 1.0f : weatherInterp);
-	for(int k = 0; k < 12; k++)
-		outRows12[k] = a[k] + (b[k] - a[k]) * wi;
-	// A mapzones box scales the graded picture (3x3 terms only; the
-	// offset column is not a gain). 1.0 outside any zone.
+
+	// Colorcycle_GetMatrix (0x16b2cbc): time weights collapsed to 0.96*period3 + 0.04*period4
+	for(int k = 0; k < 12; k++){
+		float a = s_colorcycle.rows[3][w0][k] * 0.96f + s_colorcycle.rows[4][w0][k] * 0.04f;
+		float b = s_colorcycle.rows[3][w1][k] * 0.96f + s_colorcycle.rows[4][w1][k] * 0.04f;
+		outRows12[k] = a * (1.0f - wi) + b * wi;
+	}
 	const float zb = CCustomZones::CurrentBrightness();
-	if(zb != 1.0f)
+	if(zb != 1.0f){
 		for(int k = 0; k < 12; k++)
 			if(k % 4 != 3) outRows12[k] *= zb;
+	}
 }
-#endif
 
 void
-CCustomTimecycle::Apply(void)
+CCustomTimecycle::ComputePostFXContrast(int oldWeather, int newWeather, float weatherInterp, float outMult[3], float outAdd[3])
 {
-	std::vector<uint8> data;
-	bool fromCommon = false;
-	if(!CCustomModels::ReadDataFile("data/timecyc.json", data, &fromCommon))
-		return; // keep the game's native TIMECYC.DAT
+	float M[12];
+	ComputeColorcycleMatrix(oldWeather, newWeather, weatherInterp, M);
 
-	SlotGrid grids[BR_WEATHERS_USED];
-	int weathers = 0;
-	if(!ParseTimecycle(data, grids, weathers)) return;
-	bool atmosphere = false;
-#ifdef RW_GL3
-	atmosphere = GL3Atmosphere::Enabled;
-#endif
-	ExpandGrids(grids, weathers, atmosphere);
-	CUSTOM_LOG("%s: %d weather(s); ambient/directional light and shadow strengths applied; %s; water and PostFX unchanged\n",
-		fromCommon ? "custom/common.zip:data/timecyc.json" : "custom/data/timecyc.json", weathers,
-		atmosphere ? "GL3 sky, sun and cloud colours, scaled fog start" : "native sky and fog");
+	float r = (float)(s_curPostFX1[1] + s_curPostFX2[1]);
+	float g = (float)(s_curPostFX1[2] + s_curPostFX2[2]);
+	float b = (float)(s_curPostFX1[3] + s_curPostFX2[3]);
+	float len2 = r * r + g * g + b * b;
+	float kR = 1.0f, kG = 1.0f, kB = 1.0f;
+	if(len2 > 1.0e-4f){
+		float inv = 1.0f / std::sqrt(len2);
+		kR = (inv * r * 1.732f + 1.5f) * 0.4f;
+		kG = (inv * g * 1.732f + 1.5f) * 0.4f;
+		kB = (inv * b * 1.732f + 1.5f) * 0.4f;
+	}
+	outMult[0] = M[0] * kR + M[1] + M[2];
+	outMult[1] = M[4] + M[5] * kG + M[6];
+	outMult[2] = M[8] + M[9] + M[10] * kB;
+	outAdd[0] = M[3];
+	outAdd[1] = M[7];
+	outAdd[2] = M[11];
+}
+
+void
+CCustomTimecycle::EvaluateColorGrade(float, int oldWeather, int newWeather, float weatherInterp, float outRows12[12])
+{
+	ComputeColorcycleMatrix(oldWeather, newWeather, weatherInterp, outRows12);
 }
 
 #else // CUSTOM_MODELS
 
-void
-CCustomTimecycle::Apply(void)
+void CCustomTimecycle::Apply(void) {}
+bool CCustomTimecycle::IsActive(void) { return false; }
+bool CCustomTimecycle::HasColorcycle(void) { return false; }
+bool CCustomTimecycle::LoadPreset(int) { return false; }
+void CCustomTimecycle::ClearPreset(void) {}
+bool CCustomTimecycle::IsPresetActive(void) { return false; }
+uint8 CCustomTimecycle::GetPresetWeather(void) { return 0; }
+uint8 CCustomTimecycle::GetPresetPeriod(void) { return 0; }
+int CCustomTimecycle::GetPeriodStartHour(int) { return 0; }
+void CCustomTimecycle::UpdateFrame(int, int, int, int, int, float, uint32, int, float) {}
+float CCustomTimecycle::GetColorInterp(void) { return 0.0f; }
+float CCustomTimecycle::GetEmissiveBlink(void) { return 1.0f; }
+void CCustomTimecycle::GetPostFXColors(int outPfx1[4], int outPfx2[4])
 {
+	for(int i = 0; i < 4; i++){ outPfx1[i] = 128; outPfx2[i] = 128; }
 }
-
-#ifdef ANDROID
-void
-CCustomTimecycle::EvaluateColorGrade(float, int, int, float, float outRows12[12])
+void CCustomTimecycle::ComputeColorcycleMatrix(int, int, float, float outRows12[12])
 {
 	static const float id12[12] = { 1,0,0,0, 0,1,0,0, 0,0,1,0 };
 	memcpy(outRows12, id12, sizeof(id12));
 }
-#endif
+void CCustomTimecycle::ComputePostFXContrast(int, int, float, float outMult[3], float outAdd[3])
+{
+	outMult[0] = outMult[1] = outMult[2] = 1.0f;
+	outAdd[0] = outAdd[1] = outAdd[2] = 0.0f;
+}
+void CCustomTimecycle::EvaluateColorGrade(float, int, int, float, float outRows12[12])
+{
+	ComputeColorcycleMatrix(0, 0, 0.0f, outRows12);
+}
 
 #endif // CUSTOM_MODELS

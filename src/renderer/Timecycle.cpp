@@ -10,6 +10,9 @@
 #include "FileMgr.h"
 #include "Game.h"
 #include "Timecycle.h"
+#ifdef CUSTOM_MODELS
+#include "CustomTimecycle.h"
+#endif
 
 uint8 CTimeCycle::m_nAmbientRed[NUMHOURS][NUMWEATHERS];
 uint8 CTimeCycle::m_nAmbientGreen[NUMHOURS][NUMWEATHERS];
@@ -86,6 +89,9 @@ int32 CTimeCycle::m_nCurrentSkyTopBlue;
 int32 CTimeCycle::m_nCurrentSkyBottomRed;
 int32 CTimeCycle::m_nCurrentSkyBottomGreen;
 int32 CTimeCycle::m_nCurrentSkyBottomBlue;
+int32 CTimeCycle::m_nCurrentSkyUnderRed;
+int32 CTimeCycle::m_nCurrentSkyUnderGreen;
+int32 CTimeCycle::m_nCurrentSkyUnderBlue;
 int32 CTimeCycle::m_nCurrentSunCoreRed;
 int32 CTimeCycle::m_nCurrentSunCoreGreen;
 int32 CTimeCycle::m_nCurrentSunCoreBlue;
@@ -128,6 +134,7 @@ float CTimeCycle::m_ExtraColourInter;
 
 int32 CTimeCycle::m_CurrentStoredValue;
 CVector CTimeCycle::m_VectorToSun[16];
+CVector CTimeCycle::m_ShadowSunVector[16];
 float CTimeCycle::m_fShadowFrontX[16];
 float CTimeCycle::m_fShadowFrontY[16];
 float CTimeCycle::m_fShadowSideX[16];
@@ -276,26 +283,32 @@ static float interp_c0, interp_c1, interp_c2, interp_c3;
 
 float CTimeCycle::Interpolate(int8 *a, int8 *b)
 {
-	return a[CWeather::OldWeatherType] * interp_c0 +
-		b[CWeather::OldWeatherType] * interp_c1 +
-		a[CWeather::NewWeatherType] * interp_c2 +
-		b[CWeather::NewWeatherType] * interp_c3;
+	int w0 = CWeather::OldWeatherType >= 0 ? (CWeather::OldWeatherType % WEATHER_TOTAL) : 0;
+	int w1 = CWeather::NewWeatherType >= 0 ? (CWeather::NewWeatherType % WEATHER_TOTAL) : 0;
+	return a[w0] * interp_c0 +
+		b[w0] * interp_c1 +
+		a[w1] * interp_c2 +
+		b[w1] * interp_c3;
 }
 
 float CTimeCycle::Interpolate(uint8 *a, uint8 *b)
 {
-	return a[CWeather::OldWeatherType] * interp_c0 +
-		b[CWeather::OldWeatherType] * interp_c1 +
-		a[CWeather::NewWeatherType] * interp_c2 +
-		b[CWeather::NewWeatherType] * interp_c3;
+	int w0 = CWeather::OldWeatherType >= 0 ? (CWeather::OldWeatherType % WEATHER_TOTAL) : 0;
+	int w1 = CWeather::NewWeatherType >= 0 ? (CWeather::NewWeatherType % WEATHER_TOTAL) : 0;
+	return a[w0] * interp_c0 +
+		b[w0] * interp_c1 +
+		a[w1] * interp_c2 +
+		b[w1] * interp_c3;
 }
 
 float CTimeCycle::Interpolate(int16 *a, int16 *b)
 {
-	return a[CWeather::OldWeatherType] * interp_c0 +
-		b[CWeather::OldWeatherType] * interp_c1 +
-		a[CWeather::NewWeatherType] * interp_c2 +
-		b[CWeather::NewWeatherType] * interp_c3;
+	int w0 = CWeather::OldWeatherType >= 0 ? (CWeather::OldWeatherType % WEATHER_TOTAL) : 0;
+	int w1 = CWeather::NewWeatherType >= 0 ? (CWeather::NewWeatherType % WEATHER_TOTAL) : 0;
+	return a[w0] * interp_c0 +
+		b[w0] * interp_c1 +
+		a[w1] * interp_c2 +
+		b[w1] * interp_c3;
 }
 
 void
@@ -320,10 +333,56 @@ CTimeCycle::StopExtraColour(bool fade)
 void
 CTimeCycle::Update(void)
 {
+#ifdef CUSTOM_MODELS
+	if(CCustomTimecycle::IsActive()){
+		if(m_bExtraColourOn)
+			m_ExtraColourInter = Min(1.0f, m_ExtraColourInter + CTimer::GetTimeStep()/120.0f);
+		else
+			m_ExtraColourInter = Max(0.0f, m_ExtraColourInter - CTimer::GetTimeStep()/120.0f);
+
+		CCustomTimecycle::UpdateFrame(
+			CClock::GetHours(), CClock::GetMinutes(), CClock::GetSeconds(),
+			CWeather::OldWeatherType, CWeather::NewWeatherType, CWeather::InterpolationValue,
+			CTimer::GetTimeInMilliseconds(), m_ExtraColour, m_ExtraColourInter);
+
+		m_CurrentStoredValue = (m_CurrentStoredValue + 1) & 0xF;
+		float sunAngle = 2*PI*(CClock::GetSeconds()/60.0f + CClock::GetMinutes() + CClock::GetHours()*60)/(24*60);
+		CVector &sunPos = GetSunDirection();
+		sunPos.x = Sin(sunAngle);
+		sunPos.y = 1.0f;
+		sunPos.z = 0.2f - Cos(sunAngle);
+		sunPos.Normalise();
+
+		float hs = 8.0f + CClock::GetHours() * 7.0f / 24.0f + CClock::GetMinutes() / 60.0f;
+		float shadowAngle = 2*PI*(hs * 60.0f) / (24*60);
+		CVector &shadowSun = GetShadowSunDirection();
+		shadowSun.x = Sin(shadowAngle);
+		shadowSun.y = 1.0f;
+		shadowSun.z = 0.2f - Cos(shadowAngle);
+		shadowSun.Normalise();
+
+		if(TheCamera.m_BlurType == MOTION_BLUR_NONE || TheCamera.m_BlurType == MOTION_BLUR_LIGHT_SCENE)
+			TheCamera.SetMotionBlur(m_fCurrentBlurRed, m_fCurrentBlurGreen, m_fCurrentBlurBlue, 5, MOTION_BLUR_LIGHT_SCENE);
+
+		CShadows::CalcPedShadowValues(sunPos,
+			&m_fShadowFrontX[m_CurrentStoredValue], &m_fShadowFrontY[m_CurrentStoredValue],
+			&m_fShadowSideX[m_CurrentStoredValue], &m_fShadowSideY[m_CurrentStoredValue],
+			&m_fShadowDisplacementX[m_CurrentStoredValue], &m_fShadowDisplacementY[m_CurrentStoredValue]);
+
+		if(TheCamera.GetForward().z < -0.9f ||
+		   (!CWeather::bScriptsForceRain && (CCullZones::PlayerNoRain() || CCullZones::CamNoRain())))
+			m_FogReduction = Min(m_FogReduction+1, 64);
+		else
+			m_FogReduction = Max(m_FogReduction-1, 0);
+		return;
+	}
+#endif
+
 	int h1 = CClock::GetHours();
 	int h2 = (h1+1)%24;
-	int w1 = CWeather::OldWeatherType;
-	int w2 = CWeather::NewWeatherType;
+	int w1 = Min(Max((int)CWeather::OldWeatherType, 0), NUMWEATHERS - 1);
+	int w2 = Min(Max((int)CWeather::NewWeatherType, 0), NUMWEATHERS - 1);
+	(void)w1; (void)w2;
 	float timeInterp = (CClock::GetMinutes() + CClock::GetSeconds()/60.0f)/60.0f;
 	// coefficients for a bilinear interpolation
 	interp_c0 = (1.0f-timeInterp) * (1.0f-CWeather::InterpolationValue);
@@ -417,6 +476,21 @@ CTimeCycle::Update(void)
 	sunPos.z = 0.2f - Cos(sunAngle);
 	sunPos.Normalise();
 
+	float hs = 8.0f + CClock::GetHours() * 7.0f / 24.0f + CClock::GetMinutes() / 60.0f;
+	float shadowAngle = 2*PI*(hs * 60.0f) / (24*60);
+	CVector &shadowSun = GetShadowSunDirection();
+	shadowSun.x = Sin(shadowAngle);
+	shadowSun.y = 1.0f;
+	shadowSun.z = 0.2f - Cos(shadowAngle);
+	shadowSun.Normalise();
+
+#ifdef CUSTOM_MODELS
+	CCustomTimecycle::UpdateFrame(
+		CClock::GetHours(), CClock::GetMinutes(), CClock::GetSeconds(),
+		CWeather::OldWeatherType, CWeather::NewWeatherType, CWeather::InterpolationValue,
+		CTimer::GetTimeInMilliseconds(), m_ExtraColour, m_ExtraColourInter);
+#endif
+
 	if(m_bExtraColourOn)
 		m_ExtraColourInter = Min(1.0f, m_ExtraColourInter + CTimer::GetTimeStep()/120.0f);
 	else
@@ -506,6 +580,9 @@ CTimeCycle::Update(void)
 	m_nCurrentFogColourRed = (m_nCurrentSkyTopRed + 2*m_nCurrentSkyBottomRed) / 3;
 	m_nCurrentFogColourGreen = (m_nCurrentSkyTopGreen + 2*m_nCurrentSkyBottomGreen) / 3;
 	m_nCurrentFogColourBlue = (m_nCurrentSkyTopBlue + 2*m_nCurrentSkyBottomBlue) / 3;
+	m_nCurrentSkyUnderRed = m_nCurrentSkyBottomRed;
+	m_nCurrentSkyUnderGreen = m_nCurrentSkyBottomGreen;
+	m_nCurrentSkyUnderBlue = m_nCurrentSkyBottomBlue;
 
 	m_fCurrentAmbientRed /= 255.0f;
 	m_fCurrentAmbientGreen /= 255.0f;

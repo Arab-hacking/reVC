@@ -11,7 +11,11 @@
 #include "RwHelper.h"
 #include "Camera.h"
 #include "MBlur.h"
+#include "Weather.h"
 #include "GL3Atmosphere.h"
+#ifdef CUSTOM_MODELS
+#include "CustomTimecycle.h"
+#endif
 #include "postfx.h"
 
 RwRaster *CPostFX::pFrontBuffer;
@@ -41,6 +45,106 @@ int32 u_contrastMult;
 rw::gl3::Shader *colourFilterVC;
 rw::gl3::Shader *contrast;
 #endif
+
+namespace {
+static bool s_vigActive = false;
+static float s_vigTime = 0.0f;
+static float s_vigPeriod1 = 0.0f;
+static float s_vigPeriod2 = 0.0f;
+static float s_vigCur[6] = { 0.35f, 0.85f, 0.0f, 0.0f, 0.0f, 0.0f };
+static float s_vigTarget[6] = { 0.35f, 0.85f, 0.0f, 0.0f, 0.0f, 0.0f };
+}
+
+void
+CPostFX::SetVignette(float inner, float outer, float r, float g, float b, float a, float period1, float period2)
+{
+	s_vigActive = true;
+	s_vigTarget[0] = inner;
+	s_vigTarget[1] = outer;
+	s_vigTarget[2] = r;
+	s_vigTarget[3] = g;
+	s_vigTarget[4] = b;
+	s_vigTarget[5] = a;
+	s_vigPeriod1 = period1;
+	s_vigPeriod2 = period2;
+}
+
+void
+CPostFX::ResetVignette(void)
+{
+	s_vigActive = false;
+	s_vigTarget[5] = 0.0f;
+	s_vigPeriod1 = 0.0f;
+	s_vigPeriod2 = 0.0f;
+}
+
+void
+CPostFX::UpdateVignette(float timeStep)
+{
+	if(!s_vigActive)
+		return;
+	float dt = timeStep / 50.0f;
+	if(dt < 0.0f) dt = 0.0f;
+	s_vigTime += dt;
+	float k = 1.0f - expf(-dt / 0.1f);
+	for(int i = 0; i < 6; i++){
+		if(fabsf(s_vigTarget[i] - s_vigCur[i]) > 1.0e-12f)
+			s_vigCur[i] += (s_vigTarget[i] - s_vigCur[i]) * k;
+	}
+	if(s_vigCur[5] <= 0.001f && s_vigTarget[5] <= 0.001f)
+		s_vigActive = false;
+}
+
+void
+CPostFX::GetVignetteShaderParams(float outParams4[4], float outColor4[4], float aspectRatio)
+{
+	if(!s_vigActive || s_vigCur[5] <= 0.001f){
+		outParams4[0] = aspectRatio * aspectRatio;
+		outParams4[1] = 0.0f;
+		outParams4[2] = 0.0f;
+		outParams4[3] = 0.0f;
+		outColor4[0] = outColor4[1] = outColor4[2] = 0.0f;
+		outColor4[3] = 0.0f;
+		return;
+	}
+	float inner = s_vigCur[0];
+	float outer = s_vigCur[1];
+	float alpha = s_vigCur[5];
+	if(s_vigPeriod1 > 0.001f){
+		float t = fmodf(s_vigTime / s_vigPeriod1 * 0.5f, 1.0f);
+		float tri = (t < 0.5f) ? (t * 2.0f) : ((1.0f - t) * 2.0f);
+		float h = tri * tri * (3.0f - 2.0f * tri);
+		alpha *= (0.35f + 0.65f * h);
+		if(s_vigPeriod2 > 0.001f){
+			float t2 = fmodf(s_vigTime / s_vigPeriod2 * 0.5f, 1.0f);
+			float tri2 = (t2 < 0.5f) ? (t2 * 2.0f) : ((1.0f - t2) * 2.0f);
+			float h2 = tri2 * tri2 * (3.0f - 2.0f * tri2);
+			inner *= (1.0f - 0.15f * h2);
+		}
+	}
+	float y = 2.0f / Max(outer - inner, 1.0e-4f);
+	float z = -inner * y * 0.5f;
+	outParams4[0] = aspectRatio * aspectRatio;
+	outParams4[1] = y;
+	outParams4[2] = z;
+	outParams4[3] = alpha;
+	outColor4[0] = s_vigCur[2];
+	outColor4[1] = s_vigCur[3];
+	outColor4[2] = s_vigCur[4];
+	outColor4[3] = alpha;
+}
+
+bool
+CPostFX::IsInlineGradingActive(void)
+{
+#ifdef CUSTOM_MODELS
+	if(!CCustomTimecycle::HasColorcycle())
+		return false;
+	return EffectSwitch == POSTFX_OFF || EffectSwitch == POSTFX_SIMPLE || MotionBlurOn;
+#else
+	return false;
+#endif
+}
 
 void
 CPostFX::InitOnce(void)
@@ -185,6 +289,7 @@ CPostFX::Open(RwCamera *cam)
 void
 CPostFX::Close(void)
 {
+	ResetVignette();
 	if(pFrontBuffer){
 		RwRasterDestroy(pFrontBuffer);
 		pFrontBuffer = nil;
@@ -275,14 +380,27 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 {
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, pBackBuffer);
 
+	float mult[3] = { 1.0f, 1.0f, 1.0f };
+	float add[3] = { 0.0f, 0.0f, 0.0f };
+	bool useBrGrade = false;
+#ifdef CUSTOM_MODELS
+	if(CCustomTimecycle::HasColorcycle()){
+		CCustomTimecycle::ComputePostFXContrast(
+			CWeather::OldWeatherType, CWeather::NewWeatherType, CWeather::InterpolationValue,
+			mult, add);
+		useBrGrade = true;
+	}
+#endif
+
 	if(EffectSwitch == POSTFX_MOBILE){
-		float mult[3], add[3];
-		mult[0] = (r-64)/256.0f + 1.4f;
-		mult[1] = (g-64)/256.0f + 1.4f;
-		mult[2] = (b-64)/256.0f + 1.4f;
-		add[0] = r/1536.f - 0.05f;
-		add[1] = g/1536.f - 0.05f;
-		add[2] = b/1536.f - 0.05f;
+		if(!useBrGrade){
+			mult[0] = (r-64)/256.0f + 1.4f;
+			mult[1] = (g-64)/256.0f + 1.4f;
+			mult[2] = (b-64)/256.0f + 1.4f;
+			add[0] = r/1536.f - 0.05f;
+			add[1] = g/1536.f - 0.05f;
+			add[2] = b/1536.f - 0.05f;
+		}
 #ifdef RW_D3D9
 		rw::d3d::d3ddevice->SetPixelShaderConstantF(10, mult, 1);
 		rw::d3d::d3ddevice->SetPixelShaderConstantF(11, add, 1);
@@ -322,6 +440,12 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 		colourFilterVC->use();
 		glUniform4fv(colourFilterVC->uniformLocations[u_blurcolor], 1, blurcolors);
 		glUniform4fv(colourFilterVC->uniformLocations[u_blurTexel], 1, blurTexel);
+		if(u_contrastMult >= 0 && u_contrastMult < (int)rw::gl3::MAX_UNIFORMS &&
+		   colourFilterVC->uniformLocations[u_contrastMult] >= 0)
+			glUniform3fv(colourFilterVC->uniformLocations[u_contrastMult], 1, mult);
+		if(u_contrastAdd >= 0 && u_contrastAdd < (int)rw::gl3::MAX_UNIFORMS &&
+		   colourFilterVC->uniformLocations[u_contrastAdd] >= 0)
+			glUniform3fv(colourFilterVC->uniformLocations[u_contrastAdd], 1, add);
 #endif
 	}
 	RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, Vertex, 4, Index, 6);

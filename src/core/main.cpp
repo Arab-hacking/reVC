@@ -13,6 +13,7 @@
 #include "main.h"
 #ifdef CUSTOM_MODELS
 #include "../extras/custom/DebugLog.h"
+#include "../extras/custom/CustomTimecycle.h"
 #endif
 #include "CdStream.h"
 #include "General.h"
@@ -1538,9 +1539,16 @@ Idle(void *arg)
 #ifdef FIX_BUGS
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE); // TODO: temp? this fixes OpenGL render but there should be a better place for this
 		// This has to be done BEFORE RwCameraBeginUpdate
-		RwCameraSetFarClipPlane(Scene.camera, Max(CTimeCycle::GetFarClip(), 600.0f * CRenderer::ms_lodDistScale));
+		float farClip = Max(CTimeCycle::GetFarClip(), 600.0f * CRenderer::ms_lodDistScale);
+#ifdef CUSTOM_MODELS
+		if(CCustomTimecycle::IsActive())
+			farClip = Max(CTimeCycle::GetFarClip(), 250.0f);
+#endif
+		RwCameraSetFarClipPlane(Scene.camera, farClip);
 		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
 #endif
+
+		CWaterLevel::RenderReflection();
 
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			if(!DoRWStuffStartOfFrame_Horizon(255, 255, 255, 255, 255, 255, 255))

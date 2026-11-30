@@ -159,6 +159,19 @@ int32 u_sceneLightPosRad = -1;
 int32 u_sceneLightColor = -1;
 int32 u_sceneLightDir = -1;
 int32 u_colorGrade = -1;
+int32 u_colorInterp = -1;
+int32 u_clipPlane = -1;
+int32 u_lightmapMulti = -1;
+int32 u_snowParams = -1;
+int32 u_snowColor = -1;
+int32 u_skyUnderColor = -1;
+int32 u_emissiveColorAlpha = -1;
+int32 u_emissiveStrength = -1;
+int32 u_emissiveSaturation = -1;
+int32 u_envMapCoef = -1;
+int32 u_terrainTileMult = -1;
+int32 u_postfxVignette = -1;
+int32 u_postfxContrast = -1;
 
 Shader *defaultShader, *defaultShader_noAT;
 Shader *defaultShader_fullLight, *defaultShader_fullLight_noAT;
@@ -189,7 +202,7 @@ struct RwRasterStateCache {
 	Texture::FilterMode filter;
 };
 
-#define MAXNUMSTAGES 8
+#define MAXNUMSTAGES 10
 
 // cached RW render states
 struct RwStateCache {
@@ -1058,6 +1071,9 @@ resetRenderState(void)
 		bindTexture(whitetex);
 	}
 	setActiveTexture(0);
+
+	glVertexAttrib4f(ATTRIB_COLOR, 1.0f, 1.0f, 1.0f, 1.0f);
+	glVertexAttrib4f(ATTRIB_WEIGHTS, 1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void
@@ -1188,6 +1204,154 @@ syncEnvironmentUniforms(void)
 		getColorGradeMatrix(grade);
 		setUniform(u_colorGrade, grade);
 	}
+	if(u_colorInterp >= 0){
+		float32 ci = getColorInterp();
+		float32 civ[4] = { ci, 0.0f, 0.0f, 0.0f };
+		setUniform(u_colorInterp, civ);
+	}
+	if(u_clipPlane >= 0){
+		float32 cp[4];
+		getClipPlane(cp);
+		setUniform(u_clipPlane, cp);
+	}
+	if(u_lightmapMulti >= 0){
+		float32 lm = getLightmapMulti();
+		float32 lmv[4] = { lm, 0.0f, 0.0f, 0.0f };
+		setUniform(u_lightmapMulti, lmv);
+	}
+	if(u_snowParams >= 0 && u_snowColor >= 0){
+		float32 sp[4], sc[4];
+		getSnowParams(sp, sc);
+		setUniform(u_snowParams, sp);
+		setUniform(u_snowColor, sc);
+	}
+	if(u_skyUnderColor >= 0){
+		RGBAf su = getSkyUnderColor();
+		setUniform(u_skyUnderColor, &su);
+	}
+	if(u_emissiveColorAlpha >= 0 && u_emissiveStrength >= 0 && u_emissiveSaturation >= 0){
+		float32 ca[4], st = 1.0f, sat = 1.0f;
+		getEmissiveParams(ca, &st, &sat);
+		float32 st4[4] = { st, 0.0f, 0.0f, 0.0f };
+		float32 sat4[4] = { sat, 0.0f, 0.0f, 0.0f };
+		setUniform(u_emissiveColorAlpha, ca);
+		setUniform(u_emissiveStrength, st4);
+		setUniform(u_emissiveSaturation, sat4);
+	}
+	if(u_envMapCoef >= 0){
+		float32 ec = getEnvMapCoef();
+		float32 ec4[4] = { ec, 0.0f, 0.0f, 0.0f };
+		setUniform(u_envMapCoef, ec4);
+	}
+	if(u_terrainTileMult >= 0){
+		float32 ttm[4];
+		getTerrainTileMult(ttm);
+		setUniform(u_terrainTileMult, ttm);
+	}
+	if(u_postfxVignette >= 0 && u_postfxContrast >= 0){
+		float32 vig[4], con[4];
+		getPostFXVignette(vig, con);
+		setUniform(u_postfxVignette, vig);
+		setUniform(u_postfxContrast, con);
+	}
+}
+
+void
+bindSnowTextureStage(void)
+{
+	Texture *snowTex = getSnowTexture();
+	if(snowTex && snowTex->raster){
+		snowTex->setAddressU(Texture::WRAP);
+		snowTex->setAddressV(Texture::WRAP);
+		setTexture(3, snowTex);
+	}else{
+		setTexture(3, nil);
+	}
+}
+
+void
+setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *outRestoreCull)
+{
+	(void)flags;
+	bindSnowTextureStage();
+
+	if(outRestoreCull) *outRestoreCull = false;
+
+	const BrMaterialExt *brmat = m ? getBrMaterialExt(m) : nil;
+	Texture *emTex = nil;
+	Texture *lmTex = nil;
+	if(brmat){
+		BrMaterialExt *mut = const_cast<BrMaterialExt*>(brmat);
+		if(mut->emissionTexName[0] != '\0')
+			emTex = resolveBrMaterialTexture(mut->emissionTex, mut->emissionTexName);
+		if(mut->lightMapTexName[0] != '\0')
+			lmTex = resolveBrMaterialTexture(mut->lightMapTex, mut->lightMapTexName);
+	}
+	setTexture(2, emTex);
+	setTexture(4, lmTex);
+
+	if(brmat && (brmat->flags != 0 || emTex != nil || lmTex != nil)){
+		bool hasEm = ((brmat->flags & (BR_MATF_EMISSIVE | BR_MATF_HAS_EMISSION)) != 0) || emTex != nil;
+		float32 ca[4] = {
+			hasEm ? brmat->emissionColor[0] : 1.0f,
+			hasEm ? brmat->emissionColor[1] : 1.0f,
+			hasEm ? brmat->emissionColor[2] : 1.0f,
+			emTex ? 1.0f : 0.0f
+		};
+		float32 str = 0.0f;
+		if(hasEm){
+			str = brmat->emissionStrength > 0.0f ? brmat->emissionStrength : 1.0f;
+			if(brmat->emissionPulse > 0.01f)
+				str *= getEmissiveBlink();
+		}
+		float32 st4[4] = {
+			str,
+			lmTex ? 1.0f : 0.0f,
+			(brmat->flags & BR_MATF_VEHICLE) ? 1.0f : 0.0f,
+			(brmat->flags & BR_MATF_SMOOTH_ALPHA) ? 1.0f : 0.0f
+		};
+		float32 sat4[4] = {
+			(hasEm && brmat->emissionColor[3] > 0.0f) ? brmat->emissionColor[3] : 1.0f,
+			0.0f, 0.0f, 0.0f
+		};
+		if(u_emissiveColorAlpha >= 0) setUniform(u_emissiveColorAlpha, ca);
+		if(u_emissiveStrength >= 0) setUniform(u_emissiveStrength, st4);
+		if(u_emissiveSaturation >= 0) setUniform(u_emissiveSaturation, sat4);
+
+		if(u_localInvGamma >= 0){
+			float32 g = getLocalInvGamma() * evalLocalInvGamma(brmat->localInvGammaKey);
+			float32 gam[4] = { g, g, g, 1.0f };
+			setUniform(u_localInvGamma, gam);
+		}
+		if((brmat->flags & BR_MATF_TWO_SIDED) && outPrevCull && outRestoreCull){
+			*outPrevCull = rw::GetRenderState(rw::CULLMODE);
+			if(*outPrevCull != rw::CULLNONE){
+				rw::SetRenderState(rw::CULLMODE, rw::CULLNONE);
+				*outRestoreCull = true;
+			}
+		}
+	}else{
+		float32 ca[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+		float32 st4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float32 sat4[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+		if(u_emissiveColorAlpha >= 0) setUniform(u_emissiveColorAlpha, ca);
+		if(u_emissiveStrength >= 0) setUniform(u_emissiveStrength, st4);
+		if(u_emissiveSaturation >= 0) setUniform(u_emissiveSaturation, sat4);
+		if(u_localInvGamma >= 0){
+			float32 g = getLocalInvGamma();
+			float32 gam[4] = { g, g, g, 1.0f };
+			setUniform(u_localInvGamma, gam);
+		}
+	}
+}
+
+void
+finishBrMaterialForMesh(uint32 prevCull, bool restoreCull)
+{
+	if(restoreCull)
+		rw::SetRenderState(rw::CULLMODE, prevCull);
+	setTexture(2, nil);
+	setTexture(4, nil);
 }
 
 void
@@ -1210,12 +1374,20 @@ setViewMatrix(float32 *mat)
 	syncEnvironmentUniforms();
 	syncStage0UvMatrix(rwStateCache.texstage[0].raster);
 
-	if(s_shadowEnabled && s_shadowDepthTex != 0 && !s_inShadowPass && boundTexture[3] != s_shadowDepthTex){
+	if(s_shadowEnabled && s_shadowDepthTex != 0 && !s_inShadowPass && boundTexture[5] != s_shadowDepthTex){
 		int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
-		setActiveTexture(3);
+		setActiveTexture(5);
 		bindTexture(s_shadowDepthTex);
 		setActiveTexture(prevStage);
 	}
+}
+
+float32
+evalLocalInvGamma(uint8 key)
+{
+	if(key == 0) return 1.0f;
+	if(key <= 10) return 1.0f + 0.3f * ((float32)key / 10.0f);
+	return 1.3f - 0.3f * ((float32)(key - 10) / 245.0f);
 }
 
 Shader *lastShaderUploaded;
@@ -2088,6 +2260,19 @@ initOpenGL(void)
 	u_sceneLightColor = registerUniform("u_sceneLightColor", UNIFORM_VEC4, MAX_LIGHTS);
 	u_sceneLightDir = registerUniform("u_sceneLightDir", UNIFORM_VEC4, MAX_LIGHTS);
 	u_colorGrade = registerUniform("u_colorGrade", UNIFORM_VEC4, 3);
+	u_colorInterp = registerUniform("u_colorInterp", UNIFORM_VEC4);
+	u_clipPlane = registerUniform("u_clipPlane", UNIFORM_VEC4);
+	u_lightmapMulti = registerUniform("u_lightmapMulti", UNIFORM_VEC4);
+	u_snowParams = registerUniform("u_snowParams", UNIFORM_VEC4);
+	u_snowColor = registerUniform("u_snowColor", UNIFORM_VEC4);
+	u_skyUnderColor = registerUniform("u_skyUnderColor", UNIFORM_VEC4);
+	u_emissiveColorAlpha = registerUniform("u_emissiveColorAlpha", UNIFORM_VEC4);
+	u_emissiveStrength = registerUniform("u_emissiveStrength", UNIFORM_VEC4);
+	u_emissiveSaturation = registerUniform("u_emissiveSaturation", UNIFORM_VEC4);
+	u_envMapCoef = registerUniform("u_envMapCoef", UNIFORM_VEC4);
+	u_terrainTileMult = registerUniform("u_terrainTileMult", UNIFORM_VEC4);
+	u_postfxVignette = registerUniform("u_postfxVignette", UNIFORM_VEC4);
+	u_postfxContrast = registerUniform("u_postfxContrast", UNIFORM_VEC4);
 
 	// defaults before the game sets anything
 	float zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -2111,6 +2296,20 @@ initOpenGL(void)
 	setUniform(u_sceneLightColor, zeroLights);
 	setUniform(u_sceneLightDir, zeroLights);
 	setUniform(u_colorGrade, idGrade);
+	setUniform(u_colorInterp, zero4);
+	setUniform(u_clipPlane, zero4);
+	setUniform(u_lightmapMulti, one4);
+	setUniform(u_snowParams, zero4);
+	setUniform(u_snowColor, one4);
+	setUniform(u_skyUnderColor, zero4);
+	setUniform(u_emissiveColorAlpha, one4);
+	setUniform(u_emissiveStrength, one4);
+	setUniform(u_emissiveSaturation, one4);
+	setUniform(u_envMapCoef, one4);
+	setUniform(u_terrainTileMult, one4);
+	setUniform(u_postfxVignette, zero4);
+	float defaultContrast[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+	setUniform(u_postfxContrast, defaultContrast);
 
 	// for im2d
 	registerUniform("u_xform", UNIFORM_VEC4);
@@ -2223,7 +2422,7 @@ ensureShadowFbo(void)
 	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
 	uint32 prevFbo = currentFramebuffer;
 
-	setActiveTexture(3);
+	setActiveTexture(5);
 	glGenTextures(1, &s_shadowDepthTex);
 	glBindTexture(GL_TEXTURE_2D, s_shadowDepthTex);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
@@ -2234,7 +2433,7 @@ ensureShadowFbo(void)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glBindTexture(GL_TEXTURE_2D, boundTexture[3]);
+	glBindTexture(GL_TEXTURE_2D, boundTexture[5]);
 	setActiveTexture(prevStage);
 
 	glGenFramebuffers(1, &s_shadowFbo);
@@ -2272,7 +2471,7 @@ disableShadowMap(void)
 	float32 zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	setUniform(u_shadowParams, zero4);
 	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
-	setActiveTexture(3);
+	setActiveTexture(5);
 	bindTexture(whitetex);
 	setActiveTexture(prevStage);
 }
@@ -2292,9 +2491,9 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 		return 0;
 	}
 
-	// Unbind depth texture from sampler 3 while writing into s_shadowFbo.
+	// Unbind depth texture from sampler 5 while writing into s_shadowFbo.
 	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
-	setActiveTexture(3);
+	setActiveTexture(5);
 	bindTexture(whitetex);
 	setActiveTexture(prevStage);
 
@@ -2358,7 +2557,7 @@ endShadowPass(void)
 	bindFramebuffer(s_savedShadowFbo);
 
 	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
-	setActiveTexture(3);
+	setActiveTexture(5);
 	bindTexture(s_shadowDepthTex);
 	setActiveTexture(prevStage);
 

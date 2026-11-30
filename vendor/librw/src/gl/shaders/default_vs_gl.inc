@@ -17,7 +17,8 @@ const char *default_vert_src =
 "	v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;\n"
 
 "	if(u_atmosphere.x > 0.5 || u_surfProps.w >= 1.5){\n"
-"		v_color = BR_EvalBuildingVertexColor(in_color, u_matColor, Vertex.xyz, Normal);\n"
+"		vec4 brCol = mix(in_weights, in_color, clamp(u_colorInterp.x, 0.0, 1.0));\n"
+"		v_color = BR_EvalBuildingVertexColor(brCol, u_matColor, Vertex.xyz, Normal);\n"
 "	}else{\n"
 "		v_color = in_color;\n"
 "		v_color.rgb += u_ambLight.rgb*surfAmbient;\n"

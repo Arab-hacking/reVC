@@ -74,6 +74,34 @@ drawInst(InstanceDataHeader *header, InstanceData *inst)
 		drawInst_simple(header, inst);
 }
 
+void
+drawBrInstWithSmoothAlpha(InstanceDataHeader *header, InstanceData *inst, const Material *m)
+{
+	if(inst->numIndex == 0)
+		return;
+	const BrMaterialExt *brmat = m ? getBrMaterialExt(m) : nil;
+	if(brmat && (brmat->flags & BR_MATF_SMOOTH_ALPHA) && !isShadowPass()){
+		uint32 prevFunc = rw::GetRenderState(rw::ALPHATESTFUNC);
+		uint32 prevRef  = rw::GetRenderState(rw::ALPHATESTREF);
+		uint32 prevZW   = rw::GetRenderState(rw::ZWRITEENABLE);
+		uint32 prevVA   = rw::GetRenderState(rw::VERTEXALPHA);
+		rw::SetRenderState(rw::ALPHATESTFUNC, rw::ALPHAGREATEREQUAL);
+		rw::SetRenderState(rw::ALPHATESTREF, 242); // 0.95 threshold
+		rw::SetRenderState(rw::ZWRITEENABLE, 1);
+		drawInst_simple(header, inst);
+		rw::SetRenderState(rw::ALPHATESTFUNC, rw::ALPHALESS);
+		rw::SetRenderState(rw::VERTEXALPHA, 1);
+		rw::SetRenderState(rw::ZWRITEENABLE, 0);
+		drawInst_simple(header, inst);
+		rw::SetRenderState(rw::ZWRITEENABLE, prevZW);
+		rw::SetRenderState(rw::VERTEXALPHA, prevVA);
+		rw::SetRenderState(rw::ALPHATESTFUNC, prevFunc);
+		rw::SetRenderState(rw::ALPHATESTREF, prevRef);
+		return;
+	}
+	drawInst(header, inst);
+}
+
 
 void
 setAttribPointers(AttribDesc *attribDescs, int32 numAttribs)
@@ -168,6 +196,9 @@ defaultRenderCB(Atomic *atomic, InstanceDataHeader *header)
 		setMaterial(flags, m->color, m->surfaceProps, (flags & Geometry::PRELIT) ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
@@ -183,7 +214,8 @@ defaultRenderCB(Atomic *atomic, InstanceDataHeader *header)
 				defaultShader_fullLight_noAT->use();
 		}
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 	teardownVertexInput(header);

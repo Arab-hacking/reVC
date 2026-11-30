@@ -43,6 +43,7 @@ const char *header_vert_src =
 "uniform vec4 u_eye;		// xyz: camera world position\n"
 "uniform vec4 u_sunDir;	// xyz: direction TO the sun\n"
 "uniform vec4 u_atmosphere;	// x: enabled, y: clouds, z: fog, w: dayNightBalance\n"
+"uniform vec4 u_colorInterp;	// x: BR night vertex-color blend factor [0..1]\n"
 "uniform mat4 u_uvMatrix;\n"
 
 

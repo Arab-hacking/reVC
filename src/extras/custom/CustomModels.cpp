@@ -6240,12 +6240,16 @@ CCustomModels::ReadDataFile(const char *relpath, std::vector<uint8> &out,
 	out.clear();
 	if(relpath == nil || relpath[0] == '\0')
 		return false;
+	const std::string key = commoncatalog::Path(relpath);
+	if(key.empty())
+		return false;
 	EnsureInitialised();
 	// Same serving rule as ReadCommonDataFile: whatever the common archive
-	// carries outside its audio tree is readable here by path.
-	const CustomSource *zip = FindSource(commonZipDataFiles, relpath);
+	// carries outside its audio tree is readable here by path (normalised to
+	// lowercase forward-slash form matching commonFiles / commonZipDataFiles).
+	const CustomSource *zip = FindSource(commonZipDataFiles, key);
 	if(zip == nil)
-		zip = FindSource(commonFiles, relpath);
+		zip = FindSource(commonFiles, key);
 	if(zip != nil && ReadSource(*zip, out)) {
 		if(fromCommon) *fromCommon = true;
 		CUSTOM_LOG("data file %s: read from common.zip (%u bytes)\n", relpath, (unsigned)out.size());
@@ -6253,14 +6257,14 @@ CCustomModels::ReadDataFile(const char *relpath, std::vector<uint8> &out,
 	}
 	out.clear();
 	// Loose fallback in custom/data/ is permitted only for timecyc.json and lods.info.
-	if(strcmp(relpath, "data/timecyc.json") != 0 && strcmp(relpath, "data/lods.info") != 0) {
+	if(key != "data/timecyc.json" && key != "data/lods.info") {
 		if(zip != nil)
 			CUSTOM_LOG("data file %s: common.zip entry unreadable; no loose fallback\n", relpath);
 		return false;
 	}
 	const std::string data = Subfolder(customFolderPath, "data");
 	if(!data.empty()) {
-		const char *leaf = strcmp(relpath, "data/lods.info") == 0 ? "/lods.info" : "/timecyc.json";
+		const char *leaf = key == "data/lods.info" ? "/lods.info" : "/timecyc.json";
 		const std::string path = data + leaf;
 		if(path.size() < sizeof(CustomSource::loose)) {
 			CustomSource src = MakeSource(FileTime(path.c_str()), path.c_str(), relpath);
@@ -6345,6 +6349,41 @@ CCustomModels::SkinTextureFromBtx(const char *skinname)
 	if(texture)
 		CUSTOM_LOG("skin %s: built from the .btx in the custom folder\n", skinname);
 	return texture;
+}
+
+RwTexture *
+CCustomModels::FindAnyTexture(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return nil;
+	EnsureInitialised();
+#ifdef LIBRW
+	if(RwTexDictionary *cur = RwTexDictionaryGetCurrent()){
+		if(RwTexture *hit = RwTexDictionaryFindNamedTexture(cur, name))
+			return hit;
+	}
+#ifdef CUSTOM_BPC_TEXDB
+	if(RwTexture *btx = ResolveBpcTexDbOnly(name))
+		return btx;
+#endif
+	static const char *kSearchTxds[] = { "generic", "particle", "snow", "misc", "vehicle", "effects", "rip" };
+	for(size_t i = 0; i < nelem(kSearchTxds); i++){
+		int slot = CTxdStore::FindTxdSlot(kSearchTxds[i]);
+		if(slot >= 0){
+			if(RwTexture *hit = CTxdStore::FindTextureInHierarchy(slot, name))
+				return hit;
+		}
+	}
+	if(rw::Texture::findCB != nil
+#ifdef CUSTOM_BPC_TEXDB
+	   && rw::Texture::findCB != BpcDirectTexFindCB
+#endif
+	){
+		if(RwTexture *hit = rw::Texture::findCB(name))
+			return hit;
+	}
+#endif
+	return nil;
 }
 
 int

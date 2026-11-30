@@ -1047,7 +1047,277 @@ registerMaterialRightsPlugin(void)
 	                               readMaterialRights,
 	                               writeMaterialRights,
 	                               getSizeMaterialRights);
+	registerExtraVertColorsPlugin();
+	registerBrMaterialPlugin();
 }
 
+// --- ExtraVertColors plugin (0x0253F2F9): night prelit vertex colors ---
+
+static int32 extraVertColorsOffset = -1;
+
+static void*
+createExtraVertColors(void *object, int32 offset, int32)
+{
+	*PLUGINOFFSET(RGBA*, object, offset) = nil;
+	return object;
+}
+
+static void*
+destroyExtraVertColors(void *object, int32 offset, int32)
+{
+	RGBA **slot = PLUGINOFFSET(RGBA*, object, offset);
+	if(*slot){
+		rwFree(*slot);
+		*slot = nil;
+	}
+	return object;
+}
+
+static void*
+copyExtraVertColors(void *dst, void *src, int32 offset, int32)
+{
+	Geometry *dstGeo = (Geometry*)dst;
+	RGBA *srcCols = *PLUGINOFFSET(RGBA*, src, offset);
+	if(srcCols && dstGeo->numVertices > 0){
+		RGBA *copy = rwNewT(RGBA, dstGeo->numVertices, MEMDUR_EVENT | ID_GEOMETRY);
+		memcpy(copy, srcCols, (size_t)dstGeo->numVertices * sizeof(RGBA));
+		*PLUGINOFFSET(RGBA*, dst, offset) = copy;
+	}else{
+		*PLUGINOFFSET(RGBA*, dst, offset) = nil;
+	}
+	return dst;
+}
+
+static Stream*
+readExtraVertColors(Stream *stream, int32 length, void *object, int32 offset, int32)
+{
+	Geometry *geo = (Geometry*)object;
+	if(length < 4){
+		if(length > 0) stream->seek(length);
+		return stream;
+	}
+	uint32 hasExtra = stream->readU32();
+	int32 remaining = length - 4;
+	if(hasExtra != 0 && geo->numVertices > 0 && remaining >= geo->numVertices * 4){
+		RGBA *cols = rwNewT(RGBA, geo->numVertices, MEMDUR_EVENT | ID_GEOMETRY);
+		stream->read8(cols, 4 * geo->numVertices);
+		remaining -= geo->numVertices * 4;
+		RGBA **slot = PLUGINOFFSET(RGBA*, geo, offset);
+		if(*slot) rwFree(*slot);
+		*slot = cols;
+		geo->lockedSinceInst |= Geometry::LOCKPRELIGHT;
+	}
+	if(remaining > 0)
+		stream->seek(remaining);
+	return stream;
+}
+
+static Stream*
+writeExtraVertColors(Stream *stream, int32, void *object, int32 offset, int32)
+{
+	Geometry *geo = (Geometry*)object;
+	RGBA *cols = *PLUGINOFFSET(RGBA*, geo, offset);
+	if(cols && geo->numVertices > 0){
+		stream->writeU32(1);
+		stream->write8(cols, 4 * geo->numVertices);
+	}
+	return stream;
+}
+
+static int32
+getSizeExtraVertColors(void *object, int32 offset, int32)
+{
+	Geometry *geo = (Geometry*)object;
+	RGBA *cols = *PLUGINOFFSET(RGBA*, geo, offset);
+	if(cols == nil || geo->numVertices <= 0)
+		return 0;
+	return 4 + 4 * geo->numVertices;
+}
+
+void
+registerExtraVertColorsPlugin(void)
+{
+	if(extraVertColorsOffset >= 0)
+		return;
+	extraVertColorsOffset = Geometry::registerPlugin(sizeof(RGBA*), ID_EXTRAVERTCOL,
+	                                                 createExtraVertColors,
+	                                                 destroyExtraVertColors,
+	                                                 copyExtraVertColors);
+	if(extraVertColorsOffset >= 0)
+		Geometry::registerPluginStream(ID_EXTRAVERTCOL,
+		                               readExtraVertColors,
+		                               writeExtraVertColors,
+		                               getSizeExtraVertColors);
+}
+
+RGBA*
+getExtraVertColors(const Geometry *geo)
+{
+	if(geo == nil || extraVertColorsOffset < 0)
+		return nil;
+	return *PLUGINOFFSET(RGBA*, geo, extraVertColorsOffset);
+}
+
+RGBA*
+allocExtraVertColors(Geometry *geo)
+{
+	if(geo == nil || extraVertColorsOffset < 0 || geo->numVertices <= 0)
+		return nil;
+	RGBA **slot = PLUGINOFFSET(RGBA*, geo, extraVertColorsOffset);
+	if(*slot == nil)
+		*slot = rwNewT(RGBA, geo->numVertices, MEMDUR_EVENT | ID_GEOMETRY);
+	return *slot;
+}
+
+// --- Black Russia material metadata plugin (ID_BRMAT = 0x52424D54) ---
+
+static int32 brMaterialOffset = -1;
+
+static void*
+createBrMat(void *object, int32 offset, int32)
+{
+	BrMaterialExt *ext = PLUGINOFFSET(BrMaterialExt, object, offset);
+	memset(ext, 0, sizeof(BrMaterialExt));
+	ext->emissionColor[0] = 1.0f;
+	ext->emissionColor[1] = 1.0f;
+	ext->emissionColor[2] = 1.0f;
+	ext->emissionColor[3] = 1.0f;
+	ext->emissionStrength = 1.0f;
+	return object;
+}
+
+static void*
+destroyBrMat(void *object, int32 offset, int32)
+{
+	BrMaterialExt *ext = PLUGINOFFSET(BrMaterialExt, object, offset);
+	if(ext->emissionTex){ ext->emissionTex->destroy(); ext->emissionTex = nil; }
+	if(ext->lightMapTex){ ext->lightMapTex->destroy(); ext->lightMapTex = nil; }
+	return object;
+}
+
+static void*
+copyBrMat(void *dst, void *src, int32 offset, int32)
+{
+	BrMaterialExt *d = PLUGINOFFSET(BrMaterialExt, dst, offset);
+	const BrMaterialExt *s = PLUGINOFFSET(BrMaterialExt, src, offset);
+	if(d->emissionTex){ d->emissionTex->destroy(); d->emissionTex = nil; }
+	if(d->lightMapTex){ d->lightMapTex->destroy(); d->lightMapTex = nil; }
+	*d = *s;
+	d->pulseAccum = 0.0f;
+	d->lastPulseTimeMs = 0;
+	if(d->emissionTex) d->emissionTex->addRef();
+	if(d->lightMapTex) d->lightMapTex->addRef();
+	return dst;
+}
+
+Texture*
+resolveBrMaterialTexture(Texture *&cached, const char *name)
+{
+	if(cached != nil && cached->raster != nil)
+		return cached;
+	if(name == nil || name[0] == '\0')
+		return cached;
+	Texture *found = nil;
+	if(TexDictionary::getCurrent())
+		found = TexDictionary::getCurrent()->find(name);
+	if(found == nil && Texture::findCB)
+		found = Texture::findCB(name);
+	if(found != nil && found != cached){
+		if(cached) cached->destroy();
+		found->addRef();
+		cached = found;
+	}
+	return cached;
+}
+
+static Stream*
+readBrMat(Stream *stream, int32 length, void *object, int32 offset, int32)
+{
+	if(length < 100){
+		if(length > 0) stream->seek(length);
+		return stream;
+	}
+	BrMaterialExt *ext = PLUGINOFFSET(BrMaterialExt, object, offset);
+	uint32 hdr[2];
+	stream->read32(hdr, sizeof(hdr));
+	float32 fbuf[7];
+	stream->read32(fbuf, sizeof(fbuf));
+	char names[64];
+	stream->read8(names, 64);
+	if(length > 100)
+		stream->seek(length - 100);
+	if(hdr[0] == 1){
+		ext->flags = hdr[1];
+		memcpy(ext->emissionColor, fbuf, 16);
+		ext->emissionStrength = fbuf[4];
+		ext->emissionPulse = fbuf[5];
+		memcpy(ext->emissionTexName, names, 31);
+		ext->emissionTexName[31] = '\0';
+		memcpy(ext->lightMapTexName, names + 32, 31);
+		ext->lightMapTexName[31] = '\0';
+		if(ext->emissionTexName[0])
+			resolveBrMaterialTexture(ext->emissionTex, ext->emissionTexName);
+		if(ext->lightMapTexName[0])
+			resolveBrMaterialTexture(ext->lightMapTex, ext->lightMapTexName);
+	}
+	return stream;
+}
+
+static Stream*
+writeBrMat(Stream *stream, int32, void *object, int32 offset, int32)
+{
+	const BrMaterialExt *ext = PLUGINOFFSET(BrMaterialExt, object, offset);
+	if(ext->flags == 0 && ext->emissionTexName[0] == '\0' && ext->lightMapTexName[0] == '\0')
+		return stream;
+	uint32 hdr[2] = { 1u, ext->flags };
+	stream->write32(hdr, sizeof(hdr));
+	float32 fbuf[7] = {
+		ext->emissionColor[0], ext->emissionColor[1], ext->emissionColor[2], ext->emissionColor[3],
+		ext->emissionStrength, ext->emissionPulse, 0.0f
+	};
+	stream->write32(fbuf, sizeof(fbuf));
+	char names[64];
+	memset(names, 0, sizeof(names));
+	memcpy(names, ext->emissionTexName, 31);
+	memcpy(names + 32, ext->lightMapTexName, 31);
+	stream->write8(names, sizeof(names));
+	return stream;
+}
+
+static int32
+getSizeBrMat(void *object, int32 offset, int32)
+{
+	const BrMaterialExt *ext = PLUGINOFFSET(BrMaterialExt, object, offset);
+	if(ext->flags == 0 && ext->emissionTexName[0] == '\0' && ext->lightMapTexName[0] == '\0')
+		return 0;
+	return 100;
+}
+
+void
+registerBrMaterialPlugin(void)
+{
+	if(brMaterialOffset >= 0)
+		return;
+	brMaterialOffset = Material::registerPlugin(sizeof(BrMaterialExt), ID_BRMAT,
+	                                            createBrMat, destroyBrMat, copyBrMat);
+	if(brMaterialOffset >= 0)
+		Material::registerPluginStream(ID_BRMAT, readBrMat, writeBrMat, getSizeBrMat);
+}
+
+BrMaterialExt*
+getBrMaterialExt(Material *mat)
+{
+	if(mat == nil || brMaterialOffset < 0)
+		return nil;
+	return PLUGINOFFSET(BrMaterialExt, mat, brMaterialOffset);
+}
+
+const BrMaterialExt*
+getBrMaterialExt(const Material *mat)
+{
+	if(mat == nil || brMaterialOffset < 0)
+		return nil;
+	return PLUGINOFFSET(BrMaterialExt, mat, brMaterialOffset);
+}
 
 }

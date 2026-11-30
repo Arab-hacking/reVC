@@ -449,6 +449,23 @@ Engine::setMultiSamplingLevels(uint32 levels)
 // BR material parity state, uploaded to the shaders with the view matrix
 static V3d sunDirection = { 0.0f, 1.0f, 0.0f };
 static float32 localInvGamma = 1.0f;
+static float32 colorInterp = 0.0f;
+static float32 clipPlane[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float32 lightmapMulti = 1.0f;
+static float32 snowParams[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+static float32 snowColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+static Texture *snowTexture = nil;
+static RGBAf skyUnderColor = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float32 postfxVignette[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float32 postfxContrast[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+static Texture *waterReflectionTex = nil;
+static Texture *waterRefractionTex = nil;
+static float32 emissiveColorAlpha[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+static float32 emissiveStrength = 1.0f;
+static float32 emissiveSaturation = 1.0f;
+static float32 emissiveBlink = 1.0f;
+static float32 envMapCoef = 1.0f;
+static float32 terrainTileMult[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
 #ifdef RW_GL3
 namespace gl3 { void syncEnvironmentUniforms(void); }
@@ -482,6 +499,196 @@ float32
 getLocalInvGamma(void)
 {
 	return localInvGamma;
+}
+
+void
+setColorInterp(float32 interp)
+{
+	colorInterp = interp;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+float32
+getColorInterp(void)
+{
+	return colorInterp;
+}
+
+void
+setClipPlane(const float32 *plane4)
+{
+	if(plane4) memcpy(clipPlane, plane4, sizeof(clipPlane));
+	else memset(clipPlane, 0, sizeof(clipPlane));
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+void
+getClipPlane(float32 *outPlane4)
+{
+	if(outPlane4) memcpy(outPlane4, clipPlane, sizeof(clipPlane));
+}
+
+void
+setLightmapMulti(float32 mult)
+{
+	lightmapMulti = mult;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+float32
+getLightmapMulti(void)
+{
+	return lightmapMulti;
+}
+
+void
+setSnowParams(float32 tileMult, float32 amount, float32 enable, const float32 *color4, Texture *tex)
+{
+	snowParams[0] = tileMult;
+	snowParams[1] = amount;
+	snowParams[2] = enable;
+	snowParams[3] = 0.0f;
+	if(color4) memcpy(snowColor, color4, sizeof(snowColor));
+	snowTexture = tex;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+void
+getSnowParams(float32 *outParams4, float32 *outColor4)
+{
+	if(outParams4) memcpy(outParams4, snowParams, sizeof(snowParams));
+	if(outColor4)  memcpy(outColor4, snowColor, sizeof(snowColor));
+}
+
+Texture*
+getSnowTexture(void)
+{
+	return snowTexture;
+}
+
+void
+setSkyUnderColor(RGBAf col)
+{
+	skyUnderColor = col;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+RGBAf
+getSkyUnderColor(void)
+{
+	return skyUnderColor;
+}
+
+void
+setPostFXVignette(const float32 *vignette4, const float32 *contrast4)
+{
+	if(vignette4) memcpy(postfxVignette, vignette4, sizeof(postfxVignette));
+	if(contrast4) memcpy(postfxContrast, contrast4, sizeof(postfxContrast));
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+void
+getPostFXVignette(float32 *outVignette4, float32 *outContrast4)
+{
+	if(outVignette4) memcpy(outVignette4, postfxVignette, sizeof(postfxVignette));
+	if(outContrast4) memcpy(outContrast4, postfxContrast, sizeof(postfxContrast));
+}
+
+void
+setWaterReflectionTexture(Texture *tex)
+{
+	waterReflectionTex = tex;
+}
+
+Texture*
+getWaterReflectionTexture(void)
+{
+	return waterReflectionTex;
+}
+
+void
+setWaterRefractionTexture(Texture *tex)
+{
+	waterRefractionTex = tex;
+}
+
+Texture*
+getWaterRefractionTexture(void)
+{
+	return waterRefractionTex;
+}
+
+void
+setEmissiveParams(const float32 *colorAlpha4, float32 strength, float32 saturation)
+{
+	if(colorAlpha4) memcpy(emissiveColorAlpha, colorAlpha4, sizeof(emissiveColorAlpha));
+	emissiveStrength = strength;
+	emissiveSaturation = saturation;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+void
+getEmissiveParams(float32 *outColorAlpha4, float32 *outStrength, float32 *outSaturation)
+{
+	if(outColorAlpha4) memcpy(outColorAlpha4, emissiveColorAlpha, sizeof(emissiveColorAlpha));
+	if(outStrength) *outStrength = emissiveStrength;
+	if(outSaturation) *outSaturation = emissiveSaturation;
+}
+
+void
+setEmissiveBlink(float32 blink)
+{
+	emissiveBlink = blink;
+}
+
+float32
+getEmissiveBlink(void)
+{
+	return emissiveBlink;
+}
+
+void
+setEnvMapCoef(float32 coef)
+{
+	envMapCoef = coef;
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+float32
+getEnvMapCoef(void)
+{
+	return envMapCoef;
+}
+
+void
+setTerrainTileMult(const float32 *mult4)
+{
+	if(mult4) memcpy(terrainTileMult, mult4, sizeof(terrainTileMult));
+#ifdef RW_GL3
+	gl3::syncEnvironmentUniforms();
+#endif
+}
+
+void
+getTerrainTileMult(float32 *outMult4)
+{
+	if(outMult4) memcpy(outMult4, terrainTileMult, sizeof(terrainTileMult));
 }
 
 #ifdef RW_OPENGL
