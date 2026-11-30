@@ -2319,10 +2319,12 @@ initOpenGL(void)
 	setUniform(u_snowParams, zero4);
 	setUniform(u_snowColor, one4);
 	setUniform(u_skyUnderColor, zero4);
-	setUniform(u_emissiveColorAlpha, one4);
-	setUniform(u_emissiveStrength, one4);
-	setUniform(u_emissiveSaturation, one4);
-	setUniform(u_envMapCoef, one4);
+	float defaultEmissiveCol[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+	float defaultEmissiveSat[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+	setUniform(u_emissiveColorAlpha, defaultEmissiveCol);
+	setUniform(u_emissiveStrength, zero4);
+	setUniform(u_emissiveSaturation, defaultEmissiveSat);
+	setUniform(u_envMapCoef, zero4);
 	setUniform(u_terrainTileMult, one4);
 	setUniform(u_postfxVignette, zero4);
 	float defaultContrast[4] = { 1.0f, 1.0f, 1.0f, 0.0f };

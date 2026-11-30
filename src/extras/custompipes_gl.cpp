@@ -189,11 +189,15 @@ CreateVehiclePipe(void)
 void
 DestroyVehiclePipe(void)
 {
-	neoVehicleShader->destroy();
-	neoVehicleShader = nil;
+	if(neoVehicleShader){
+		neoVehicleShader->destroy();
+		neoVehicleShader = nil;
+	}
 
-	((rw::gl3::ObjPipeline*)vehiclePipe)->destroy();
-	vehiclePipe = nil;
+	if(vehiclePipe){
+		((rw::gl3::ObjPipeline*)vehiclePipe)->destroy();
+		vehiclePipe = nil;
+	}
 }
 
 
@@ -290,6 +294,109 @@ static const char *neoTerrain_frag_src =
 "}\n";
 #endif
 
+#if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
+static bool
+TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData *inst, rw::uint32 flags)
+{
+	using namespace rw;
+	using namespace rw::gl3;
+
+	Material *m = inst->material;
+	CCustomModels::GpuTerrainSplatInfo splat;
+	if(neoTerrainShader == nil || m == nil || m->texture == nil || m->texture->raster == nil ||
+	   !CCustomModels::FindGpuTerrainSplat(m->texture, splat))
+		return false;
+
+	neoTerrainShader->use();
+	RGBA color = { 255, 255, 255, 255 };
+	setMaterial(flags, color, m->surfaceProps, (flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
+	bindSnowTextureStage();
+	m->texture->setAddressU(Texture::CLAMP);
+	m->texture->setAddressV(Texture::CLAMP);
+	setTexture(7, m->texture);
+
+	static const int stageUnits[4] = { 1, 2, 4, 6 };
+	float valid4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float flip4[4]  = { 1.0f, 1.0f, 1.0f, 1.0f };
+	for(int li = 0; li < 4; li++){
+		Texture *lt = splat.layers[li];
+		if(lt && lt->raster){
+			lt->setAddressU(Texture::WRAP);
+			lt->setAddressV(Texture::WRAP);
+			setTexture(stageUnits[li], lt);
+			valid4[li] = 1.0f;
+			Gl3Raster *lr = GETGL3RASTEREXT(lt->raster);
+			flip4[li] = lr->unflippedKtx ? 1.0f : 0.0f;
+		}else{
+			setTexture(stageUnits[li], nil);
+		}
+	}
+	Gl3Raster *mr = GETGL3RASTEREXT(m->texture->raster);
+	float maskHasAlpha = mr->hasAlpha ? 1.0f : 0.0f;
+	rw::gl3::setUniform(u_terrainTileMult, splat.scale);
+	glUniform4fv(U(u_terrainLayerValid), 1, valid4);
+	glUniform4fv(U(u_terrainFlipV), 1, flip4);
+	glUniform1f(U(u_terrainMaskAlpha), maskHasAlpha);
+
+	rw::SetRenderState(VERTEXALPHA, FALSE);
+	gl3::setAlphaBlend(false);
+	drawInst(header, inst);
+	setTexture(1, nil);
+	setTexture(2, nil);
+	setTexture(4, nil);
+	setTexture(6, nil);
+	setTexture(7, nil);
+	return true;
+}
+#endif
+
+static void
+RenderNeoWorldMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData *inst,
+                   rw::uint32 flags, rw::uint8 outAlpha, bool manageVertexAlpha, bool vertexAlphaVal)
+{
+	using namespace rw;
+	using namespace rw::gl3;
+
+	Material *m = inst->material;
+	neoWorldShader->use();
+	bool brLightmap = false;
+	float lightfactor[4];
+
+	if(MatFX::getEffects(m) == MatFX::DUAL){
+		MatFX *matfx = MatFX::get(m);
+		Texture *dualtex = matfx->getDualTexture();
+		if(dualtex == nil)
+			goto notex;
+		setTexture(1, dualtex);
+		brLightmap = graphicsbtx::IsMarkedLightmap(dualtex->mask);
+		lightfactor[0] = lightfactor[1] = lightfactor[2] = WorldLightmapBlend.Get()*LightmapMult;
+	}else{
+	notex:
+		setTexture(1, nil);
+		lightfactor[0] = lightfactor[1] = lightfactor[2] = 0.0f;
+	}
+	lightfactor[3] = outAlpha/255.0f;
+	glUniform4fv(U(u_lightMap), 1, lightfactor);
+	glUniform1f(U(u_brLightmap), brLightmap ? 1.0f : 0.0f);
+
+	RGBA color = { 255, 255, 255, outAlpha };
+	float packedExtra = ((flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f) +
+	                    ((flags & rw::Geometry::LIGHT) ? 0.0f : 2.0f);
+	setMaterial(color, m->surfaceProps, packedExtra);
+
+	setTexture(0, m->texture);
+	uint32 prevCull = rw::CULLBACK;
+	bool restoreCull = false;
+	setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
+
+	if(manageVertexAlpha)
+		rw::SetRenderState(VERTEXALPHA, vertexAlphaVal);
+
+	drawBrInstWithSmoothAlpha(header, inst, m);
+	finishBrMaterialForMesh(prevCull, restoreCull);
+	setTexture(1, nil);
+}
+
 static void
 worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 {
@@ -334,54 +441,10 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	InstanceData *inst = header->inst;
 	rw::int32 n = header->numMeshes;
 
-	float lightfactor[4];
-
 	while(n--){
 		m = inst->material;
 #if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
-		CCustomModels::GpuTerrainSplatInfo splat;
-		if(neoTerrainShader != nil && m && m->texture && m->texture->raster &&
-		   CCustomModels::FindGpuTerrainSplat(m->texture, splat)){
-			neoTerrainShader->use();
-			RGBA color = { 255, 255, 255, 255 };
-			setMaterial(atomic->geometry->flags, color, m->surfaceProps,
-			            (atomic->geometry->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
-			bindSnowTextureStage();
-			m->texture->setAddressU(Texture::CLAMP);
-			m->texture->setAddressV(Texture::CLAMP);
-			setTexture(7, m->texture);
-
-			static const int stageUnits[4] = { 1, 2, 4, 6 };
-			float valid4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			float flip4[4]  = { 1.0f, 1.0f, 1.0f, 1.0f };
-			for(int li = 0; li < 4; li++){
-				Texture *lt = splat.layers[li];
-				if(lt && lt->raster){
-					lt->setAddressU(Texture::WRAP);
-					lt->setAddressV(Texture::WRAP);
-					setTexture(stageUnits[li], lt);
-					valid4[li] = 1.0f;
-					Gl3Raster *lr = GETGL3RASTEREXT(lt->raster);
-					flip4[li] = lr->unflippedKtx ? 1.0f : 0.0f;
-				}else{
-					setTexture(stageUnits[li], nil);
-				}
-			}
-				Gl3Raster *mr = GETGL3RASTEREXT(m->texture->raster);
-				float maskHasAlpha = mr->hasAlpha ? 1.0f : 0.0f;
-				rw::gl3::setUniform(u_terrainTileMult, splat.scale);
-				glUniform4fv(U(u_terrainLayerValid), 1, valid4);
-				glUniform4fv(U(u_terrainFlipV), 1, flip4);
-				glUniform1f(U(u_terrainMaskAlpha), maskHasAlpha);
-
-			rw::SetRenderState(VERTEXALPHA, FALSE);
-			gl3::setAlphaBlend(false);
-			drawInst(header, inst);
-			setTexture(1, nil);
-			setTexture(2, nil);
-			setTexture(4, nil);
-			setTexture(6, nil);
-			setTexture(7, nil);
+		if(TryRenderTerrainMesh(header, inst, atomic->geometry->flags)){
 			inst++;
 			continue;
 		}
@@ -406,41 +469,10 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 			continue;
 		}
 #endif
-		neoWorldShader->use();
-		bool brLightmap = false;
-
-		if(MatFX::getEffects(m) == MatFX::DUAL){
-			MatFX *matfx = MatFX::get(m);
-			Texture *dualtex = matfx->getDualTexture();
-			if(dualtex == nil)
-				goto notex;
-			setTexture(1, dualtex);
-			brLightmap = graphicsbtx::IsMarkedLightmap(dualtex->mask);
-			lightfactor[0] = lightfactor[1] = lightfactor[2] = WorldLightmapBlend.Get()*LightmapMult;
-		}else{
-		notex:
-			setTexture(1, nil);
-			lightfactor[0] = lightfactor[1] = lightfactor[2] = 0.0f;
-		}
-		lightfactor[3] = m->color.alpha/255.0f;
-		glUniform4fv(U(u_lightMap), 1, lightfactor);
-		glUniform1f(U(u_brLightmap), brLightmap ? 1.0f : 0.0f);
-
-		RGBA color = { 255, 255, 255, m->color.alpha };
-		setMaterial(color, m->surfaceProps, (atomic->geometry->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
-
-		setTexture(0, m->texture);
-		uint32 prevCull = rw::CULLBACK;
-		bool restoreCull = false;
-		setupBrMaterialForMesh(m, atomic->geometry->flags, &prevCull, &restoreCull);
-
-		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
-
-		drawBrInstWithSmoothAlpha(header, inst, m);
-		finishBrMaterialForMesh(prevCull, restoreCull);
+		RenderNeoWorldMesh(header, inst, atomic->geometry->flags, m->color.alpha,
+		                   true, inst->vertexAlpha || m->color.alpha != 0xFF);
 		inst++;
 	}
-	setTexture(1, nil);
 	teardownVertexInput(header);
 }
 
@@ -482,8 +514,10 @@ CreateWorldPipe(void)
 void
 DestroyWorldPipe(void)
 {
-	neoWorldShader->destroy();
-	neoWorldShader = nil;
+	if(neoWorldShader){
+		neoWorldShader->destroy();
+		neoWorldShader = nil;
+	}
 #if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
 	if(neoTerrainShader){
 		neoTerrainShader->destroy();
@@ -491,8 +525,10 @@ DestroyWorldPipe(void)
 	}
 #endif
 
-	((rw::gl3::ObjPipeline*)worldPipe)->destroy();
-	worldPipe = nil;
+	if(worldPipe){
+		((rw::gl3::ObjPipeline*)worldPipe)->destroy();
+		worldPipe = nil;
+	}
 }
 
 
@@ -586,11 +622,15 @@ CreateGlossPipe(void)
 void
 DestroyGlossPipe(void)
 {
-	neoGlossShader->destroy();
-	neoGlossShader = nil;
+	if(neoGlossShader){
+		neoGlossShader->destroy();
+		neoGlossShader = nil;
+	}
 
-	((rw::gl3::ObjPipeline*)glossPipe)->destroy();
-	glossPipe = nil;
+	if(glossPipe){
+		((rw::gl3::ObjPipeline*)glossPipe)->destroy();
+		glossPipe = nil;
+	}
 }
 
 
@@ -656,13 +696,17 @@ rimSkinRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	while(n--){
 		m = inst->material;
 
-		setMaterial(flags, m->color, m->surfaceProps);
+		setMaterial(flags, m->color, m->surfaceProps, (flags & Geometry::PRELIT) ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 	teardownVertexInput(header);
@@ -697,13 +741,17 @@ rimRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	while(n--){
 		m = inst->material;
 
-		setMaterial(flags, m->color, m->surfaceProps);
+		setMaterial(flags, m->color, m->surfaceProps, (flags & Geometry::PRELIT) ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
 		rw::SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 0xFF);
 
-		drawInst(header, inst);
+		drawBrInstWithSmoothAlpha(header, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 	teardownVertexInput(header);
@@ -729,7 +777,7 @@ CreateRimLightPipes(void)
 #include "shaders/obj/simple_frag.inc"
 #include "shaders/obj/neoRimSkin_vert.inc"
 	const char *vs[] = { shaderDecl, "#define DIRECTIONALS\n#define POINTLIGHTS\n#define SPOTLIGHTS\n", header_vert_src, neoRimSkin_vert_src, nil };
-	const char *fs[] = { shaderDecl, header_frag_src, simple_frag_src, nil };
+	const char *fs[] = { shaderDecl, "#define BRMATERIAL\n#define BRSKIN\n", header_frag_src, simple_frag_src, nil };
 	neoRimSkinShader = Shader::create(vs, fs);
 	assert(neoRimSkinShader);
 	}
@@ -738,7 +786,7 @@ CreateRimLightPipes(void)
 #include "shaders/obj/simple_frag.inc"
 #include "shaders/obj/neoRim_vert.inc"
 	const char *vs[] = { shaderDecl, "#define DIRECTIONALS\n#define POINTLIGHTS\n#define SPOTLIGHTS\n", header_vert_src, neoRim_vert_src, nil };
-	const char *fs[] = { shaderDecl, header_frag_src, simple_frag_src, nil };
+	const char *fs[] = { shaderDecl, "#define BRMATERIAL\n", header_frag_src, simple_frag_src, nil };
 	neoRimShader = Shader::create(vs, fs);
 	assert(neoRimShader);
 	}
@@ -760,17 +808,25 @@ CreateRimLightPipes(void)
 void
 DestroyRimLightPipes(void)
 {
-	neoRimShader->destroy();
-	neoRimShader = nil;
+	if(neoRimShader){
+		neoRimShader->destroy();
+		neoRimShader = nil;
+	}
 
-	neoRimSkinShader->destroy();
-	neoRimSkinShader = nil;
+	if(neoRimSkinShader){
+		neoRimSkinShader->destroy();
+		neoRimSkinShader = nil;
+	}
 
-	((rw::gl3::ObjPipeline*)rimPipe)->destroy();
-	rimPipe = nil;
+	if(rimPipe){
+		((rw::gl3::ObjPipeline*)rimPipe)->destroy();
+		rimPipe = nil;
+	}
 
-	((rw::gl3::ObjPipeline*)rimSkinPipe)->destroy();
-	rimSkinPipe = nil;
+	if(rimSkinPipe){
+		((rw::gl3::ObjPipeline*)rimSkinPipe)->destroy();
+		rimSkinPipe = nil;
+	}
 }
 
 
@@ -816,6 +872,8 @@ struct BuildingInst
 {
 	rw::Matrix matrix;
 	rw::gl3::InstanceDataHeader *instHeader;
+	rw::uint32 flags;
+	uint8 numTexCoordSets;
 	uint8 fadeAlpha;
 	bool lighting;
 };
@@ -870,9 +928,11 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 	if(building->instHeader == nil)
 		return;
 	assert(building->instHeader->platform == PLATFORM_GL3);
+	building->flags = atomic->geometry->flags;
+	building->numTexCoordSets = (uint8)atomic->geometry->numTexCoordSets;
 	building->fadeAlpha = 255;
 	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
-	rw::uint32 flags = atomic->geometry->flags;
+	rw::uint32 flags = building->flags;
 
 	WorldLights lights;
 	lights.numAmbients = 1;
@@ -899,18 +959,42 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 
 		// alright we're rendering this atomic
 		if(!setupDone){
-			defaultShader->use();
 			setWorldMatrix(&building->matrix);
 			setupVertexInput(building->instHeader);
 			setLights(&lights);
 			setupDone = true;
 		}
 
-		setMaterial(flags, m->color, m->surfaceProps);
+#if defined(EXTENDED_PIPELINES) && defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
+		if(CustomPipes::TryRenderTerrainMesh(building->instHeader, inst, flags))
+			continue;
+#endif
+#ifdef EXTENDED_PIPELINES
+		if(CustomPipes::neoWorldShader != nil && CustomPipes::LightmapEnable &&
+		   building->numTexCoordSets >= 2 && rw::MatFX::getEffects(m) == rw::MatFX::DUAL){
+			CustomPipes::RenderNeoWorldMesh(building->instHeader, inst, flags, m->color.alpha, true, false);
+			continue;
+		}
+#endif
+
+		setMaterial(flags, m->color, m->surfaceProps,
+		            (flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
 
 		setTexture(0, m->texture);
+		uint32 prevCull = rw::CULLBACK;
+		bool restoreCull = false;
+		setupBrMaterialForMesh(m, flags, &prevCull, &restoreCull);
 
-		drawInst(building->instHeader, inst);
+		rw::SetRenderState(VERTEXALPHA, FALSE);
+		const BrMaterialExt *brmat = getBrMaterialExt(m);
+		bool useAlphaTest = getAlphaTest() || (brmat && (brmat->flags & BR_MATF_SMOOTH_ALPHA));
+		if(useAlphaTest)
+			defaultShader->use();
+		else
+			defaultShader_noAT->use();
+
+		drawBrInstWithSmoothAlpha(building->instHeader, inst, m);
+		finishBrMaterialForMesh(prevCull, restoreCull);
 	}
 	if(setupDone)
 		teardownVertexInput(building->instHeader);
@@ -939,6 +1023,8 @@ AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha)
 	if(building->instHeader == nil)
 		return;
 	assert(building->instHeader->platform == PLATFORM_GL3);
+	building->flags = atomic->geometry->flags;
+	building->numTexCoordSets = (uint8)atomic->geometry->numTexCoordSets;
 	building->fadeAlpha = fadeAlpha;
 	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
 	building->matrix = *atomic->getFrame()->getLTM();
@@ -951,7 +1037,6 @@ RenderBlendPass(int pass)
 	using namespace rw;
 	using namespace rw::gl3;
 
-	defaultShader->use();
 	WorldLights lights;
 	lights.numAmbients = 1;
 	lights.numDirectionals = 0;
@@ -977,11 +1062,33 @@ RenderBlendPass(int pass)
 
 			rw::RGBA color = m->color;
 			color.alpha = (color.alpha * building->fadeAlpha)/255;
-			setMaterial(color, m->surfaceProps);	// always modulate here
+
+#ifdef EXTENDED_PIPELINES
+			if(CustomPipes::neoWorldShader != nil && CustomPipes::LightmapEnable &&
+			   building->numTexCoordSets >= 2 && rw::MatFX::getEffects(m) == rw::MatFX::DUAL){
+				CustomPipes::RenderNeoWorldMesh(building->instHeader, inst, building->flags, color.alpha, false, false);
+				continue;
+			}
+#endif
+
+			float packedExtra = ((building->flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f) +
+			                    ((building->flags & rw::Geometry::LIGHT) ? 0.0f : 2.0f);
+			setMaterial(color, m->surfaceProps, packedExtra);	// always modulate here
 
 			setTexture(0, m->texture);
+			uint32 prevCull = rw::CULLBACK;
+			bool restoreCull = false;
+			setupBrMaterialForMesh(m, building->flags, &prevCull, &restoreCull);
 
-			drawInst(building->instHeader, inst);
+			const BrMaterialExt *brmat = getBrMaterialExt(m);
+			bool useAlphaTest = getAlphaTest() || (brmat && (brmat->flags & BR_MATF_SMOOTH_ALPHA));
+			if(useAlphaTest)
+				defaultShader->use();
+			else
+				defaultShader_noAT->use();
+
+			drawBrInstWithSmoothAlpha(building->instHeader, inst, m);
+			finishBrMaterialForMesh(prevCull, restoreCull);
 		}
 		teardownVertexInput(building->instHeader);
 	}

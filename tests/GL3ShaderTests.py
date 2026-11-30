@@ -66,8 +66,8 @@ PROGRAMS = [
     ("neo_vehicle", EXTRAS / "neoVehicle.vert", EXTRAS / "neoVehicle.frag", FULL_LIGHTS, ""),
     ("neo_gloss", EXTRAS / "neoGloss.vert", EXTRAS / "neoGloss.frag", "", ""),
     ("neo_world", EXTRAS / "default_UV2.vert", EXTRAS / "neoWorldVC.frag", FULL_LIGHTS, ""),
-    ("neo_rim", EXTRAS / "neoRim.vert", EXTRAS / "simple.frag", FULL_LIGHTS, ""),
-    ("neo_rim_skin", EXTRAS / "neoRimSkin.vert", EXTRAS / "simple.frag", FULL_LIGHTS, ""),
+    ("neo_rim", EXTRAS / "neoRim.vert", EXTRAS / "simple.frag", FULL_LIGHTS, "#define BRMATERIAL\n"),
+    ("neo_rim_skin", EXTRAS / "neoRimSkin.vert", EXTRAS / "simple.frag", FULL_LIGHTS, "#define BRMATERIAL\n#define BRSKIN\n"),
     ("postfx_colourfilter", EXTRAS / "im2d.vert", EXTRAS / "colourfilterVC.frag", "", ""),
     ("postfx_contrast", EXTRAS / "im2d.vert", EXTRAS / "contrast.frag", "", ""),
 ]
@@ -484,12 +484,24 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertIn("setupBrMaterialForMesh", gl3dev_cpp)
         self.assertIn("finishBrMaterialForMesh", gl3dev_cpp)
         self.assertIn("bindSnowTextureStage", gl3dev_cpp)
+        self.assertNotIn("setUniform(u_emissiveColorAlpha, one4)", gl3dev_cpp)
+        self.assertNotIn("setUniform(u_emissiveStrength, one4)", gl3dev_cpp)
+        self.assertNotIn("setUniform(u_emissiveSaturation, one4)", gl3dev_cpp)
+        self.assertNotIn("setUniform(u_envMapCoef, one4)", gl3dev_cpp)
         self.assertIn("drawBrInstWithSmoothAlpha", gl3render_cpp)
         self.assertIn("242", gl3render_cpp)
-        for src in (gl3render_cpp, gl3matfx_cpp, gl3skin_cpp):
+        for src in (gl3render_cpp, gl3matfx_cpp, gl3skin_cpp, pipes_cpp):
             self.assertIn("setupBrMaterialForMesh", src)
             self.assertIn("finishBrMaterialForMesh", src)
             self.assertIn("drawBrInstWithSmoothAlpha", src)
+        for fn_hdr in ("rimSkinRenderCB(", "rimRenderCB(", "AtomicFirstPass(", "RenderBlendPass("):
+            blk = pipes_cpp.split(fn_hdr, 1)[1].split("\n}\n", 1)[0]
+            self.assertIn("setupBrMaterialForMesh(", blk, fn_hdr)
+            self.assertIn("finishBrMaterialForMesh(", blk, fn_hdr)
+            self.assertIn("drawBrInstWithSmoothAlpha(", blk, fn_hdr)
+        rim_fs = embedded_source(EXTRAS / "simple.frag")
+        self.assertIn("BR_CheckClipPlane(", rim_fs)
+        self.assertIn("BR_EvalEmissiveContribution(", rim_fs)
 
         # Terrain texture stages {1, 2, 4, 6} + mask on stage 7 without clobbering 3 & 5
         self.assertIn("{ 1, 2, 4, 6 }", pipes_cpp)
