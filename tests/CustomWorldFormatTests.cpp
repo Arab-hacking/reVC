@@ -577,6 +577,91 @@ static void TestLodIdeAndLodsInfo()
     assert(!cands.empty() && cands[0] == "lf_kor_h1_bld");
 }
 
+static void TestIplFormatsBinaryCommasAndLimits()
+{
+    const std::string ide =
+        "; leading semicolon comment\n"
+        "objs\n"
+        "5100, very_long_model_name_23, tex_long, 250, 0 ; inline semi\n"
+        "5101, vc_obj, vc_txd, 150, 0\n"
+        "5102, gta3_obj, gta3_txd, 120, 0\n"
+        "end\n";
+    customworld::ModelIndex idx;
+    customworld::Stats s = customworld::ParseIde((const unsigned char *)ide.data(), ide.size(),
+        [&](const customworld::Model &m) { idx.Add(m); });
+    assert(s.records == 3 && s.rejected == 0);
+    assert(idx.definitions.count("very_long_model_name_23") == 1);
+
+    const std::string ipl =
+        "; comment before inst\n"
+        "inst\n"
+        "5100, very_long_model_name_23, 256, 100.5, -200.25, 15.0, 0, 0, 0.70710678, 0.70710678, -1 ; sa 23-char + interior flags\n"
+        "5101, vc_obj, 2, 10.0, 20.0, 3.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0\n"
+        "5102, gta3_obj, 30.0, 40.0, 5.0, 1, 1, 1, 0, 0, 0, 1\n"
+        "5102, gta3_obj, 10.0, 20.0, 30.0, 1, 1, 1, 0, 0, 0,1\n"
+        "5100, very_long_model_name_23, 1, 2503,62245, 2443,6332, 2499,8149, 0,0, 0,0, 1,0, 1,62921e-007, -1\n"
+        "end\n";
+    std::vector<customworld::Instance> insts;
+    s = customworld::ParseIpl((const unsigned char *)ipl.data(), ipl.size(),
+        [&](const customworld::Instance &i) { insts.push_back(i); });
+    assert(s.records == 5 && s.rejected == 0);
+    assert(insts[0].name == "very_long_model_name_23" && insts[0].interior == 256);
+    assert(insts[1].interior == 2 && std::fabs(insts[1].pos[0] - 10.0f) < 0.001f);
+    assert(insts[2].interior == 0 && std::fabs(insts[2].pos[1] - 40.0f) < 0.001f);
+    assert(insts[3].interior == 0 && std::fabs(insts[3].pos[2] - 30.0f) < 0.001f &&
+           std::fabs(insts[3].quat[3] - 1.0f) < 0.001f);
+    assert(std::fabs(insts[4].pos[0] - 2503.62245f) < 0.01f &&
+           std::fabs(insts[4].pos[1] - 2443.6332f) < 0.01f &&
+           std::fabs(insts[4].pos[2] - 2499.8149f) < 0.01f);
+
+    // ViceAxis clamps unnormalized |w| > 1 without producing NaN
+    customworld::Instance clampTest = insts[0];
+    clampTest.quat[3] = 1.0001f;
+    float axis[3], w;
+    customworld::ViceAxis(clampTest, axis, w);
+    assert(w == 1.0f && std::isfinite(axis[0]) && std::isfinite(axis[1]) && std::isfinite(axis[2]));
+
+    // Binary bnry IPL (76-byte header + two 40-byte records)
+    std::vector<unsigned char> bnry(76 + 80, 0);
+    std::memcpy(bnry.data(), "bnry", 4);
+    uint32_t numInst = 2, instOff = 76;
+    std::memcpy(bnry.data() + 4, &numInst, 4);
+    std::memcpy(bnry.data() + 28, &instOff, 4);
+    auto writeRec = [&](size_t off, float x, float y, float z,
+                        float qx, float qy, float qz, float qw,
+                        int32_t id, int32_t interior, int32_t lod) {
+        std::memcpy(bnry.data() + off + 0, &x, 4);
+        std::memcpy(bnry.data() + off + 4, &y, 4);
+        std::memcpy(bnry.data() + off + 8, &z, 4);
+        std::memcpy(bnry.data() + off + 12, &qx, 4);
+        std::memcpy(bnry.data() + off + 16, &qy, 4);
+        std::memcpy(bnry.data() + off + 20, &qz, 4);
+        std::memcpy(bnry.data() + off + 24, &qw, 4);
+        std::memcpy(bnry.data() + off + 28, &id, 4);
+        std::memcpy(bnry.data() + off + 32, &interior, 4);
+        std::memcpy(bnry.data() + off + 36, &lod, 4);
+    };
+    writeRec(76, 12.0f, 34.0f, 56.0f, 0.0f, 0.0f, 0.70710678f, 0.70710678f, 5100, 257, 1);
+    writeRec(116, 12.0f, 34.0f, 56.0f, 0.0f, 0.0f, 0.0f, 1.0f, 5101, 0, -1);
+    std::vector<customworld::Instance> binInsts;
+    s = customworld::ParseIpl(bnry.data(), bnry.size(),
+        [&](const customworld::Instance &i) { binInsts.push_back(i); });
+    assert(s.records == 2 && s.rejected == 0);
+    assert(binInsts[0].name.empty() && binInsts[0].id == 5100 && binInsts[0].interior == 257 && binInsts[0].lod == 1);
+    assert(binInsts[1].id == 5101 && binInsts[1].lod == -1);
+
+    // Truncated bnry must be rejected rather than reading out-of-bounds
+    s = customworld::ParseIpl(bnry.data(), bnry.size() - 4,
+        [&](const customworld::Instance &) {});
+    assert(s.rejected == 1);
+
+    // CommonCatalog normalizes maps/... alongside data/maps/...
+    const std::string cat = "IDE maps\\ide\\extra.ide\nIPL maps\\ipl\\extra.ipl\n";
+    commoncatalog::Catalog c = commoncatalog::Parse((const unsigned char *)cat.data(), cat.size());
+    assert(c.ide.size() == 1 && c.ide[0] == "data/maps/ide/extra.ide");
+    assert(c.ipl.size() == 1 && c.ipl[0] == "data/maps/ipl/extra.ipl");
+}
+
 int main()
 {
     TestWorldText();
@@ -585,5 +670,6 @@ int main()
     TestCollision();
     TestZip();
     TestLodIdeAndLodsInfo();
+    TestIplFormatsBinaryCommasAndLimits();
     std::puts("BR world parser, CED2 collision and nested ZIP tests passed");
 }

@@ -184,6 +184,16 @@ struct IplContext {
 int FindSlot(const customworld::Instance &inst,
              const customimg::ModelNameIndex *nativeBuildings = nullptr)
 {
+    if(inst.name.empty()) {
+        std::map<int, int>::const_iterator id = modelSlots.find(inst.id);
+        if(id != modelSlots.end())
+            return id->second;
+        if(inst.id >= 0 && inst.id < FIRST_BR_SLOT && !CCustomModels::ReplacesNativeWorldMap()) {
+            CBaseModelInfo *mi = CModelInfo::GetModelInfo(inst.id);
+            if(mi && mi->IsBuilding()) return inst.id;
+        }
+        return -1;
+    }
     std::string key = customworld::Lower(inst.name);
     std::map<int, int>::const_iterator id = modelSlots.find(inst.id);
     if(id != modelSlots.end() &&
@@ -208,6 +218,12 @@ void LinkLods(const std::vector<customworld::Instance> &instances, IplContext &c
         int lineIdx = instances[n].instIndex >= 0 ? instances[n].instIndex : (int)n;
         byLineIdx[lineIdx] = n;
     }
+    struct LodPair {
+        CSimpleModelInfo *nearModel;
+        CSimpleModelInfo *farModel;
+        bool nearWasBig;
+    };
+    std::vector<LodPair> pairs;
     for(size_t n = 0; n < instances.size(); n++) {
         const customworld::Instance &near = instances[n];
         if(near.lod < 0)
@@ -215,7 +231,8 @@ void LinkLods(const std::vector<customworld::Instance> &instances, IplContext &c
         std::unordered_map<int, size_t>::const_iterator farIt = byLineIdx.find(near.lod);
         if(farIt == byLineIdx.end() || farIt->second == n)
             continue;
-        int nearSlot = FindSlot(near), farSlot = FindSlot(instances[farIt->second]);
+        int nearSlot = FindSlot(near, &ctx.nativeBuildings);
+        int farSlot = FindSlot(instances[farIt->second], &ctx.nativeBuildings);
         if(nearSlot < 0 || farSlot < 0 || nearSlot == farSlot) continue;
         CBaseModelInfo *nearInfo = CModelInfo::GetModelInfo(nearSlot);
         CBaseModelInfo *farInfo = CModelInfo::GetModelInfo(farSlot);
@@ -223,9 +240,31 @@ void LinkLods(const std::vector<customworld::Instance> &instances, IplContext &c
         CSimpleModelInfo *nearModel = (CSimpleModelInfo *)nearInfo;
         CSimpleModelInfo *farModel = (CSimpleModelInfo *)farInfo;
         farModel->m_isBigBuilding = true;
+        farModel->m_drawLast = false;
         farModel->SetRelatedModel(nearModel);
-        farModel->m_lodDistances[2] = nearModel->m_lodDistances[0];
+        if(!farModel->DoesOwnColModel() && nearModel->GetColModel() &&
+           nearModel->GetColModel() != &CTempColModels::ms_colModelBBox)
+            farModel->SetColModel(nearModel->GetColModel(), false);
+        lodTargetSlots.insert(farSlot);
+        selfFarProxySlots.erase(nearSlot);
+        LodPair p = { nearModel, farModel, false };
+        pairs.push_back(p);
         ctx.linkedLod++;
+    }
+    for(size_t i = 0; i < pairs.size(); i++)
+        pairs[i].nearWasBig = pairs[i].nearModel->m_isBigBuilding != 0;
+    for(int pass = 0; pass < 2; pass++) {
+        for(size_t i = 0; i < pairs.size(); i++) {
+            bool wantBig = (pass == 1);
+            if(pairs[i].nearWasBig != wantBig) continue;
+            CSimpleModelInfo *nearModel = pairs[i].nearModel;
+            CSimpleModelInfo *farModel = pairs[i].farModel;
+            farModel->m_lodDistances[2] = wantBig
+                ? nearModel->m_lodDistances[0]
+                : std::min(nearModel->m_lodDistances[0], 300.0f);
+            if(farModel->m_lodDistances[0] < farModel->m_lodDistances[2] + 50.0f)
+                farModel->m_lodDistances[0] = farModel->m_lodDistances[2] + 300.0f;
+        }
     }
 }
 
@@ -234,20 +273,23 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
     int slot = FindSlot(inst, &ctx.nativeBuildings);
     if(slot < 0) {
         ctx.noModel++;
-        ctx.unknownNames[customworld::Lower(inst.name)]++;
+        ctx.unknownNames[inst.name.empty() ? ("id:" + std::to_string(inst.id))
+                                           : customworld::Lower(inst.name)]++;
         return;
     }
 
     CBaseModelInfo *mi = CModelInfo::GetModelInfo(slot);
     if(!mi || !mi->IsBuilding() || mi->GetColModel() == nil) {
         ctx.noModel++;
-        ctx.unknownNames[customworld::Lower(inst.name)]++;
+        ctx.unknownNames[inst.name.empty() ? ("id:" + std::to_string(inst.id))
+                                           : customworld::Lower(inst.name)]++;
         return;
     }
     if(!CCustomModels::HasModelFile(mi->GetModelName()) &&
        !CStreaming::ms_aInfoForModel[slot].m_size) {
         ctx.noAsset++;
-        ctx.missingDffNames[customworld::Lower(inst.name)]++;
+        ctx.missingDffNames[inst.name.empty() ? ("id:" + std::to_string(inst.id))
+                                              : customworld::Lower(inst.name)]++;
         return;
     }
     CColModel *col = mi->GetColModel();
@@ -272,14 +314,6 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
     customworld::PlacementKey key(slot, inst);
     if(ctx.seen.find(key) != ctx.seen.end()) { ctx.duplicates++; return; }
 
-    float axis[3], w;
-    customworld::ViceAxis(inst, axis, w);
-    char vcLine[512];
-    int n = std::snprintf(vcLine, sizeof(vcLine),
-        "%d %s %d %.9g %.9g %.9g 1 1 1 %.9g %.9g %.9g %.9g",
-        slot, mi->GetModelName(), inst.interior, inst.pos[0], inst.pos[1], inst.pos[2],
-        axis[0], axis[1], axis[2], w);
-    if(n < 0 || n >= (int)sizeof(vcLine)) { ctx.bad++; return; }
     // All BR models installed here have m_objectId == -1, i.e. CBuilding.
     // Grow stable pool blocks BEFORE entering CEntity::Add: it creates one
     // pointer node per covered sector, and those nodes may already be linked
@@ -299,7 +333,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
     if(CColModel *col = mi->GetColModel())
         col->level = LEVEL_GENERIC;
 #endif
-    CFileLoader::LoadObjectInstance(vcLine);
+    CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat);
     ctx.seen.insert(key);
     ctx.placed++;
 
@@ -311,7 +345,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
             int lodSlot = lodSlots[li];
             if(lodSlot < 0) continue;
             CBaseModelInfo *lodInfo = CModelInfo::GetModelInfo(lodSlot);
-            if(!lodInfo || !lodInfo->IsBuilding()) continue;
+            if(!lodInfo || !lodInfo->IsBuilding() || lodInfo->GetColModel() == nil) continue;
             if(!CCustomModels::HasModelFile(lodInfo->GetModelName()) &&
                !CStreaming::ms_aInfoForModel[lodSlot].m_size)
                 continue;
@@ -322,17 +356,10 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
             // LOD ends up as two big buildings on the same spot.
             customworld::PlacementKey lodKey(lodSlot, inst);
             if(ctx.seen.find(lodKey) != ctx.seen.end()) { ctx.duplicates++; continue; }
-            char lodVcLine[512];
-            int ln = std::snprintf(lodVcLine, sizeof(lodVcLine),
-                "%d %s %d %.9g %.9g %.9g 1 1 1 %.9g %.9g %.9g %.9g",
-                lodSlot, lodInfo->GetModelName(), inst.interior,
-                inst.pos[0], inst.pos[1], inst.pos[2],
-                axis[0], axis[1], axis[2], w);
-            if(ln < 0 || ln >= (int)sizeof(lodVcLine)) continue;
             if(!CPools::GetBuildingPool()->EnsureFree(101) ||
                !CPools::GetPtrNodePool()->EnsureFree(10010))
                 break;
-            CFileLoader::LoadObjectInstance(lodVcLine);
+            CFileLoader::LoadObjectInstance(lodSlot, inst.interior & 0xFF, inst.pos, inst.quat);
             ctx.seen.insert(lodKey);
             ctx.linkedLod++;
         }
@@ -345,7 +372,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
            CPools::GetBuildingPool()->EnsureFree(101) &&
            CPools::GetPtrNodePool()->EnsureFree(10010)) {
             smi->m_isBigBuilding = true;
-            CFileLoader::LoadObjectInstance(vcLine);
+            CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat);
             smi->m_isBigBuilding = false;
             ctx.linkedLod++;
         }

@@ -5,7 +5,7 @@
 
 struct CColModel;
 
-#ifdef ANDROID
+#if defined(ANDROID) || defined(CUSTOM_MODELS)
 #define MAX_MODEL_NAME (24)
 #else
 #define MAX_MODEL_NAME (21)

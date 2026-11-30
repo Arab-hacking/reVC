@@ -109,5 +109,17 @@ int main()
     assert(Near(rightTurn.up.x, sameTurn.up.x));
     assert(Near(rightTurn.up.y, sameTurn.up.y));
 
+    // Direct conjugated quaternion-to-matrix (used by CFileLoader::LoadObjectInstance
+    // overload) must also match librw::Matrix::rotate for 180-deg flip (w = 0).
+    const std::string flip =
+        "inst\n8 flip 0 0 0 0 0 0 1 0 -1\nend\n";
+    std::vector<customworld::Instance> flipInst;
+    stats = customworld::ParseIpl((const unsigned char *)flip.data(), flip.size(),
+        [&flipInst](const customworld::Instance &i) { flipInst.push_back(i); });
+    assert(stats.records == 1);
+    CheckSaRotation(flipInst[0]);
+    const rw::Matrix halfTurn = VicePlacement(flipInst[0]);
+    assert(Near(halfTurn.right.x, -1.0f) && Near(halfTurn.up.y, -1.0f) && Near(halfTurn.at.z, 1.0f));
+
     std::puts("BR IDE/IPL rotations match SA's conjugated quaternion in librw");
 }

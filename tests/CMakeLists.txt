@@ -614,6 +614,38 @@ if(TARGET custom_archive_integration_tests)
         add_test(NAME ${compat_target} COMMAND ${compat_target})
     endforeach()
 
+    foreach(ipl_target custom_world_ipl_placement_tests android_custom_world_ipl_placement_tests)
+        add_executable(${ipl_target}
+            CustomWorldIplPlacementTests.cpp
+            ../src/extras/custom/CustomWorld.cpp
+            ../src/core/FileLoader.cpp
+            ../src/math/Matrix.cpp
+            ../src/math/Vector.cpp
+            ../src/math/Rect.cpp
+            ../src/core/Placeable.cpp
+            ../src/modelinfo/TimeModelInfo.cpp
+            ../src/modelinfo/ModelIndices.cpp
+            ../src/core/KeyGen.cpp)
+        if(ipl_target STREQUAL "android_custom_world_ipl_placement_tests")
+            target_include_directories(${ipl_target} PRIVATE
+                android_shim
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${ipl_target} PRIVATE
+                ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        else()
+            target_include_directories(${ipl_target} PRIVATE
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${ipl_target} PRIVATE
+                SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        endif()
+        target_link_libraries(${ipl_target} PRIVATE librw::librw)
+        target_compile_options(${ipl_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+        target_link_options(${ipl_target} PRIVATE -Wl,--gc-sections)
+        set_target_properties(${ipl_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${ipl_target} COMMAND ${ipl_target})
+    endforeach()
+
     add_executable(common_zip_ped_anim_tests
         CommonZipPedAnimTests.cpp
         ../src/extras/custom/CustomModels.cpp

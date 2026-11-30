@@ -75,6 +75,8 @@ inline Catalog Parse(const unsigned char *bytes, size_t size)
         if(p == std::string::npos) { result.invalid++; continue; }
         size_t last = line.find_first_of(" \t\r", p);
         std::string path = Path(line.substr(p, last - p));
+        if(path.compare(0, 5, "maps/") == 0)
+            path = "data/" + path;
         const char *suffix = directive == "IDE" ? ".ide" : ".ipl";
         if(path.compare(0, 5, "data/") != 0 ||
            path.size() <= 5 || path.compare(path.size() - 4, 4, suffix) != 0 ||

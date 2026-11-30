@@ -9,7 +9,9 @@
 #include <cstring>
 #include <cerrno>
 #include <climits>
+#include <clocale>
 #include <cctype>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <map>
@@ -20,7 +22,7 @@ namespace customworld {
 #ifdef ANDROID
 enum { MAX_IDE_MODEL_NAME_LEN = 23, MAX_IDE_TXD_NAME_LEN = 31 };
 #else
-enum { MAX_IDE_MODEL_NAME_LEN = 20, MAX_IDE_TXD_NAME_LEN = 19 };
+enum { MAX_IDE_MODEL_NAME_LEN = 23, MAX_IDE_TXD_NAME_LEN = 19 };
 #endif
 
 struct Model {
@@ -198,6 +200,20 @@ inline bool Float(const std::string &s, float &out)
     char *end;
     errno = 0;
     float n = std::strtof(s.c_str(), &end);
+    if((errno || *end) && *end == '.') {
+        const struct lconv *lc = std::localeconv();
+        if(lc && lc->decimal_point && lc->decimal_point[0] != '\0' &&
+           lc->decimal_point[0] != '.') {
+            std::string fixed = s;
+            for(size_t k = 0; k < fixed.size(); k++)
+                if(fixed[k] == '.') fixed[k] = lc->decimal_point[0];
+            errno = 0;
+            n = std::strtof(fixed.c_str(), &end);
+            if(errno || *end || !std::isfinite(n)) return false;
+            out = n;
+            return true;
+        }
+    }
     if(errno || *end || !std::isfinite(n)) return false;
     out = n;
     return true;
@@ -410,24 +426,51 @@ inline bool ParseWeapon(const std::vector<std::string> &t, Model &m)
 
 inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
 {
-    if((t.size() != 10 && t.size() != 11) ||
-       !Int(t[0], i.id) || i.id < 0 ||
-       !Int(t[2], i.interior) || i.interior < 0 || i.interior > 127)
+    if(t.size() < 10 || t.size() > 13 || !Int(t[0], i.id) || i.id < 0)
         return false;
     i.name = ModelName(t[1]);
     if(!Name(i.name, MAX_IDE_MODEL_NAME_LEN)) return false;
+
+    size_t posIdx = 3, quatIdx = 6;
+    if(t.size() == 10 || t.size() == 11) {
+        if(!Int(t[2], i.interior) || i.interior < 0 || i.interior > 0xFFFF)
+            return false;
+    } else if(t.size() == 13) {
+        // VC format: id, model, interior, x, y, z, sx, sy, sz, qx, qy, qz, qw
+        if(!Int(t[2], i.interior) || i.interior < 0 || i.interior > 0xFFFF)
+            return false;
+        for(int k = 0; k < 3; k++) {
+            float sc;
+            if(!Float(t[6+k], sc) || sc <= 0.0f || sc >= 10000.0f) return false;
+        }
+        posIdx = 3;
+        quatIdx = 9;
+    } else {
+        // GTA3 format (12 tokens): id, model, x, y, z, sx, sy, sz, qx, qy, qz, qw
+        i.interior = 0;
+        for(int k = 0; k < 3; k++) {
+            float sc;
+            if(!Float(t[5+k], sc) || sc <= 0.0f || sc >= 10000.0f) return false;
+        }
+        posIdx = 2;
+        quatIdx = 8;
+    }
+
     for(int k = 0; k < 3; k++)
-        if(!Float(t[3+k], i.pos[k]) || std::fabs(i.pos[k]) > 100000.0f) return false;
+        if(!Float(t[posIdx+k], i.pos[k]) || std::fabs(i.pos[k]) > 100000.0f) return false;
     double norm = 0;
     for(int k = 0; k < 4; k++) {
-        if(!Float(t[6+k], i.quat[k])) return false;
+        if(!Float(t[quatIdx+k], i.quat[k])) return false;
         norm += (double)i.quat[k] * i.quat[k];
     }
-    if(norm < 0.01 || norm > 100.0) return false;
-    float scale = 1.0f / std::sqrt((float)norm);
+    const double minNorm = t.size() == 12 ? 0.5 : 0.01;
+    const double maxNorm = t.size() == 12 ? 2.0 : 100.0;
+    if(norm < minNorm || norm > maxNorm) return false;
+    float scale = 1.0f / (float)std::sqrt(norm);
     for(int k = 0; k < 4; k++) i.quat[k] *= scale;
     i.lod = -1;
-    if(t.size() == 10 || Int(t[10], i.lod)) return true;
+    if(t.size() != 11) return true;
+    if(Int(t[10], i.lod)) return true;
     if(t[10] == "-1-1") { i.lod = -1; return true; }
     // Quest/race IPLs export a floating-point draw distance here (200.0 or
     // 299.0), not an index into the inst section. Their IDE already supplies
@@ -438,13 +481,54 @@ inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
            drawDistance < 100000.0f;
 }
 
+inline std::string RepairInstDecimalCommas(const std::string &line)
+{
+    if(line.find_first_of(" \t") == std::string::npos)
+        return std::string();
+    std::string out = line;
+    bool changed = false;
+    int fieldIdx = 0;
+    bool inTok = false;
+    bool mergedInField = false;
+    for(size_t p = 0; p < out.size(); p++) {
+        unsigned char c = (unsigned char)out[p];
+        if(c == ',' || std::isspace(c)) {
+            if(c == ',' && !mergedInField && fieldIdx >= 3 && fieldIdx <= 9 &&
+               p > 0 && p + 1 < out.size() &&
+               std::isdigit((unsigned char)out[p - 1]) &&
+               std::isdigit((unsigned char)out[p + 1])) {
+                size_t q = p + 1;
+                while(q < out.size() && (std::isdigit((unsigned char)out[q]) ||
+                      out[q] == 'e' || out[q] == 'E' || out[q] == '+' || out[q] == '-'))
+                    q++;
+                if(q + 1 >= out.size() || out[q] != ',' ||
+                   (!std::isdigit((unsigned char)out[q + 1]) &&
+                    out[q + 1] != '-' && out[q + 1] != '+')) {
+                    out[p] = '.';
+                    changed = true;
+                    mergedInField = true;
+                    continue;
+                }
+            }
+            if(inTok) {
+                fieldIdx++;
+                inTok = false;
+                mergedInField = false;
+            }
+        } else {
+            inTok = true;
+        }
+    }
+    return changed ? out : std::string();
+}
+
 // SA's IPL loader conjugates the quaternion for tilted objects and uses a
 // negative heading for upright ones. VC's LoadObjectInstance already rotates
 // by -2*acos(w): passing the ORIGINAL IPL axis gives that same orientation.
 // Negating xyz here would cancel VC's negative angle and turn the map backwards.
 inline void ViceAxis(const Instance &i, float axis[3], float &w)
 {
-    w = i.quat[3];
+    w = std::fmax(-1.0f, std::fmin(1.0f, i.quat[3]));
     float sinHalf = std::sqrt(std::fmax(0.0f, 1.0f - w*w));
     if(sinHalf < 1.0e-6f) {
         axis[0] = axis[1] = 0.0f; axis[2] = 1.0f;
@@ -461,6 +545,50 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
 {
     Stats stats;
     if(!data || size > 64u*1024u*1024u) { stats.rejected++; return stats; }
+    if(!ide && size >= 76 && std::memcmp(data, "bnry", 4) == 0) {
+        auto rdU32 = [&](size_t off) -> uint32_t {
+            return (uint32_t)data[off] | ((uint32_t)data[off+1] << 8) |
+                   ((uint32_t)data[off+2] << 16) | ((uint32_t)data[off+3] << 24);
+        };
+        uint32_t numInst = rdU32(4);
+        uint32_t instOff = rdU32(28);
+        if(instOff < 76 || instOff > size || (size_t)numInst > (size - instOff) / 40) {
+            stats.rejected++;
+            return stats;
+        }
+        for(uint32_t n = 0; n < numInst; n++) {
+            size_t off = (size_t)instOff + (size_t)n * 40;
+            Instance i;
+            std::memcpy(i.pos, data + off, 12);
+            std::memcpy(i.quat, data + off + 12, 16);
+            int32_t rawId = 0, rawInterior = 0, rawLod = -1;
+            std::memcpy(&rawId, data + off + 28, 4);
+            std::memcpy(&rawInterior, data + off + 32, 4);
+            std::memcpy(&rawLod, data + off + 36, 4);
+            i.id = (int)rawId;
+            i.interior = (int)rawInterior;
+            i.lod = (int)rawLod;
+            i.instIndex = (int)n;
+            if(i.id < 0 || i.interior < 0 || i.interior > 0xFFFF || i.lod < -1 ||
+               !std::isfinite(i.pos[0]) || !std::isfinite(i.pos[1]) || !std::isfinite(i.pos[2]) ||
+               std::fabs(i.pos[0]) > 100000.0f || std::fabs(i.pos[1]) > 100000.0f || std::fabs(i.pos[2]) > 100000.0f ||
+               !std::isfinite(i.quat[0]) || !std::isfinite(i.quat[1]) || !std::isfinite(i.quat[2]) || !std::isfinite(i.quat[3])) {
+                stats.rejected++;
+                continue;
+            }
+            double norm = 0;
+            for(int k = 0; k < 4; k++) norm += (double)i.quat[k] * i.quat[k];
+            if(norm < 0.01 || norm > 100.0) {
+                stats.rejected++;
+                continue;
+            }
+            float scale = 1.0f / (float)std::sqrt(norm);
+            for(int k = 0; k < 4; k++) i.quat[k] *= scale;
+            onInstance(i);
+            stats.records++;
+        }
+        return stats;
+    }
     std::string section;
     int instLineIdx = 0;
     for(size_t pos = 0; pos < size;) {
@@ -475,7 +603,9 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
         pos = end + (end < size);
         while(line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
         size_t comment = line.find('#');
+        size_t semi = line.find(';');
         size_t slash = line.find("//");
+        if(semi < comment) comment = semi;
         if(slash < comment) comment = slash;
         if(comment != std::string::npos) line.resize(comment);
         std::vector<std::string> t = Tokens(line);
@@ -536,18 +666,30 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
             }
         } else if(!ide && section == "inst") {
             int curInstIdx = instLineIdx++;
-            // Two BRmap_Interiors records contain "2499,8149" for their Z
-            // coordinate. Repair ONLY this unambiguous 12-field shape; a
-            // global decimal-comma rule would corrupt ordinary CSV records.
-            if(t.size() == 12 && !t[5].empty() && t[6].size() >= 1 &&
-               t[6].size() <= 6 &&
-               t[5].find_first_not_of("-0123456789") == std::string::npos &&
-               t[6].find_first_not_of("0123456789") == std::string::npos) {
-                t[5] += "." + t[6];
-                t.erase(t.begin()+6);
-            }
             Instance i;
-            if(ParseInstance(t, i)) { i.instIndex = curInstIdx; onInstance(i); stats.records++; }
+            bool ok = false;
+            if(t.size() == 10 || t.size() == 11 || t.size() == 13) {
+                ok = ParseInstance(t, i);
+            } else if(t.size() >= 12) {
+                std::string repaired = RepairInstDecimalCommas(line);
+                if(!repaired.empty()) {
+                    std::vector<std::string> rt = Tokens(repaired);
+                    if(rt.size() == 10 || rt.size() == 11 || rt.size() == 13)
+                        ok = ParseInstance(rt, i);
+                }
+                if(!ok && t.size() == 12 && !t[5].empty() && t[6].size() >= 1 &&
+                   t[6].size() <= 6 &&
+                   t[5].find_first_not_of("-0123456789") == std::string::npos &&
+                   t[6].find_first_not_of("0123456789") == std::string::npos) {
+                    std::vector<std::string> merged = t;
+                    merged[5] += "." + merged[6];
+                    merged.erase(merged.begin() + 6);
+                    ok = ParseInstance(merged, i);
+                }
+                if(!ok && t.size() == 12)
+                    ok = ParseInstance(t, i);
+            }
+            if(ok) { i.instIndex = curInstIdx; onInstance(i); stats.records++; }
             else stats.rejected++;
         }
         // Other sections (e.g. BR occl and 2dfx) do not have VC's layout.

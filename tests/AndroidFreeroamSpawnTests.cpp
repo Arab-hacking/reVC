@@ -151,6 +151,7 @@ CColModel::CColModel(void) { std::memset(this, 0, sizeof(*this)); }
 CColModel::~CColModel(void) {}
 void CFileLoader::LoadCollisionModel(uint8 *, size_t, CColModel &, char *) {}
 void CFileLoader::LoadObjectInstance(const char *) {}
+void CFileLoader::LoadObjectInstance(int, int, const float *, const float *) {}
 int32 CTxdStore::FindTxdSlot(const char *) { return -1; }
 int32 CTxdStore::AddTxdSlot(const char *) { return 0; }
 int32 CTxdStore::GetParentTxdSlot(int32) { return -1; }

@@ -2013,7 +2013,22 @@ CFileLoader::LoadScene(const char *filename)
 	fd = CFileMgr::OpenFile(filename, "rb");
 	assert(fd > 0);
 	for(line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)){
-		if(*line == '\0' || *line == '#')
+		while((unsigned char)line[0] == 0xEF &&
+		      (unsigned char)line[1] == 0xBB &&
+		      (unsigned char)line[2] == 0xBF)
+			line += 3;
+		while(*line == ' ' || *line == '\t')
+			line++;
+		for(char *c = line; *c != '\0'; c++){
+			if(*c == '#' || *c == ';' || (*c == '/' && c[1] == '/')){
+				*c = '\0';
+				break;
+			}
+		}
+		size_t len = strlen(line);
+		while(len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t'))
+			line[--len] = '\0';
+		if(*line == '\0')
 			continue;
 
 		if(section == NONE){
@@ -2069,45 +2084,53 @@ CFileLoader::LoadCarGenerator(const char *line, int32 iplId)
 		CTheCarGenerators::Get(index)->SwitchOn();
 }
 
-void
-CFileLoader::LoadObjectInstance(const char *line)
+static void
+BuildMatrixFromQuatPos(RwMatrix *xform, const float pos[3], const float quat[4])
 {
-	int id;
-	char name[24];
-	RwV3d trans, scale, axis;
-	float angle;
-	CSimpleModelInfo *mi;
-	RwMatrix *xform;
-	CEntity *entity;
-	float area;
-
-	if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f %f",
-	          &id, name, &area,
-	          &trans.x, &trans.y, &trans.z,
-	          &scale.x, &scale.y, &scale.z,
-	          &axis.x, &axis.y, &axis.z, &angle) != 13){
-		if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f",
-		          &id, name,
-		          &trans.x, &trans.y, &trans.z,
-		          &scale.x, &scale.y, &scale.z,
-		          &axis.x, &axis.y, &axis.z, &angle) != 12)
-			return;
-		area = 0;
+	double norm = (double)quat[0]*quat[0] + (double)quat[1]*quat[1] +
+	              (double)quat[2]*quat[2] + (double)quat[3]*quat[3];
+	float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
+	if(norm > 1.0e-12){
+		double inv = 1.0 / sqrt(norm);
+		qx = -(float)(quat[0] * inv);
+		qy = -(float)(quat[1] * inv);
+		qz = -(float)(quat[2] * inv);
+		qw =  (float)(quat[3] * inv);
 	}
+	float x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
+	float xx = qx * x2, xy = qx * y2, xz = qx * z2;
+	float yy = qy * y2, yz = qy * z2, zz = qz * z2;
+	float wx = qw * x2, wy = qw * y2, wz = qw * z2;
 
-	mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
-	if(mi == nil)
+	RwMatrixSetIdentity(xform);
+	xform->right.x = 1.0f - (yy + zz);
+	xform->up.x    = xy - wz;
+	xform->at.x    = xz + wy;
+	xform->right.y = xy + wz;
+	xform->up.y    = 1.0f - (xx + zz);
+	xform->at.y    = yz - wx;
+	xform->right.z = xz - wy;
+	xform->up.z    = yz + wx;
+	xform->at.z    = 1.0f - (xx + yy);
+	xform->pos.x   = pos[0];
+	xform->pos.y   = pos[1];
+	xform->pos.z   = pos[2];
+	RwMatrixUpdate(xform);
+}
+
+static void
+CreatePlacedObjectInstance(int id, int area, RwMatrix *xform)
+{
+	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+	if(mi == nil || !mi->IsSimple()){
+		RwMatrixDestroy(xform);
 		return;
-	assert(mi->IsSimple());
+	}
 
 	if(!CStreaming::IsObjectInCdImage(id))
 		debug("Not in cdimage %s\n", mi->GetModelName());
 
-	angle = -RADTODEG(2.0f * Acos(angle));
-	xform = RwMatrixCreate();
-	RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
-	RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
-
+	CEntity *entity;
 	if(mi->GetObjectID() == -1){
 		if(ThePaths.IsPathObject(id)){
 			entity = new CTreadable;
@@ -2125,7 +2148,7 @@ CFileLoader::LoadObjectInstance(const char *line)
 #else
 		entity->m_level = CTheZones::GetLevelFromPosition(&entity->GetPosition());
 #endif
-		entity->m_area = area;
+		entity->m_area = (int8)(area & 0xFF);
 		if(mi->IsBuilding()){
 			if(mi->m_isBigBuilding)
 				entity->SetupBigBuilding();
@@ -2137,13 +2160,13 @@ CFileLoader::LoadObjectInstance(const char *line)
 		CWorld::Add(entity);
 
 		CColModel *col = entity->GetColModel();
-		if(col->numSpheres || col->numBoxes || col->numTriangles){
+		if(col && (col->numSpheres || col->numBoxes || col->numTriangles)){
 			if(col->level != 0)
 				CColStore::GetBoundingBox(col->level).ContainRect(entity->GetBoundRect());
 		}else
 			entity->bUsesCollision = false;
 
-		if(entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
+		if(col && entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
 			entity->bUnderwater = true;
 	}else{
 		entity = new CDummyObject;
@@ -2161,10 +2184,64 @@ CFileLoader::LoadObjectInstance(const char *line)
 #else
 		entity->m_level = CTheZones::GetLevelFromPosition(&entity->GetPosition());
 #endif
-		entity->m_area = area;
+		entity->m_area = (int8)(area & 0xFF);
 	}
 
 	RwMatrixDestroy(xform);
+}
+
+void
+CFileLoader::LoadObjectInstance(int id, int area, const float pos[3], const float quat[4])
+{
+	RwMatrix *xform = RwMatrixCreate();
+	BuildMatrixFromQuatPos(xform, pos, quat);
+	CreatePlacedObjectInstance(id, area, xform);
+}
+
+void
+CFileLoader::LoadObjectInstance(const char *line)
+{
+	int id;
+	char name[24];
+	RwV3d trans, scale, axis;
+	float angle;
+	RwMatrix *xform;
+	float area;
+	int lod;
+
+	if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f %f",
+	          &id, name, &area,
+	          &trans.x, &trans.y, &trans.z,
+	          &scale.x, &scale.y, &scale.z,
+	          &axis.x, &axis.y, &axis.z, &angle) == 13){
+		angle = -RADTODEG(2.0f * Acos(angle));
+		xform = RwMatrixCreate();
+		RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
+		RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
+		CreatePlacedObjectInstance(id, (int)area, xform);
+		return;
+	}
+
+	if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f",
+	          &id, name,
+	          &trans.x, &trans.y, &trans.z,
+	          &scale.x, &scale.y, &scale.z,
+	          &axis.x, &axis.y, &axis.z, &angle) == 12){
+		angle = -RADTODEG(2.0f * Acos(angle));
+		xform = RwMatrixCreate();
+		RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
+		RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
+		CreatePlacedObjectInstance(id, 0, xform);
+		return;
+	}
+
+	float pos[3], quat[4];
+	int matched = sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %d",
+	                     &id, name, &area,
+	                     &pos[0], &pos[1], &pos[2],
+	                     &quat[0], &quat[1], &quat[2], &quat[3], &lod);
+	if(matched == 10 || matched == 11)
+		LoadObjectInstance(id, (int)area, pos, quat);
 }
 
 void
