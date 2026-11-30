@@ -103,10 +103,17 @@ vec3 BR_Aces(vec3 color, float whitePoint)
 vec3 BR_ApplyColorGradeMatrix(vec3 c)
 {
 	vec4 v = vec4(clamp(c, 0.0, 1.0), 1.0);
-	return clamp(vec3(
+	vec3 graded = vec3(
 		dot(u_colorGrade[0], v),
 		dot(u_colorGrade[1], v),
-		dot(u_colorGrade[2], v)), 0.0, 1.0);
+		dot(u_colorGrade[2], v));
+	if(u_atmosphere.x > 0.5 && u_atmosphere.x < 1.5){
+		vec3 damped = mix(graded, c + (graded - c) * 0.28, step(c, graded));
+		vec3 pos = max(damped, vec3(0.0));
+		vec3 over = max(pos - vec3(0.84), vec3(0.0));
+		return clamp(min(pos, vec3(0.84)) + over / (vec3(1.0) + over * 3.5), 0.0, 1.0);
+	}
+	return clamp(graded, 0.0, 1.0);
 }
 
 vec3 BR_TonemapAces(vec3 hdrLinear, float whitePoint, float gamma)

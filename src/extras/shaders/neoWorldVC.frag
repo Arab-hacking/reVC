@@ -35,9 +35,15 @@ main(void)
 			vec3 mLit = BR_ShadeMobileWorldLinear(t0.rgb, v_color.rgb, v_worldPos, v_worldNormal, 0.0);
 			vec3 mGlow = t1.rgb * max(t0.rgb, vec3(0.22)) * (3.0 * mLmMulti);
 			vec3 mCombined = mix(mLit, max(mLit, mGlow), mLmFade);
-			if(u_emissiveStrength.x > 0.001){
-				vec3 emTex = u_emissiveColorAlpha.a > 0.5 ? texture(tex2, uv0).rgb : t0.rgb;
-				mCombined += BR_EvalEmissiveContribution(t0.rgb, emTex);
+			if(u_emissiveColorAlpha.a > 0.5){
+				vec4 emSample = texture(tex2, uv0);
+				if(u_emissiveStrength.x > 0.001){
+					mCombined += BR_EvalEmissiveContribution(t0.rgb, emSample.rgb);
+				}else if(u_emissiveSaturation.y > 0.5){
+					mCombined += emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5));
+				}
+			}else if(u_emissiveStrength.x > 0.001){
+				mCombined += BR_EvalEmissiveContribution(t0.rgb, t0.rgb);
 			}
 			vec4 mColor;
 			mColor.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mCombined, visibility));
@@ -73,9 +79,15 @@ main(void)
 		float whitePoint = max(u_skyAmbient.a, 2.5);
 		vec4 color;
 		color.rgb = mix(u_fogColor.rgb, BR_TonemapAces(hdr, whitePoint, 2.2), visibility);
-		if(u_emissiveStrength.x > 0.001){
-			vec3 emTex = u_emissiveColorAlpha.a > 0.5 ? texture(tex2, uv0).rgb : t0.rgb;
-			color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(t0.rgb, emTex) * visibility, 0.0, 1.0);
+		if(u_emissiveColorAlpha.a > 0.5){
+			vec4 emSample = texture(tex2, uv0);
+			if(u_emissiveStrength.x > 0.001){
+				color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(t0.rgb, emSample.rgb) * visibility, 0.0, 1.0);
+			}else if(u_emissiveSaturation.y > 0.5){
+				color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+			}
+		}else if(u_emissiveStrength.x > 0.001){
+			color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(t0.rgb, t0.rgb) * visibility, 0.0, 1.0);
 		}
 		color.a = outAlpha;
 		FRAGCOLOR(color);
@@ -93,9 +105,15 @@ main(void)
 
 	vec4 color;
 	color.rgb = ShadeWorldSurfaceEx(surface.rgb, v_color.rgb, v_worldPos, v_worldNormal, visibility, 0.0);
-	if(u_emissiveStrength.x > 0.001){
-		vec3 emTex = u_emissiveColorAlpha.a > 0.5 ? texture(tex2, uv0).rgb : surface.rgb;
-		color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(surface.rgb, emTex) * visibility, 0.0, 1.0);
+	if(u_emissiveColorAlpha.a > 0.5){
+		vec4 emSample = texture(tex2, uv0);
+		if(u_emissiveStrength.x > 0.001){
+			color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(surface.rgb, emSample.rgb) * visibility, 0.0, 1.0);
+		}else if(u_emissiveSaturation.y > 0.5){
+			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+		}
+	}else if(u_emissiveStrength.x > 0.001){
+		color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(surface.rgb, surface.rgb) * visibility, 0.0, 1.0);
 	}
 	color.a = surface.a;
 

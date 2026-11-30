@@ -1243,11 +1243,6 @@ syncEnvironmentUniforms(void)
 		float32 ec4[4] = { ec, 0.0f, 0.0f, 0.0f };
 		setUniform(u_envMapCoef, ec4);
 	}
-	if(u_terrainTileMult >= 0){
-		float32 ttm[4];
-		getTerrainTileMult(ttm);
-		setUniform(u_terrainTileMult, ttm);
-	}
 	if(u_postfxVignette >= 0 && u_postfxContrast >= 0){
 		float32 vig[4], con[4];
 		getPostFXVignette(vig, con);
@@ -1282,16 +1277,25 @@ setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *out
 	Texture *lmTex = nil;
 	if(brmat){
 		BrMaterialExt *mut = const_cast<BrMaterialExt*>(brmat);
-		if(mut->emissionTexName[0] != '\0')
+		if(mut->emissionTex != nil && mut->emissionTex->raster != nil){
+			emTex = mut->emissionTex;
+		}else if(mut->emissionTexName[0] != '\0' && !(mut->flags & BR_MATF_EMTEX_TRIED)){
 			emTex = resolveBrMaterialTexture(mut->emissionTex, mut->emissionTexName);
-		if(mut->lightMapTexName[0] != '\0')
+			mut->flags |= BR_MATF_EMTEX_TRIED;
+		}
+		if(mut->lightMapTex != nil && mut->lightMapTex->raster != nil){
+			lmTex = mut->lightMapTex;
+		}else if(mut->lightMapTexName[0] != '\0' && !(mut->flags & BR_MATF_LMTEX_TRIED)){
 			lmTex = resolveBrMaterialTexture(mut->lightMapTex, mut->lightMapTexName);
+			mut->flags |= BR_MATF_LMTEX_TRIED;
+		}
 	}
 	setTexture(2, emTex);
 	setTexture(4, lmTex);
 
-	if(brmat && (brmat->flags != 0 || emTex != nil || lmTex != nil)){
-		bool hasEm = ((brmat->flags & (BR_MATF_EMISSIVE | BR_MATF_HAS_EMISSION)) != 0) || emTex != nil;
+	if(brmat && ((brmat->flags & ~(BR_MATF_EMTEX_TRIED | BR_MATF_LMTEX_TRIED)) != 0 || emTex != nil || lmTex != nil)){
+		bool hasEmFlag = (brmat->flags & (BR_MATF_EMISSIVE | BR_MATF_HAS_EMISSION)) != 0;
+		bool hasEm = (emTex != nil) || (hasEmFlag && brmat->emissionStrength > 0.001f);
 		float32 ca[4] = {
 			hasEm ? brmat->emissionColor[0] : 1.0f,
 			hasEm ? brmat->emissionColor[1] : 1.0f,
@@ -1299,8 +1303,19 @@ setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *out
 			emTex ? 1.0f : 0.0f
 		};
 		float32 str = 0.0f;
-		if(hasEm){
-			str = brmat->emissionStrength > 0.0f ? brmat->emissionStrength : 1.0f;
+		float32 alphaEmMode = 0.0f;
+		if(emTex != nil){
+			if(brmat->emissionStrength > 0.001f){
+				str = brmat->emissionStrength;
+				if(brmat->emissionPulse > 0.01f)
+					str *= getEmissiveBlink();
+			}else{
+				// BR building_emissive_0x01041400.frag: strength <= 0 with bound emissionTex
+				// uses tex.rgb * tex.a * u_emissiveSaturation instead of 1.0.
+				alphaEmMode = 1.0f;
+			}
+		}else if(hasEmFlag && brmat->emissionStrength > 0.001f){
+			str = brmat->emissionStrength;
 			if(brmat->emissionPulse > 0.01f)
 				str *= getEmissiveBlink();
 		}
@@ -1312,7 +1327,9 @@ setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *out
 		};
 		float32 sat4[4] = {
 			(hasEm && brmat->emissionColor[3] > 0.0f) ? brmat->emissionColor[3] : 1.0f,
-			0.0f, 0.0f, 0.0f
+			alphaEmMode,
+			0.0f,
+			0.0f
 		};
 		if(u_emissiveColorAlpha >= 0) setUniform(u_emissiveColorAlpha, ca);
 		if(u_emissiveStrength >= 0) setUniform(u_emissiveStrength, st4);

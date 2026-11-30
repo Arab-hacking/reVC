@@ -446,6 +446,34 @@ CRenderer::RenderEverythingBarRoads(void)
 }
 
 void
+CRenderer::RenderReflectionWorld(void)
+{
+	PUSH_RENDERGROUP("CRenderer::RenderReflectionWorld");
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	SetCullMode(rwCULLMODECULLBACK);
+	DeActivateDirectional();
+	SetAmbientColours();
+
+	for(int i = 0; i < ms_nNoOfVisibleEntities; i++){
+		CEntity *e = ms_aVisibleEntityPtrs[i];
+		if(e == nil || e->m_rwObject == nil)
+			continue;
+		if(IsRoad(e))
+			RenderOneRoad(e);
+	}
+	for(int i = 0; i < ms_nNoOfVisibleEntities; i++){
+		CEntity *e = ms_aVisibleEntityPtrs[i];
+		if(e == nil || e->m_rwObject == nil || IsRoad(e))
+			continue;
+		if(e->IsVehicle() || e->IsPed())
+			continue;
+		RenderOneNonRoad(e);
+	}
+	POP_RENDERGROUP();
+}
+
+void
 CRenderer::RenderBoats(void)
 {
 	CLink<EntityInfo> *node;

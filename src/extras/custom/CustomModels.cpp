@@ -3289,22 +3289,25 @@ PumpPendingBtxUpgrades(void)
 		// If every material/clump using this preview already unloaded, only the
 		// upgrade ref (+ registry ref) remains: cancel GPU upload and drop preview
 		// so a future stream-in cleanly schedules a fresh preview+upgrade.
-		if(u.tex == nil || u.tex->raster == nil || u.tex->refCount <= idleRefs){
-			if(u.tex)
-				RwTextureDestroy(u.tex);
-			if(inRegistry && regIt->second.tex->refCount <= 1){
-				if(s_bpcTexDbBytes >= regIt->second.gpuBytes)
-					s_bpcTexDbBytes -= regIt->second.gpuBytes;
-				else
-					s_bpcTexDbBytes = 0;
-				UnregisterGpuTerrainSplat(regIt->second.tex);
-				RwTextureDestroy(regIt->second.tex);
-				s_bpcTexDbLru.erase(regIt->second.lruIt);
-				s_bpcTexDbMap.erase(regIt);
+			if(u.tex == nil || u.tex->raster == nil || u.tex->refCount <= idleRefs){
+				const bool dropRegistryEntry = (inRegistry && (u.tex == nil || u.tex->refCount <= 2));
+				if(dropRegistryEntry){
+					if(s_bpcTexDbBytes >= regIt->second.gpuBytes)
+						s_bpcTexDbBytes -= regIt->second.gpuBytes;
+					else
+						s_bpcTexDbBytes = 0;
+					UnregisterGpuTerrainSplat(regIt->second.tex);
+					RwTexture *regTex = regIt->second.tex;
+					s_bpcTexDbLru.erase(regIt->second.lruIt);
+					s_bpcTexDbMap.erase(regIt);
+					if(regTex)
+						RwTextureDestroy(regTex);
+				}
+				if(u.tex)
+					RwTextureDestroy(u.tex);
+				s_pendingBtxUpgrades.erase(s_pendingBtxUpgrades.begin() + (ptrdiff_t)i);
+				continue;
 			}
-			s_pendingBtxUpgrades.erase(s_pendingBtxUpgrades.begin() + (ptrdiff_t)i);
-			continue;
-		}
 		if(customFailedRawBtx.find(u.cacheKey) != customFailedRawBtx.end()){
 			if(inRegistry)
 				regIt->second.isPreview = false;

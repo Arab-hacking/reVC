@@ -381,9 +381,13 @@ Shader::use(void)
 void
 Shader::destroy(void)
 {
+	if(currentShader == this)
+		currentShader = nil;
 	glDeleteProgram(this->program);
 	rwFree(this->uniformLocations);
+	this->uniformLocations = nil;
 	rwFree(this->serialNums);
+	this->serialNums = nil;
 	rwFree(this);
 }
 

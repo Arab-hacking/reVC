@@ -917,17 +917,26 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                             bool hasEs = genericFloat(gen, "emissionStrength", es);
                             bool hasEa = genericFloat(gen, "emissionAlbedoMult", ea);
                             bool hasEp = genericFloat(gen, "emissionPulse", ep);
-                            if ((brm.flags & BR_MAT_EMISSIVE) || hasEc || hasEs || hasEa || hasEp) {
+                            float ca = (std::isfinite(ec[3]) && ec[3] >= 0.f) ? ec[3] : 1.f;
+                            float effEs = hasEs ? ((std::isfinite(es) && es >= 0.f) ? es : 0.f)
+                                                : ((brm.flags & BR_MAT_EMISSIVE) ? 1.f : 0.f);
+                            float emStr = ca * effEs;
+                            bool realEmission = ((brm.flags & BR_MAT_EMISSIVE) != 0) ||
+                                                (brm.emissionTex[0] != '\0') ||
+                                                (hasEs && emStr > 0.001f);
+                            if (realEmission) {
                                 for (int k = 0; k < 3; k++) {
                                     float v = std::isfinite(ec[k]) && ec[k] > 0.f ? ec[k] : 0.f;
                                     brm.emissionColor[k] = std::pow(v, 2.2f);
                                 }
                                 brm.emissionColor[3] = (std::isfinite(ea) && ea >= 0.f) ? ea : 1.f;
-                                float ca = (std::isfinite(ec[3]) && ec[3] >= 0.f) ? ec[3] : 1.f;
-                                brm.emissionStrength = ca * ((std::isfinite(es) && es >= 0.f) ? es : 1.f);
+                                brm.emissionStrength = emStr;
                                 brm.emissionPulse = (std::isfinite(ep) && ep >= 0.f) ? ep : 0.f;
                                 brm.flags |= BR_MAT_HAS_EMISSION;
                             }
+                            (void)hasEc;
+                            (void)hasEa;
+                            (void)hasEp;
                             hasBrMat = (brm.flags != 0 || brm.emissionTex[0] != '\0' || brm.lightMapTex[0] != '\0');
                         }
                     } else if (type == 7) {

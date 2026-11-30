@@ -371,6 +371,9 @@ DestroyEntryFrame(SkyModelEntry &e)
 			RwFrameDestroy(e.frame);
 		}
 		if(e.atomic){
+#ifdef LIBRW
+			e.atomic->pipeline = nil;
+#endif
 			RpAtomicDestroy(e.atomic);
 		}
 	}

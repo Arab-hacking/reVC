@@ -468,6 +468,8 @@ enum BrMaterialFlags
 	BR_MATF_VEHICLE        = 1u << 12,
 	BR_MATF_BUILDING       = 1u << 13,
 	BR_MATF_HAS_EMISSION   = 1u << 14,
+	BR_MATF_EMTEX_TRIED    = 1u << 15,
+	BR_MATF_LMTEX_TRIED    = 1u << 16,
 };
 
 struct BrMaterialExt

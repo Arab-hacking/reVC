@@ -367,12 +367,12 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 					setTexture(stageUnits[li], nil);
 				}
 			}
-			Gl3Raster *mr = GETGL3RASTEREXT(m->texture->raster);
-			float maskHasAlpha = mr->hasAlpha ? 1.0f : 0.0f;
-			glUniform4fv(U(u_terrainTileMult), 1, splat.scale);
-			glUniform4fv(U(u_terrainLayerValid), 1, valid4);
-			glUniform4fv(U(u_terrainFlipV), 1, flip4);
-			glUniform1f(U(u_terrainMaskAlpha), maskHasAlpha);
+				Gl3Raster *mr = GETGL3RASTEREXT(m->texture->raster);
+				float maskHasAlpha = mr->hasAlpha ? 1.0f : 0.0f;
+				rw::gl3::setUniform(u_terrainTileMult, splat.scale);
+				glUniform4fv(U(u_terrainLayerValid), 1, valid4);
+				glUniform4fv(U(u_terrainFlipV), 1, flip4);
+				glUniform1f(U(u_terrainMaskAlpha), maskHasAlpha);
 
 			rw::SetRenderState(VERTEXALPHA, FALSE);
 			gl3::setAlphaBlend(false);
@@ -786,7 +786,7 @@ CustomPipeRegisterGL(void)
 	u_lightMap = rw::gl3::registerUniform("u_lightMap");
 	u_brLightmap = rw::gl3::registerUniform("u_brLightmap");
 #if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
-	u_terrainTileMult = rw::gl3::registerUniform("u_terrainTileMult");
+	u_terrainTileMult = rw::gl3::registerUniform("u_terrainTileMult", rw::gl3::UNIFORM_VEC4);
 	u_terrainLayerValid = rw::gl3::registerUniform("u_terrainLayerValid");
 	u_terrainFlipV = rw::gl3::registerUniform("u_terrainFlipV");
 	u_terrainMaskAlpha = rw::gl3::registerUniform("u_terrainMaskAlpha");

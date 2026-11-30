@@ -550,6 +550,7 @@ DestroyWaterReflectionRT(void)
 {
 	s_waterReflValid = false;
 	s_waterReflInitTried = false;
+	rw::setWaterReflectionTexture(nil);
 	if(s_waterReflTex){
 		s_waterReflTex->raster = nil;
 		s_waterReflTex->destroy();
@@ -683,8 +684,7 @@ CWaterLevel::RenderReflection(void)
 
 	glFrontFace(GL_CW);
 	CCustomSky::Render(CVector(dstM->pos.x, dstM->pos.y, dstM->pos.z), true);
-	CRenderer::RenderRoads();
-	CRenderer::RenderEverythingBarRoads();
+	CRenderer::RenderReflectionWorld();
 	glFrontFace(GL_CCW);
 
 	RwCameraEndUpdate(s_waterReflCam);

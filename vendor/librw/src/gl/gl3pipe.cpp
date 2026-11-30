@@ -32,7 +32,7 @@ freeInstanceData(Geometry *geometry)
 	glDeleteBuffers(1, &header->ibo);
 	glDeleteBuffers(1, &header->vbo);
 #ifdef RW_GL_USE_VAOS
-	glDeleteBuffers(1, &header->vao);
+	glDeleteVertexArrays(1, &header->vao);
 #endif
 	rwFree(header->indexBuffer);
 	rwFree(header->vertexBuffer);
@@ -301,27 +301,30 @@ defaultInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
 
 	// Prelighting: ATTRIB_COLOR = ExtraVertColors (fallback geo->colors), ATTRIB_WEIGHTS = geo->colors
 	if(isPrelit && (!reinstance || geo->lockedSinceInst&Geometry::LOCKPRELIGHT)){
+		AttribDesc *endAttr = attribs + header->numAttribs;
 		AttribDesc *w;
-		for(a = attribs; a->index != ATTRIB_COLOR; a++)
+		for(a = attribs; a < endAttr && a->index != ATTRIB_COLOR; a++)
 			;
-		for(w = attribs; w->index != ATTRIB_WEIGHTS; w++)
+		for(w = attribs; w < endAttr && w->index != ATTRIB_WEIGHTS; w++)
 			;
-		RGBA *extraCols = getExtraVertColors(geo);
-		RGBA *nightSrc = extraCols ? extraCols : geo->colors;
-		int n = header->numMeshes;
-		InstanceData *inst = header->inst;
-		while(n--){
-			assert(inst->minVert != 0xFFFFFFFF);
-			bool32 dayA = instColor(VERT_RGBA,
-				verts + w->offset + w->stride*inst->minVert,
-				geo->colors + inst->minVert,
-				inst->numVertices, w->stride);
-			bool32 nightA = instColor(VERT_RGBA,
-				verts + a->offset + a->stride*inst->minVert,
-				nightSrc + inst->minVert,
-				inst->numVertices, a->stride);
-			inst->vertexAlpha = dayA || nightA;
-			inst++;
+		if(a < endAttr && w < endAttr && geo->colors != nil){
+			RGBA *extraCols = getExtraVertColors(geo);
+			RGBA *nightSrc = extraCols ? extraCols : geo->colors;
+			int n = header->numMeshes;
+			InstanceData *inst = header->inst;
+			while(n--){
+				assert(inst->minVert != 0xFFFFFFFF);
+				bool32 dayA = instColor(VERT_RGBA,
+					verts + w->offset + w->stride*inst->minVert,
+					geo->colors + inst->minVert,
+					inst->numVertices, w->stride);
+				bool32 nightA = instColor(VERT_RGBA,
+					verts + a->offset + a->stride*inst->minVert,
+					nightSrc + inst->minVert,
+					inst->numVertices, a->stride);
+				inst->vertexAlpha = dayA || nightA;
+				inst++;
+			}
 		}
 	}
 

@@ -68,9 +68,22 @@ vec3
 ExtractHighlight(vec3 c)
 {
 	float peak = max(c.r, max(c.g, c.b));
-	float soft = clamp(peak - 0.80, 0.0, 0.35);
-	float w = max(peak - 0.88, 0.0) + (soft * soft) * 0.80;
+	float soft = clamp(peak - 0.86, 0.0, 0.30);
+	float w = max(peak - 0.92, 0.0) + (soft * soft) * 0.75;
 	return c * (w / max(peak, 1.0e-4));
+}
+
+vec3
+ApplyACESCompatibleColorGrade(vec3 c, vec3 mult, vec3 add)
+{
+	if(u_atmosphere.x > 0.5 && u_atmosphere.x < 1.5){
+		vec3 effMult = mix(mult, vec3(1.0) + (mult - vec3(1.0)) * 0.28, step(vec3(1.0), mult));
+		vec3 effAdd = add * 0.70;
+		vec3 pos = max(c * effMult + effAdd, vec3(0.0));
+		vec3 over = max(pos - vec3(0.84), vec3(0.0));
+		return clamp(min(pos, vec3(0.84)) + over / (vec3(1.0) + over * 3.5), 0.0, 1.0);
+	}
+	return clamp(c * mult + add, 0.0, 1.0);
 }
 
 void
@@ -99,10 +112,10 @@ main(void)
 		bloom *= (1.0 / 7.0);
 
 		vec3 bloomTint = mix(vec3(1.03, 1.00, 0.95), 1.0 + u_blurcolor.rgb * 0.45, 0.30);
-		vec3 composed = scene + bloom * bloomTint * 0.24;
+		vec3 composed = scene + bloom * bloomTint * 0.18;
 
 		// Apply BR Colorcycle + PostFX1/2 + Brightness contrast when active
-		composed = clamp(composed * u_contrastMult + u_contrastAdd, 0.0, 1.0);
+		composed = ApplyACESCompatibleColorGrade(composed, u_contrastMult, u_contrastAdd);
 
 		// postprocessing/Vignette.fs: server vignette or subtle radial edge darkening
 		vec2 screenUV = clamp(v_tex0 / max(u_blurTexel.zw, vec2(1.0e-4)), 0.0, 1.0) - vec2(0.5);
@@ -133,7 +146,7 @@ main(void)
 		prev = clamp(tmp, 0.0, 1.0);
 	}
 	vec4 color;
-	color.rgb = clamp(prev.rgb * u_contrastMult + u_contrastAdd, 0.0, 1.0);
+	color.rgb = ApplyACESCompatibleColorGrade(prev.rgb, u_contrastMult, u_contrastAdd);
 	if(u_postfxVignette.w > 0.001){
 		vec2 dv = v_tex0 - vec2(0.5);
 		dv.x *= sqrt(max(u_postfxVignette.x, 0.01));

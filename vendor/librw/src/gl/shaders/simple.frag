@@ -40,9 +40,16 @@ main(void)
 #else
 	color.rgb = ShadeWorldSurfaceEx(baseSrgb, v_color.rgb, v_worldPos, v_worldNormal, visibility, 0.0);
 #endif
-	if(u_emissiveStrength.x > 0.001){
-		vec3 emTex = u_emissiveColorAlpha.a > 0.5 ? texture(tex2, uv0).rgb : baseSrgb;
-		vec3 emAdd = BR_EvalEmissiveContribution(baseSrgb, emTex);
+	if(u_emissiveColorAlpha.a > 0.5){
+		vec4 emSample = texture(tex2, uv0);
+		if(u_emissiveStrength.x > 0.001){
+			vec3 emAdd = BR_EvalEmissiveContribution(baseSrgb, emSample.rgb);
+			color.rgb = clamp(color.rgb + emAdd * visibility, 0.0, 1.0);
+		}else if(u_emissiveSaturation.y > 0.5){
+			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+		}
+	}else if(u_emissiveStrength.x > 0.001){
+		vec3 emAdd = BR_EvalEmissiveContribution(baseSrgb, baseSrgb);
 		color.rgb = clamp(color.rgb + emAdd * visibility, 0.0, 1.0);
 	}
 #else

@@ -1255,10 +1255,14 @@ readBrMat(Stream *stream, int32 length, void *object, int32 offset, int32)
 		ext->emissionTexName[31] = '\0';
 		memcpy(ext->lightMapTexName, names + 32, 31);
 		ext->lightMapTexName[31] = '\0';
-		if(ext->emissionTexName[0])
+		if(ext->emissionTexName[0]){
 			resolveBrMaterialTexture(ext->emissionTex, ext->emissionTexName);
-		if(ext->lightMapTexName[0])
+			ext->flags |= BR_MATF_EMTEX_TRIED;
+		}
+		if(ext->lightMapTexName[0]){
 			resolveBrMaterialTexture(ext->lightMapTex, ext->lightMapTexName);
+			ext->flags |= BR_MATF_LMTEX_TRIED;
+		}
 	}
 	return stream;
 }

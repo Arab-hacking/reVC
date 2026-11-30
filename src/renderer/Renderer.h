@@ -79,6 +79,7 @@ public:
 	static void RenderFadingInEntities(void);
 	static void RenderFadingInUnderwaterEntities(void);
 	static void RenderEverythingBarRoads(void);
+	static void RenderReflectionWorld(void);
 	static void RenderBoats(void);
 	static void RenderOneRoad(CEntity *);
 	static void RenderOneNonRoad(CEntity *);
