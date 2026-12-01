@@ -765,6 +765,14 @@ CWeaponInfo::FindWeaponType(char *name)
 	return wt >= 0 ? static_cast<eWeaponType>(wt) : WEAPONTYPE_UNARMED;
 }
 
+const char *
+CWeaponInfo::GetWeaponName(eWeaponType weaponType)
+{
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return "Unknown";
+	return ms_aWeaponNames[weaponType];
+}
+
 eWeaponFire
 CWeaponInfo::FindWeaponFireType(char *name)
 {

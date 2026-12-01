@@ -55,6 +55,8 @@
 #include "VehicleNodeAtomic.h"
 #include "Bike.h"
 #include "Wanted.h"
+#include "Frontend.h"
+#include "VehicleTuningHelpers.h"
 
 #if defined ANDROID
 int16 g_usLastProcessedModelIndexAutomobile = 0;
@@ -254,6 +256,11 @@ m_nVehicleSubType = VEHICLE_TYPE_AUTOMOBILE;
 	// not in the constructor path.
 	if(m_pHandlingData && (m_pHandlingData->m_nHandlingFlags & VEHICLE_HANDLING_HYDRAULIC_INST))
 		bHydraulicInst = true;
+	if(m_pHandlingData && (m_pHandlingData->m_nHandlingFlags & VEHICLE_HANDLING_NOS_INST)){
+		bNosInst = true;
+		m_nNitroBoosts = 101;
+		m_fNitroState = 1.0f;
+	}
 
 	CColModel *colModel = mi->GetColModel();
 	if(colModel == nil){
@@ -718,7 +725,7 @@ CAutomobile::ProcessControl(void)
 		HydraulicControl();
 		break;
 	default:
-		if(bHydraulicInst)
+		if(bHydraulicInst || bUsingSpecialColModel)
 			HydraulicControl();
 		if(CVehicle::bCheat3 || carHasNitro){
 			// Make vehicle jump when horn is sounded
@@ -864,10 +871,13 @@ CAutomobile::ProcessControl(void)
 			gripCheat = false;
 		float acceleration = 0.0f;
 		if(bEngineOn && !IsRealHeli() && !IsRealPlane()){
-			acceleration = m_pHandlingData->m_Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed,
+			const bool nitroActive = IsNitroActive();
+			const float driveGasPedal = ComputeNitroDriveGasPedal(nitroActive, m_fGasPedal, m_fBrakePedal);
+			const eTransmissionCheat transmissionCheat = ComputeAutomobileTransmissionCheat(nitroActive, gripCheat);
+			acceleration = m_pHandlingData->m_Transmission.CalculateDriveAcceleration(driveGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed,
 				&m_fTransmissionInertiaRatio, &m_fTransmissionInertiaSmoothing,
 				m_nDriveWheelsOnGround != 0,
-				gripCheat ? CHEAT_HANDLING_PERFECT : CHEAT_HANDLING_NONE);
+				transmissionCheat);
 			acceleration /= m_fForceMultiplier;
 		}
 
@@ -1396,7 +1406,7 @@ CAutomobile::ProcessControl(void)
 			float wheelPos = colModel->lines[i].p0.z;
 			if(m_aSuspensionSpringRatio[i] > 0.0f)
 				wheelPos -= m_aSuspensionSpringRatio[i]*m_aSuspensionSpringLength[i];
-			if(GetModelIndex() == MI_VOODOO && bUsingSpecialColModel)
+			if(HasVehicleHydraulicsActive(GetModelIndex(), MI_VOODOO, bHydraulicInst) && bUsingSpecialColModel)
 				m_aWheelPosition[i] = wheelPos;
 			else
 				m_aWheelPosition[i] += (wheelPos - m_aWheelPosition[i])*0.75f;
@@ -1427,7 +1437,7 @@ CAutomobile::ProcessControl(void)
 					m_bSirenOrAlarm = !m_bSirenOrAlarm;
 				}else
 					m_nCarHornTimer = 0;
-			}else if(GetModelIndex() != MI_VOODOO && !CVehicle::bCheat3 && !carHasNitro){
+			}else if(ShouldPlayPlainVehicleHorn(GetModelIndex(), MI_VOODOO, bHydraulicInst, CVehicle::bCheat3, carHasNitro)){
 				if(!IsAlarmOn()){
 					if(Pads[0].GetHorn())
 						m_nCarHornTimer = 1;
@@ -3100,8 +3110,8 @@ CAutomobile::HydraulicControl(void)
 	CPlayerInfo *playerInfo = &CWorld::Players[CWorld::PlayerInFocus];
 	CColModel *specialColModel = &playerInfo->m_ColModel;
 
-	if(GetStatus() != STATUS_PLAYER){
-		// reset hydraulics for non-player cars
+	if(GetStatus() != STATUS_PLAYER || !HasVehicleHydraulicsActive(GetModelIndex(), MI_VOODOO, bHydraulicInst)){
+		// reset hydraulics for non-player cars or when hydraulics are uninstalled
 
 		if(!bUsingSpecialColModel)
 			return;
@@ -3274,9 +3284,23 @@ CAutomobile::HydraulicControl(void)
 	}else{
 		float suspChange[4];
 		float maxDelta = 0.0f;
-		float rear = CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
+		CPad *pad0 = CPad::GetPad(0);
+		bool keyTiltUp = false, keyTiltDown = false, keyTiltLeft = false, keyTiltRight = false;
+#ifdef GTA_PC_CONTROLS
+		if(pad0 && !FrontEndMenuManager.GetIsMenuActive() && !pad0->ArePlayerControlsDisabled()){
+			keyTiltUp = pad0->GetChar('I') || pad0->GetChar('i');
+			keyTiltDown = pad0->GetChar('K') || pad0->GetChar('k');
+			keyTiltLeft = pad0->GetChar('J') || pad0->GetChar('j');
+			keyTiltRight = pad0->GetChar('L') || pad0->GetChar('l');
+		}
+#endif
+		float rear = 0.0f, right = 0.0f;
+		CombineHydraulicTiltAxes(
+			pad0 ? pad0->GetCarGunUpDown() : 0,
+			pad0 ? pad0->GetCarGunLeftRight() : 0,
+			keyTiltUp, keyTiltDown, keyTiltLeft, keyTiltRight,
+			rear, right);
 		float front = -rear;
-		float right = CPad::GetPad(0)->GetCarGunLeftRight()/128.0f;
 		float left = -right;
 		suspChange[CARWHEEL_FRONT_LEFT] = Max(front+left, 0.0f);
 		suspChange[CARWHEEL_REAR_LEFT] = Max(rear+left, 0.0f);
@@ -6225,7 +6249,10 @@ CAutomobile::NitrousControl(int8 boost)
 		m_fNitroState = 0.000001f;
 		if(m_nNitroBoosts == 0){
 			bNosInst = false;
-			RemoveUpgrade(NUM_VEHICLE_UPGRADES - 1);	// SA's UPGRADE_NITRO slot
+			if(m_anUpgrades[VEHICLE_MOD_UPGRADE_NITRO] != -1)
+				RemoveVehicleUpgrade(m_anUpgrades[VEHICLE_MOD_UPGRADE_NITRO]);
+			else
+				RemoveUpgrade(VEHICLE_MOD_UPGRADE_NITRO);
 			m_fNitroState = 1.0f;
 		}
 	}

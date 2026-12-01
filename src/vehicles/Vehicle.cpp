@@ -3403,6 +3403,34 @@ GetUpgradeSlotForModKind(int32 modKind)
 	return modKind;
 }
 
+static RpAtomic *
+ExtractUpgradeAtomic(CBaseModelInfo *mi)
+{
+	if(mi == nil)
+		return nil;
+	RwObject *object = mi->CreateInstance();
+	if(object == nil)
+		return nil;
+	if(RwObjectGetType(object) == rpATOMIC)
+		return (RpAtomic*)object;
+#ifdef CUSTOM_MODELS
+	if(RwObjectGetType(object) == rpCLUMP){
+		RpAtomic *atomic = nil;
+		RpClump *srcClump = (RpClump*)object;
+		RpClumpForAllAtomics(srcClump, FirstClumpAtomicCB, &atomic);
+		if(atomic){
+			RpClumpRemoveAtomic(srcClump, atomic);
+			RwFrame *af = RpAtomicGetFrame(atomic);
+			if(af && RwFrameGetParent(af))
+				RwFrameRemoveChild(af);
+		}
+		RpClumpDestroy(srcClump);
+		return atomic;
+	}
+#endif
+	return nil;
+}
+
 // SA CVehicle::AddUpgrade (0x6DFA20).
 //
 // Instantiate one model and hang it on the node its kind names. SA keeps a
@@ -3435,24 +3463,7 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	int32 tagSlot = GetUpgradeSlotForModKind(upgradeIndex);
 #endif
 
-	RwObject *object = mi->CreateInstance();
-	RpAtomic *atomic = nil;
-	if(object && RwObjectGetType(object) == rpATOMIC){
-		atomic = (RpAtomic*)object;
-	}
-#ifdef CUSTOM_MODELS
-	else if(object && RwObjectGetType(object) == rpCLUMP){
-		RpClump *srcClump = (RpClump*)object;
-		RpClumpForAllAtomics(srcClump, FirstClumpAtomicCB, &atomic);
-		if(atomic){
-			RpClumpRemoveAtomic(srcClump, atomic);
-			RwFrame *af = RpAtomicGetFrame(atomic);
-			if(af && RwFrameGetParent(af))
-				RwFrameRemoveChild(af);
-		}
-		RpClumpDestroy(srcClump);
-	}
-#endif
+	RpAtomic *atomic = ExtractUpgradeAtomic(mi);
 	if(atomic == nil){
 		REVC_LOG_WARNING("%s: upgrade model %d is not an atomic", GetModelInfo()->GetModelName(), modelIndex);
 		return;
@@ -3460,7 +3471,7 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	mi->AddRef();
 
 	int32 node = upgradeIndex >= 0 ? GetUpgradeParentNode((CVehicleModelInfo*)GetModelInfo(), upgradeIndex) : CAR_NODE_NONE;
-	if(IsAutomobile() && upgradeIndex == VEHICLE_MOD_REPLACEMENT_WHEEL){
+	if(IsAutomobile() && (upgradeIndex == VEHICLE_MOD_REPLACEMENT_WHEEL || tagSlot == VEHICLE_MOD_REPLACEMENT_WHEEL)){
 		// A wheel upgrade is one rim model worn by all four wheels: SA clones
 		// it onto every wheel node the car has, so a car with a damaged or
 		// missing fourth wheel still gets the three that exist.
@@ -3479,10 +3490,9 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 					RpClumpRemoveAtomic(GetClump(), (RpAtomic*)stockObject);
 				}
 			}
-			RwObject *wheelObject = mi->CreateInstance();
-			if(wheelObject == nil || RwObjectGetType(wheelObject) != rpATOMIC)
+			RpAtomic *wheelAtomic = ExtractUpgradeAtomic(mi);
+			if(wheelAtomic == nil)
 				continue;
-			RpAtomic *wheelAtomic = (RpAtomic*)wheelObject;
 			mi->AddRef();
 			RwFrame *wheelChild = RpAtomicGetFrame(wheelAtomic);
 			RpClumpAddAtomic(GetClump(), wheelAtomic);
@@ -3544,6 +3554,54 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	}
 }
 
+// Resolve which m_anUpgrades slot a part model fits on this vehicle and whether
+// the vehicle has the required attachment node.
+bool
+CVehicle::ResolveUpgradeSlot(int32 modelId, int32 &outSlot, bool &outBrCustom)
+{
+	outSlot = -1;
+	outBrCustom = false;
+
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(modelId);
+	if(mi == nil)
+		return false;
+
+	int32 modKind = GetUpgradeModKind(modelId);
+	int32 slot = -1;
+	bool brCustomSlot = false;
+	if(modKind >= 0){
+		slot = GetUpgradeSlotForModKind(modKind);
+	}
+#ifdef CUSTOM_MODELS
+	else{
+		brvehicle::Upgrade brSpec;
+		if(CCustomModels::GetVehicleUpgradeSpec(GetModelIndex(), modelId, brSpec) &&
+		   brSpec.slot >= 0 && brSpec.slot < NUM_VEHICLE_UPGRADES){
+			slot = brSpec.slot;
+			brCustomSlot = true;
+		}
+	}
+#endif
+	if(slot < 0 || slot >= NUM_VEHICLE_UPGRADES)
+		return false;
+
+	// A part the car does not accept (its model has no such node) is refused
+	// rather than hung on the chassis: the shop already hides those slots, but
+	// a script can ask for anything.
+	if(!brCustomSlot && modKind >= 0){
+		CVehicleModelInfo *carModel = (CVehicleModelInfo*)GetModelInfo();
+		int32 node = GetUpgradeParentNode(carModel, modKind);
+		if(carModel && node > CAR_NODE_NONE && node < NUM_CAR_NODES){
+			if(IsAutomobile() && ((CAutomobile*)this)->m_aCarNodes[node] == nil)
+				return false;
+		}
+	}
+
+	outSlot = slot;
+	outBrCustom = brCustomSlot;
+	return true;
+}
+
 // SA CVehicle::AddVehicleUpgrade (0x6E3290).
 //
 // The public entry point: the shop, the garage and the script all call this
@@ -3562,21 +3620,8 @@ CVehicle::AddVehicleUpgrade(int32 modelId)
 	int32 modKind = GetUpgradeModKind(modelId);
 	int32 slot = -1;
 	bool brCustomSlot = false;
-	if(modKind >= 0){
-		slot = GetUpgradeSlotForModKind(modKind);
-	}
-#ifdef CUSTOM_MODELS
-	else{
-		brvehicle::Upgrade brSpec;
-		if(CCustomModels::GetVehicleUpgradeSpec(GetModelIndex(), modelId, brSpec) &&
-		   brSpec.slot >= 0 && brSpec.slot < NUM_VEHICLE_UPGRADES){
-			slot = brSpec.slot;
-			brCustomSlot = true;
-		}
-	}
-#endif
-	if(slot < 0 || slot >= NUM_VEHICLE_UPGRADES){
-		REVC_LOG_WARNING("%s: model %d is not a vehicle upgrade part",
+	if(!ResolveUpgradeSlot(modelId, slot, brCustomSlot)){
+		REVC_LOG_WARNING("%s: model %d is not a compatible vehicle upgrade part",
 			GetModelInfo()->GetModelName(), modelId);
 		return;
 	}
@@ -3586,42 +3631,22 @@ CVehicle::AddVehicleUpgrade(int32 modelId)
 	if(m_anUpgrades[slot] != -1 && m_anUpgrades[slot] != modelId)
 		RemoveVehicleUpgrade(m_anUpgrades[slot]);
 
-	// A part the car does not accept (its model has no such node) is refused
-	// rather than hung on the chassis: the shop already hides those slots, but
-	// a script can ask for anything.
-	if(!brCustomSlot && modKind >= 0){
-		CVehicleModelInfo *carModel = (CVehicleModelInfo*)GetModelInfo();
-		int32 node = GetUpgradeParentNode(carModel, modKind);
-		if(carModel && node > CAR_NODE_NONE && node < NUM_CAR_NODES){
-			if(IsAutomobile() && ((CAutomobile*)this)->m_aCarNodes[node] == nil){
-				REVC_LOG_WARNING("%s: accepts no part for slot %d", carModel->GetModelName(), slot);
-				return;
-			}
-		}
-	}
-
 	m_anUpgrades[slot] = (int16)modelId;
 
-	if(modKind >= 0){
-		switch(modKind){
-		case VEHICLE_MOD_UPGRADE_HYDRAULICS:
-			// SA sets the handling flag and lets the vehicle shake itself; the
-			// geometry is a placeholder inside the body.
-			bHydraulicInst = true;
-			break;
-		case VEHICLE_MOD_UPGRADE_NITRO:
-			bNosInst = true;
-			// SA fills the bottle when the upgrade is bought. 101 is its "full"
-			// marker: the counter counts down and refills to it.
-			if(m_nNitroBoosts == 0)
-				m_nNitroBoosts = 101;
-			break;
-		case VEHICLE_MOD_UPGRADE_STEREO:
-			bUpgradedStereo = true;
-			break;
-		default:
-			break;
-		}
+	if(slot == VEHICLE_MOD_UPGRADE_HYDRAULICS || modKind == VEHICLE_MOD_UPGRADE_HYDRAULICS){
+		// SA sets the handling flag and lets the vehicle shake itself; the
+		// geometry is a placeholder inside the body.
+		bHydraulicInst = true;
+	}
+	if(slot == VEHICLE_MOD_UPGRADE_NITRO || modKind == VEHICLE_MOD_UPGRADE_NITRO){
+		bNosInst = true;
+		// SA fills the bottle when the upgrade is bought. 101 is its "full"
+		// marker: the counter counts down and refills to it.
+		if(m_nNitroBoosts == 0)
+			m_nNitroBoosts = 101;
+	}
+	if(slot == VEHICLE_MOD_UPGRADE_STEREO || modKind == VEHICLE_MOD_UPGRADE_STEREO){
+		bUpgradedStereo = true;
 	}
 
 	AddUpgrade(modelId, brCustomSlot ? slot : modKind);
@@ -3662,7 +3687,7 @@ CVehicle::RemoveVehicleUpgrade(int32 upgradeModelIndex)
 	if(m_anUpgrades[slot] == (int16)upgradeModelIndex || remove.removed)
 		m_anUpgrades[slot] = -1;
 
-	if(modKind == VEHICLE_MOD_REPLACEMENT_WHEEL){
+	if(modKind == VEHICLE_MOD_REPLACEMENT_WHEEL || slot == VEHICLE_MOD_REPLACEMENT_WHEEL){
 		// Put the car's own wheel meshes back before the rims go away,
 		// otherwise the car would be left rolling on nothing.
 		for(int32 w = 0; w < NUM_WHEEL_SLOTS; w++){
@@ -3673,22 +3698,14 @@ CVehicle::RemoveVehicleUpgrade(int32 upgradeModelIndex)
 		}
 	}
 
-	if(modKind >= 0){
-		switch(modKind){
-		case VEHICLE_MOD_UPGRADE_HYDRAULICS:
-			bHydraulicInst = false;
-			break;
-		case VEHICLE_MOD_UPGRADE_NITRO:
-			bNosInst = false;
-			m_nNitroBoosts = 0;
-			break;
-		case VEHICLE_MOD_UPGRADE_STEREO:
-			bUpgradedStereo = false;
-			break;
-		default:
-			break;
-		}
+	if(slot == VEHICLE_MOD_UPGRADE_HYDRAULICS || modKind == VEHICLE_MOD_UPGRADE_HYDRAULICS)
+		bHydraulicInst = false;
+	if(slot == VEHICLE_MOD_UPGRADE_NITRO || modKind == VEHICLE_MOD_UPGRADE_NITRO){
+		bNosInst = false;
+		m_nNitroBoosts = 0;
 	}
+	if(slot == VEHICLE_MOD_UPGRADE_STEREO || modKind == VEHICLE_MOD_UPGRADE_STEREO)
+		bUpgradedStereo = false;
 }
 
 // SA CVehicle::RemoveUpgrade (0x6D3630). Every atomic carrying the slot goes,

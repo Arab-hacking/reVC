@@ -461,6 +461,8 @@ public:
 
 	// SA CVehicle::AddVehicleUpgrade (0x6E3290). Fit a bought part by model id.
 	void AddVehicleUpgrade(int32 modelId);
+	// Resolve the m_anUpgrades slot and compatibility for a part model id.
+	bool ResolveUpgradeSlot(int32 modelId, int32 &outSlot, bool &outBrCustom);
 	// SA CVehicle::RemoveVehicleUpgrade (0x6DF930). Take the part of the same
 	// slot off again.
 	void RemoveVehicleUpgrade(int32 upgradeModelIndex);

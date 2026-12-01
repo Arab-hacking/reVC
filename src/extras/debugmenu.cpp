@@ -282,6 +282,7 @@ static float mouseX, mouseY;
 
 static int menuOn;
 static int menuInitialized;
+static TriggerFunc onOpenCallback;
 static int screenWidth, screenHeight;
 static RwRaster *cursor, *arrow;
 
@@ -767,6 +768,84 @@ findMenu(const char *name)
 	return m;
 }
 
+static Menu*
+findExistingMenu(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return nil;
+	char *tmppath = strdup(name);
+	char *next = tmppath;
+	char *curname;
+	Menu *m = &toplevel;
+	while(*next){
+		curname = next;
+		while(*next){
+			if(*next == '|'){
+				*next++ = '\0';
+				break;
+			}
+			next++;
+		}
+		MenuEntry *e = m->findEntry(curname);
+		if(e == nil || e->type != MENUSUB){
+			free(tmppath);
+			return nil;
+		}
+		m = ((MenuEntry_Sub*)e)->submenu;
+	}
+	free(tmppath);
+	return m;
+}
+
+static bool
+isMenuOrDescendant(const Menu *candidate, const Menu *ancestor)
+{
+	for(const Menu *p = candidate; p != nil; p = p->parent){
+		if(p == ancestor)
+			return true;
+	}
+	return false;
+}
+
+void
+DebugMenuClearMenu(const char *path)
+{
+	Menu *m = findExistingMenu(path);
+	if(m == nil)
+		return;
+
+	if(isMenuOrDescendant(activeMenu, m))
+		activeMenu = m->parent ? m->parent : &toplevel;
+	if(isMenuOrDescendant(deepestMenu, m))
+		deepestMenu = activeMenu;
+	if(isMenuOrDescendant(mouseOverMenu, m)){
+		mouseOverMenu = nil;
+		mouseOverEntry = nil;
+	}else if(mouseOverEntry && mouseOverEntry->menu && isMenuOrDescendant(mouseOverEntry->menu, m)){
+		mouseOverEntry = nil;
+	}
+
+	MenuEntry *e, *next;
+	for(e = m->entries; e; e = next){
+		next = e->next;
+		delete e;
+	}
+	m->entries = nil;
+	m->numEntries = 0;
+	m->numVisible = 0;
+	m->selection = 0;
+	m->scrollStart = 0;
+	m->selectedEntry = nil;
+	m->isScrollingUp = false;
+	m->isScrollingDown = false;
+}
+
+void
+DebugMenuSetOnOpenCallback(TriggerFunc callback)
+{
+	onOpenCallback = callback;
+}
+
 /*
  * ****************
  * debug menu
@@ -967,15 +1046,21 @@ processInput(void)
 	if(KEYJUSTDOWN(rsENTER)){
 		if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUSUB)
 			activeMenu = ((MenuEntry_Sub*)activeMenu->selectedEntry)->submenu;
+		else if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUVAR &&
+		        ((MenuEntry_Var*)activeMenu->selectedEntry)->vartype == MENUVAR_CMD &&
+		        ((MenuEntry_Cmd*)activeMenu->selectedEntry)->triggerFunc)
+			((MenuEntry_Cmd*)activeMenu->selectedEntry)->triggerFunc();
 	}else if(KEYJUSTDOWN(rsBACKSP)){
 		if(activeMenu->parent)
 			activeMenu = activeMenu->parent;
 	}else{
-		if(mouseOverEntry && mouseOverEntry->type == MENUVAR)
-			((MenuEntry_Var*)mouseOverEntry)->processInput(true, mouseOverEntry == activeMenu->selectedEntry);
-		if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUVAR &&
-		   mouseOverEntry != activeMenu->selectedEntry)
-			((MenuEntry_Var*)activeMenu->selectedEntry)->processInput(false, true);
+		MenuEntry *mouseTarget = mouseOverEntry;
+		MenuEntry *selectedTarget = activeMenu->selectedEntry;
+		if(mouseTarget && mouseTarget->type == MENUVAR)
+			((MenuEntry_Var*)mouseTarget)->processInput(true, mouseTarget == selectedTarget);
+		if(mouseOverEntry == mouseTarget && activeMenu->selectedEntry == selectedTarget &&
+		   selectedTarget && selectedTarget->type == MENUVAR && mouseTarget != selectedTarget)
+			((MenuEntry_Var*)selectedTarget)->processInput(false, true);
 	}
 }
 
@@ -1015,8 +1100,12 @@ DebugMenuProcess(void)
 	// We only process some input here
 
 	CPad *pad = CPad::GetPad(0);
-	if(CTRLJUSTDOWN('M'))
+	if(CTRLJUSTDOWN('M')){
+		bool wasOn = menuOn != 0;
 		menuOn = !menuOn;
+		if(!wasOn && menuOn && onOpenCallback)
+			onOpenCallback();
+	}
 	if(!menuOn)
 		return;
 

@@ -149,6 +149,8 @@ MenuEntry *DebugMenuAddCmd(const char *path, const char *name, TriggerFunc trigg
 void DebugMenuEntrySetWrap(MenuEntry *e, bool wrap);
 void DebugMenuEntrySetStrings(MenuEntry *e, const char **strings);
 void DebugMenuEntrySetAddress(MenuEntry *e, void *addr);
+void DebugMenuClearMenu(const char *path);
+void DebugMenuSetOnOpenCallback(TriggerFunc callback);
 void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuProcess(void);

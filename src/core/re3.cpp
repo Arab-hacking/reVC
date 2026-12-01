@@ -52,6 +52,12 @@
 #include "Population.h"
 #include "IniFile.h"
 #include "Zones.h"
+#include "Text.h"
+#include "WeaponInfo.h"
+#include "ModelInfo.h"
+#include "VehicleModelInfo.h"
+#include "VehicleTuningHelpers.h"
+#include "WeaponCatalogHelpers.h"
 #ifdef CUSTOM_MODELS
 #include "CustomModels.h"
 #endif
@@ -983,6 +989,660 @@ switchWeather(void)
 	CWeather::StreamAfterRainTimer = 0;
 }
 
+static uint8 s_tuningCol1 = 0;
+static uint8 s_tuningCol2 = 0;
+static uint8 s_tuningCol3 = 0;
+static uint8 s_tuningCol4 = 0;
+static int32 s_tuningPaintjob = -1;
+
+static int32 s_slotSelectedOption[NUM_VEHICLE_UPGRADES];
+static int32 s_slotMappedSlot[NUM_VEHICLE_UPGRADES];
+static std::vector<int32> s_slotPartIds[NUM_VEHICLE_UPGRADES];
+static std::vector<std::string> s_slotOptionNames[NUM_VEHICLE_UPGRADES];
+static std::vector<const char *> s_slotOptionPtrs[NUM_VEHICLE_UPGRADES];
+
+static int32 s_wheelSelectedOption[NUM_WHEELS];
+static std::vector<int32> s_wheelPartIds[NUM_WHEELS];
+static std::vector<std::string> s_wheelOptionNames[NUM_WHEELS];
+static std::vector<const char *> s_wheelOptionPtrs[NUM_WHEELS];
+
+static std::vector<eWeaponType> s_weaponCatalogTypes;
+static std::vector<std::string> s_weaponCatalogNames;
+static std::vector<const char *> s_weaponCatalogPtrs;
+static int32 s_selectedWeaponIndex = 0;
+static int32 s_selectedWeaponAmmo = 500;
+
+static void RefreshVehicleTuningCatalog(void);
+
+static void
+SetTuningHelpMessage(const char *ascii)
+{
+	if(ascii == nil || ascii[0] == '\0')
+		return;
+	AsciiToUnicode(ascii, gUString);
+	CHud::SetHelpMessage(gUString, true);
+}
+
+static bool
+PreloadVehicleUpgradeModel(int32 partId)
+{
+	if(partId < 0 || partId >= MODELINFOSIZE || CModelInfo::GetModelInfo(partId) == nil)
+		return false;
+	if(CStreaming::HasVehicleUpgradeLoaded(partId))
+		return true;
+
+	int16 linkedId = CVehicleModelInfo::ms_linkedUpgrades.FindOtherUpgrade((int16)partId);
+	{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		CCustomModels::ScopedBlockingLoad blockingScope;
+		CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+		CStreaming::RequestVehicleUpgrade(partId, STREAMFLAGS_DEPENDENCY);
+		CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		CCustomModels::UpgradeModelTexturesImmediate(partId);
+		if(linkedId >= 0)
+			CCustomModels::UpgradeModelTexturesImmediate(linkedId);
+#endif
+	}
+	return CStreaming::HasVehicleUpgradeLoaded(partId);
+}
+
+static bool
+InstallVehiclePartWithStreaming(CVehicle *veh, int32 partId)
+{
+	if(veh == nil || !veh->IsAutomobile())
+		return false;
+	if(!PreloadVehicleUpgradeModel(partId))
+		return false;
+	veh->AddVehicleUpgrade(partId);
+	return true;
+}
+
+#ifdef CUSTOM_MODELS
+static int32
+ResolveBrPartModelId(int32 brModel)
+{
+	int32 mapped = CCustomModels::ResolveSourceModelId(brModel);
+	if(mapped >= 0 && mapped < MODELINFOSIZE && CModelInfo::GetModelInfo(mapped) != nil)
+		return mapped;
+	if(brModel >= 0 && brModel < MODELINFOSIZE && CModelInfo::GetModelInfo(brModel) != nil)
+		return brModel;
+	return -1;
+}
+#endif
+
+static int32
+FindUpgradeModelForVehicle(CVehicle *veh, int32 targetModKind, const char *const *fallbackNames, int32 numFallbackNames)
+{
+	if(veh == nil)
+		return -1;
+	CVehicleModelInfo *vmi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(veh->GetModelIndex());
+	if(vmi){
+		for(int32 i = 0; i < NUM_MODEL_UPGRADES; i++){
+			int16 id = vmi->m_anUpgrades[i];
+			if(id < 0 || id >= MODELINFOSIZE)
+				continue;
+			CBaseModelInfo *pmi = CModelInfo::GetModelInfo(id);
+			if(pmi && pmi->m_nVehicleMod == targetModKind)
+				return id;
+		}
+	}
+#ifdef CUSTOM_MODELS
+	std::vector<brvehicle::Upgrade> brUpgrades;
+	CCustomModels::GetVehicleUpgrades(veh->GetModelIndex(), brUpgrades);
+	for(size_t i = 0; i < brUpgrades.size(); i++){
+		if(brUpgrades[i].slot == targetModKind){
+			int32 partId = ResolveBrPartModelId(brUpgrades[i].model);
+			if(partId >= 0)
+				return partId;
+		}
+	}
+#endif
+	for(int32 i = 0; i < numFallbackNames; i++){
+		int partId = -1;
+		CBaseModelInfo *pmi = CModelInfo::GetModelInfo(fallbackNames[i], &partId);
+		if(pmi && partId >= 0)
+			return partId;
+	}
+	return -1;
+}
+
+static void
+SyncTuningColoursAndPaintjob(CVehicle *veh)
+{
+	if(veh == nil){
+		s_tuningCol1 = 0;
+		s_tuningCol2 = 0;
+		s_tuningCol3 = 0;
+		s_tuningCol4 = 0;
+		s_tuningPaintjob = -1;
+		return;
+	}
+	veh->GetColours(s_tuningCol1, s_tuningCol2, s_tuningCol3, s_tuningCol4);
+	s_tuningPaintjob = veh->GetPaintjob();
+}
+
+static void
+OnTuningColourChanged(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil)
+		return;
+	veh->SetColours(s_tuningCol1, s_tuningCol2, s_tuningCol3, s_tuningCol4);
+}
+
+static void
+OnTuningPaintjobChanged(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil)
+		return;
+	CVehicleModelInfo *vmi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(veh->GetModelIndex());
+	if(vmi == nil)
+		return;
+	int32 numRemaps = vmi->GetNumRemaps();
+	if(numRemaps <= 0){
+		s_tuningPaintjob = -1;
+		veh->SetPaintjob(-1);
+		return;
+	}
+	if(s_tuningPaintjob >= numRemaps)
+		s_tuningPaintjob = numRemaps - 1;
+	if(s_tuningPaintjob < -1)
+		s_tuningPaintjob = -1;
+
+	if(s_tuningPaintjob >= 0){
+		int32 txdSlot = vmi->m_anRemapTxds[s_tuningPaintjob];
+		if(txdSlot >= 0){
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+			CCustomModels::ScopedBlockingLoad blockingScope;
+			CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+			CStreaming::RequestTxd(txdSlot, STREAMFLAGS_KEEP_IN_MEMORY);
+			CStreaming::LoadAllRequestedModels(false);
+		}
+	}
+	veh->SetPaintjob(s_tuningPaintjob);
+	veh->ApplyRemapTexture();
+}
+
+static void
+ApplyVehicleNitro(CVehicle *veh, bool enable, int8 boosts)
+{
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	CAutomobile *car = (CAutomobile*)veh;
+	static const char *const kNitroNames[] = { "nto_b_s", "nto_b_l", "nto_b_tw" };
+	if(enable){
+		int32 nitroModel = FindUpgradeModelForVehicle(veh, VEHICLE_MOD_UPGRADE_NITRO, kNitroNames, 3);
+		if(nitroModel >= 0)
+			InstallVehiclePartWithStreaming(veh, nitroModel);
+		car->NitrousControl(boosts);
+		SetTuningHelpMessage("Nitro installed (Fire: LCtrl / LMB / Num0)");
+	}else{
+		if(veh->m_anUpgrades[VEHICLE_MOD_UPGRADE_NITRO] >= 0)
+			veh->RemoveVehicleUpgrade(veh->m_anUpgrades[VEHICLE_MOD_UPGRADE_NITRO]);
+		car->NitrousControl(-1);
+		SetTuningHelpMessage("Nitro removed");
+	}
+}
+
+static void
+ApplyVehicleHydraulics(CVehicle *veh, bool enable)
+{
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	static const char *const kHydNames[] = { "hydralics" };
+	if(enable){
+		int32 hydModel = FindUpgradeModelForVehicle(veh, VEHICLE_MOD_UPGRADE_HYDRAULICS, kHydNames, 1);
+		if(hydModel >= 0)
+			InstallVehiclePartWithStreaming(veh, hydModel);
+		veh->SetHydraulicsInstalled(true);
+		SetTuningHelpMessage("Hydraulics installed (Hop: Shift | Tilt: I/J/K/L or Num4/5/6/9)");
+	}else{
+		if(veh->m_anUpgrades[VEHICLE_MOD_UPGRADE_HYDRAULICS] >= 0)
+			veh->RemoveVehicleUpgrade(veh->m_anUpgrades[VEHICLE_MOD_UPGRADE_HYDRAULICS]);
+		veh->SetHydraulicsInstalled(false);
+		SetTuningHelpMessage("Hydraulics removed");
+	}
+}
+
+static void
+ToggleNitroInfCmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	ApplyVehicleNitro(veh, !veh->HasNitro(), 101);
+	RefreshVehicleTuningCatalog();
+}
+
+static void
+InstallNitro10Cmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	ApplyVehicleNitro(veh, true, 10);
+	RefreshVehicleTuningCatalog();
+}
+
+static void
+TriggerNitroNowCmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	if(!veh->HasNitro() || veh->GetNitroBoosts() == 0)
+		ApplyVehicleNitro(veh, true, 101);
+	((CAutomobile*)veh)->SetNitroActive(true);
+	SetTuningHelpMessage("Nitro triggered");
+}
+
+static void
+ToggleHydraulicsCmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+	ApplyVehicleHydraulics(veh, !veh->AreHydraulicsInstalled());
+	RefreshVehicleTuningCatalog();
+}
+
+static void
+ApplySlotSelection(int index)
+{
+	if(index < 0 || index >= NUM_VEHICLE_UPGRADES)
+		return;
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile())
+		return;
+	int32 slot = s_slotMappedSlot[index];
+	if(slot < 0 || slot >= NUM_VEHICLE_UPGRADES)
+		return;
+
+	int32 sel = s_slotSelectedOption[index];
+	if(sel <= 0){
+		if(veh->m_anUpgrades[slot] >= 0)
+			veh->RemoveVehicleUpgrade(veh->m_anUpgrades[slot]);
+		if(slot == VEHICLE_MOD_UPGRADE_HYDRAULICS)
+			veh->SetHydraulicsInstalled(false);
+		else if(slot == VEHICLE_MOD_UPGRADE_NITRO)
+			((CAutomobile*)veh)->NitrousControl(-1);
+		return;
+	}
+
+	if(sel - 1 >= (int32)s_slotPartIds[index].size())
+		return;
+	int32 partId = s_slotPartIds[index][sel - 1];
+	if(!InstallVehiclePartWithStreaming(veh, partId)){
+		SetTuningHelpMessage("Upgrade model is not available in archives");
+		int32 current = veh->m_anUpgrades[slot];
+		s_slotSelectedOption[index] = 0;
+		for(size_t k = 0; k < s_slotPartIds[index].size(); k++){
+			if(s_slotPartIds[index][k] == current){
+				s_slotSelectedOption[index] = (int32)k + 1;
+				break;
+			}
+		}
+	}
+}
+
+template<int Index>
+static void OnTuningSlotChanged(void)
+{
+	ApplySlotSelection(Index);
+}
+
+typedef void (*TuningSlotCallbackFn)(void);
+static const TuningSlotCallbackFn kTuningSlotCallbacks[NUM_VEHICLE_UPGRADES] = {
+	OnTuningSlotChanged<0>,  OnTuningSlotChanged<1>,  OnTuningSlotChanged<2>,
+	OnTuningSlotChanged<3>,  OnTuningSlotChanged<4>,  OnTuningSlotChanged<5>,
+	OnTuningSlotChanged<6>,  OnTuningSlotChanged<7>,  OnTuningSlotChanged<8>,
+	OnTuningSlotChanged<9>,  OnTuningSlotChanged<10>, OnTuningSlotChanged<11>,
+	OnTuningSlotChanged<12>, OnTuningSlotChanged<13>, OnTuningSlotChanged<14>,
+	OnTuningSlotChanged<15>, OnTuningSlotChanged<16>, OnTuningSlotChanged<17>
+};
+
+static void
+ApplyWheelSelection(int setIdx)
+{
+	if(setIdx < 0 || setIdx >= NUM_WHEELS)
+		return;
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile())
+		return;
+
+	int32 sel = s_wheelSelectedOption[setIdx];
+	if(sel <= 0){
+		if(veh->m_anUpgrades[VEHICLE_MOD_REPLACEMENT_WHEEL] >= 0)
+			veh->RemoveVehicleUpgrade(veh->m_anUpgrades[VEHICLE_MOD_REPLACEMENT_WHEEL]);
+		return;
+	}
+
+	if(sel - 1 >= (int32)s_wheelPartIds[setIdx].size())
+		return;
+	int32 wheelId = s_wheelPartIds[setIdx][sel - 1];
+	if(InstallVehiclePartWithStreaming(veh, wheelId)){
+		for(int s = 0; s < NUM_WHEELS; s++){
+			if(s != setIdx)
+				s_wheelSelectedOption[s] = 0;
+		}
+	}else{
+		SetTuningHelpMessage("Wheel model is not available in archives");
+		s_wheelSelectedOption[setIdx] = 0;
+	}
+}
+
+template<int SetIdx>
+static void OnWheelOptionChanged(void)
+{
+	ApplyWheelSelection(SetIdx);
+}
+
+static const TuningSlotCallbackFn kWheelCallbacks[NUM_WHEELS] = {
+	OnWheelOptionChanged<0>, OnWheelOptionChanged<1>,
+	OnWheelOptionChanged<2>, OnWheelOptionChanged<3>
+};
+
+static std::vector<VehicleTuningSlotCatalog>
+CollectCurrentVehicleCatalog(CVehicle *veh)
+{
+	std::vector<VehicleTuningSlotCatalog> empty;
+	if(veh == nil || !veh->IsAutomobile())
+		return empty;
+
+	CVehicleModelInfo *vmi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(veh->GetModelIndex());
+	if(vmi == nil)
+		return empty;
+
+	std::vector<int32> extraParts;
+#ifdef CUSTOM_MODELS
+	std::vector<brvehicle::Upgrade> brUpgrades;
+	CCustomModels::GetVehicleUpgrades(veh->GetModelIndex(), brUpgrades);
+	for(size_t i = 0; i < brUpgrades.size(); i++){
+		int32 partId = ResolveBrPartModelId(brUpgrades[i].model);
+		if(partId >= 0)
+			extraParts.push_back(partId);
+	}
+#endif
+
+	return BuildVehicleTuningCatalog(
+		vmi->m_anUpgrades, NUM_MODEL_UPGRADES,
+		extraParts, veh->m_anUpgrades, NUM_VEHICLE_UPGRADES,
+		[veh](int32 partId, int32 &outSlot, std::string &outName) -> bool {
+			bool brCustom = false;
+			if(!veh->ResolveUpgradeSlot(partId, outSlot, brCustom))
+				return false;
+			CBaseModelInfo *pmi = CModelInfo::GetModelInfo(partId);
+			if(pmi == nil)
+				return false;
+			char buf[64];
+			const char *mname = pmi->GetModelName();
+			snprintf(buf, sizeof(buf), "%s", (mname && mname[0]) ? mname : "part");
+			outName = buf;
+			return true;
+		});
+}
+
+static void
+RefreshVehicleTuningCatalog(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	SyncTuningColoursAndPaintjob(veh);
+
+	DebugMenuClearMenu("Vehicle Tuning|Compatible Parts");
+	DebugMenuClearMenu("Vehicle Tuning|Wheels");
+
+	if(veh == nil){
+		DebugMenuAddCmd("Vehicle Tuning|Compatible Parts", "Enter a car first", nil);
+		DebugMenuAddCmd("Vehicle Tuning|Wheels", "Enter a car first", nil);
+		return;
+	}
+	if(!veh->IsAutomobile()){
+		DebugMenuAddCmd("Vehicle Tuning|Compatible Parts", "Parts only apply to cars", nil);
+		DebugMenuAddCmd("Vehicle Tuning|Wheels", "Wheels only apply to cars", nil);
+		return;
+	}
+
+	std::vector<VehicleTuningSlotCatalog> catalog = CollectCurrentVehicleCatalog(veh);
+	int32 count = (int32)catalog.size();
+	if(count > NUM_VEHICLE_UPGRADES)
+		count = NUM_VEHICLE_UPGRADES;
+
+	if(count == 0){
+		DebugMenuAddCmd("Vehicle Tuning|Compatible Parts", "No model parts (use Nitro/Hydraulics/Colors)", nil);
+	}else{
+		for(int32 i = 0; i < count; i++){
+			const VehicleTuningSlotCatalog &grp = catalog[(size_t)i];
+			s_slotMappedSlot[i] = grp.slot;
+			s_slotSelectedOption[i] = grp.selectedOption;
+			s_slotPartIds[i].clear();
+			s_slotOptionNames[i].clear();
+			s_slotOptionPtrs[i].clear();
+
+			s_slotOptionNames[i].push_back("Stock");
+			for(size_t k = 0; k < grp.parts.size(); k++){
+				s_slotPartIds[i].push_back(grp.parts[k].modelId);
+				s_slotOptionNames[i].push_back(grp.parts[k].label);
+			}
+			for(size_t k = 0; k < s_slotOptionNames[i].size(); k++)
+				s_slotOptionPtrs[i].push_back(s_slotOptionNames[i][k].c_str());
+
+			DebugMenuEntry *e = DebugMenuAddVar("Vehicle Tuning|Compatible Parts",
+				grp.slotName.c_str(), &s_slotSelectedOption[i],
+				kTuningSlotCallbacks[i], 1, 0, (int32)s_slotPartIds[i].size(),
+				s_slotOptionPtrs[i].data());
+			DebugMenuEntrySetWrap(e, true);
+		}
+	}
+
+	static const char *const kWheelSetNames[NUM_WHEELS] = {
+		"Offroad Wheels", "Tuning Wheels", "Sport Wheels", "Classic Wheels"
+	};
+	int32 installedWheelId = veh->m_anUpgrades[VEHICLE_MOD_REPLACEMENT_WHEEL];
+	bool anyWheels = false;
+	for(int setIdx = 0; setIdx < NUM_WHEELS; setIdx++){
+		s_wheelSelectedOption[setIdx] = 0;
+		s_wheelPartIds[setIdx].clear();
+		s_wheelOptionNames[setIdx].clear();
+		s_wheelOptionPtrs[setIdx].clear();
+
+		int32 numWheels = CVehicleModelInfo::GetNumWheelUpgrades(setIdx);
+		if(numWheels <= 0)
+			continue;
+
+		s_wheelOptionNames[setIdx].push_back("Stock");
+		for(int32 w = 0; w < numWheels; w++){
+			int32 wid = CVehicleModelInfo::GetWheelUpgrade(setIdx, w);
+			CBaseModelInfo *wmi = (wid >= 0 && wid < MODELINFOSIZE) ? CModelInfo::GetModelInfo(wid) : nil;
+			if(wmi == nil)
+				continue;
+			s_wheelPartIds[setIdx].push_back(wid);
+			const char *wname = wmi->GetModelName();
+			s_wheelOptionNames[setIdx].push_back((wname && wname[0]) ? wname : "wheel");
+			if(wid == installedWheelId)
+				s_wheelSelectedOption[setIdx] = (int32)s_wheelPartIds[setIdx].size();
+		}
+		if(s_wheelPartIds[setIdx].empty())
+			continue;
+
+		anyWheels = true;
+		for(size_t k = 0; k < s_wheelOptionNames[setIdx].size(); k++)
+			s_wheelOptionPtrs[setIdx].push_back(s_wheelOptionNames[setIdx][k].c_str());
+
+		DebugMenuEntry *e = DebugMenuAddVar("Vehicle Tuning|Wheels",
+			kWheelSetNames[setIdx], &s_wheelSelectedOption[setIdx],
+			kWheelCallbacks[setIdx], 1, 0, (int32)s_wheelPartIds[setIdx].size(),
+			s_wheelOptionPtrs[setIdx].data());
+		DebugMenuEntrySetWrap(e, true);
+	}
+	if(!anyWheels)
+		DebugMenuAddCmd("Vehicle Tuning|Wheels", "No wheel upgrades loaded", nil);
+}
+
+static void
+InstallAllCompatibleTuningCmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil || !veh->IsAutomobile()){
+		SetTuningHelpMessage("Enter a car first");
+		return;
+	}
+
+	std::vector<VehicleTuningSlotCatalog> catalog = CollectCurrentVehicleCatalog(veh);
+	std::vector<int32> parts = CollectFirstPartPerSlotForInstallAll(catalog);
+	int32 fittedCount = 0;
+	for(size_t i = 0; i < parts.size(); i++){
+		if(InstallVehiclePartWithStreaming(veh, parts[i]))
+			fittedCount++;
+	}
+
+	// Ensure nitro and hydraulics are enabled even for cars without 3D part entries.
+	ApplyVehicleHydraulics(veh, true);
+	ApplyVehicleNitro(veh, true, 101);
+	RefreshVehicleTuningCatalog();
+
+	char msg[128];
+	snprintf(msg, sizeof(msg), "Full tuning applied (%d parts + Nitro + Hydraulics)", fittedCount);
+	SetTuningHelpMessage(msg);
+}
+
+static void
+RemoveAllTuningCmd(void)
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh == nil)
+		return;
+	veh->RemoveAllUpgrades();
+	veh->SetHydraulicsInstalled(false);
+	if(veh->IsAutomobile())
+		((CAutomobile*)veh)->NitrousControl(-1);
+	RefreshVehicleTuningCatalog();
+	SetTuningHelpMessage("All tuning removed");
+}
+
+static void
+GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
+{
+	CPlayerPed *ped = FindPlayerPed();
+	if(ped == nil || !IsSelectablePlayerWeapon(wt))
+		return;
+	CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(wt);
+	if(wi == nil)
+		return;
+
+	std::vector<int32> modelIds;
+	CollectWeaponModelsToPreload(wi->m_nModelId, wi->m_nModel2Id, wt, MI_BOMB, modelIds);
+
+	std::vector<uint8> prevFlags(modelIds.size(), 0);
+	std::vector<bool> requested(modelIds.size(), false);
+	{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		CCustomModels::ScopedBlockingLoad blockingScope;
+		CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+		for(size_t i = 0; i < modelIds.size(); i++){
+			int32 id = modelIds[i];
+			if(id < 0 || id >= MODELINFOSIZE || CModelInfo::GetModelInfo(id) == nil)
+				continue;
+			prevFlags[i] = CStreaming::ms_aInfoForModel[id].m_flags;
+			CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);
+			requested[i] = true;
+		}
+		CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		for(size_t i = 0; i < modelIds.size(); i++){
+			if(requested[i])
+				CCustomModels::UpgradeModelTexturesImmediate(modelIds[i]);
+		}
+#endif
+	}
+
+	int32 finalAmmo = ResolveRequestedWeaponAmmo(wi->m_nWeaponSlot, requestedAmmo);
+	ped->GiveWeapon(wt, (uint32)finalAmmo, true);
+
+	for(size_t i = 0; i < modelIds.size(); i++){
+		if(requested[i] && !(prevFlags[i] & STREAMFLAGS_DONT_REMOVE))
+			CStreaming::SetModelIsDeletable(modelIds[i]);
+	}
+
+	if(ShouldEquipWeaponNow(wi->m_nWeaponSlot, ped->InVehicle()))
+		ped->SetCurrentWeapon(wt);
+
+	if(showHud){
+		char msg[96];
+		snprintf(msg, sizeof(msg), "Weapon given: %s (%d)", CWeaponInfo::GetWeaponName(wt), finalAmmo);
+		SetTuningHelpMessage(msg);
+	}
+}
+
+static void
+GiveSelectedWeaponCmd(void)
+{
+	if(s_selectedWeaponIndex < 0 || s_selectedWeaponIndex >= (int32)s_weaponCatalogTypes.size())
+		return;
+	GivePlayerWeaponWithStreaming(s_weaponCatalogTypes[(size_t)s_selectedWeaponIndex], s_selectedWeaponAmmo, true);
+}
+
+static void
+GiveBestArsenalCmd(void)
+{
+	std::vector<eWeaponType> arsenal = GetBestArsenalPerSlot();
+	for(size_t i = 0; i < arsenal.size(); i++)
+		GivePlayerWeaponWithStreaming(arsenal[i], s_selectedWeaponAmmo, false);
+	SetTuningHelpMessage("Full arsenal equipped");
+}
+
+static void
+ClearAllWeaponsCmd(void)
+{
+	CPlayerPed *ped = FindPlayerPed();
+	if(ped){
+		ped->ClearWeapons();
+		SetTuningHelpMessage("All weapons cleared");
+	}
+}
+
+template<int Idx>
+static void OnQuickGiveWeapon(void)
+{
+	if(Idx >= 0 && Idx < (int)s_weaponCatalogTypes.size())
+		GivePlayerWeaponWithStreaming(s_weaponCatalogTypes[(size_t)Idx], s_selectedWeaponAmmo, true);
+}
+
+static const TriggerFunc kQuickGiveWeaponCallbacks[WEAPONTYPE_TOTALWEAPONS] = {
+	OnQuickGiveWeapon<0>,  OnQuickGiveWeapon<1>,  OnQuickGiveWeapon<2>,  OnQuickGiveWeapon<3>,
+	OnQuickGiveWeapon<4>,  OnQuickGiveWeapon<5>,  OnQuickGiveWeapon<6>,  OnQuickGiveWeapon<7>,
+	OnQuickGiveWeapon<8>,  OnQuickGiveWeapon<9>,  OnQuickGiveWeapon<10>, OnQuickGiveWeapon<11>,
+	OnQuickGiveWeapon<12>, OnQuickGiveWeapon<13>, OnQuickGiveWeapon<14>, OnQuickGiveWeapon<15>,
+	OnQuickGiveWeapon<16>, OnQuickGiveWeapon<17>, OnQuickGiveWeapon<18>, OnQuickGiveWeapon<19>,
+	OnQuickGiveWeapon<20>, OnQuickGiveWeapon<21>, OnQuickGiveWeapon<22>, OnQuickGiveWeapon<23>,
+	OnQuickGiveWeapon<24>, OnQuickGiveWeapon<25>, OnQuickGiveWeapon<26>, OnQuickGiveWeapon<27>,
+	OnQuickGiveWeapon<28>, OnQuickGiveWeapon<29>, OnQuickGiveWeapon<30>, OnQuickGiveWeapon<31>,
+	OnQuickGiveWeapon<32>, OnQuickGiveWeapon<33>, OnQuickGiveWeapon<34>, OnQuickGiveWeapon<35>,
+	OnQuickGiveWeapon<36>
+};
+
+static void
+OnDebugMenuOpened(void)
+{
+	RefreshVehicleTuningCatalog();
+}
+
 void
 DebugMenuPopulate(void)
 {
@@ -1221,6 +1881,52 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVar("Cam", "Cam Mode", &DebugCamMode, nil, 1, 0, CCam::MODE_EDITOR, nil);
 		DebugMenuAddCmd("Cam", "Normal", []() { DebugCamMode = 0; });
 		DebugMenuAddCmd("Cam", "Reset Statics", ResetCamStatics);
+
+		// Vehicle Tuning (Nitro, Hydraulics, Colors, Paintjobs, Wheels, Compatible Parts)
+		DebugMenuAddCmd("Vehicle Tuning", "Nitro: Install / Remove (Inf)", ToggleNitroInfCmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Nitro: Install (x10 Boosts)", InstallNitro10Cmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Nitro: Trigger Boost Now", TriggerNitroNowCmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Hydraulics: Install / Remove", ToggleHydraulicsCmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Install All Compatible Tuning", InstallAllCompatibleTuningCmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Remove All Tuning", RemoveAllTuningCmd);
+		DebugMenuAddCmd("Vehicle Tuning", "Repair Vehicle", FixCar);
+		DebugMenuAddVar("Vehicle Tuning", "Colour 1", &s_tuningCol1, OnTuningColourChanged, 1, 0, 255, nil);
+		DebugMenuAddVar("Vehicle Tuning", "Colour 2", &s_tuningCol2, OnTuningColourChanged, 1, 0, 255, nil);
+		DebugMenuAddVar("Vehicle Tuning", "Colour 3", &s_tuningCol3, OnTuningColourChanged, 1, 0, 255, nil);
+		DebugMenuAddVar("Vehicle Tuning", "Colour 4", &s_tuningCol4, OnTuningColourChanged, 1, 0, 255, nil);
+		e = DebugMenuAddVar("Vehicle Tuning", "Paintjob (-1 = Stock)", &s_tuningPaintjob, OnTuningPaintjobChanged, 1, -1, 3, nil);
+		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddCmd("Vehicle Tuning", "Refresh Catalog for Current Car", RefreshVehicleTuningCatalog);
+
+		// Weapons (individual weapon picker + quick sets 1/2/3)
+		s_weaponCatalogTypes = GetSelectablePlayerWeaponTypes();
+		s_weaponCatalogNames.clear();
+		s_weaponCatalogPtrs.clear();
+		for(size_t i = 0; i < s_weaponCatalogTypes.size(); i++)
+			s_weaponCatalogNames.push_back(CWeaponInfo::GetWeaponName(s_weaponCatalogTypes[i]));
+		for(size_t i = 0; i < s_weaponCatalogNames.size(); i++)
+			s_weaponCatalogPtrs.push_back(s_weaponCatalogNames[i].c_str());
+
+		if(!s_weaponCatalogPtrs.empty()){
+			e = DebugMenuAddVar("Weapons", "Selected Weapon", &s_selectedWeaponIndex, nil,
+				1, 0, (int32)s_weaponCatalogPtrs.size() - 1, s_weaponCatalogPtrs.data());
+			DebugMenuEntrySetWrap(e, true);
+		}
+		DebugMenuAddVar("Weapons", "Ammo", &s_selectedWeaponAmmo, nil, 50, 1, 9999, nil);
+		DebugMenuAddCmd("Weapons", "Give & Equip Selected", GiveSelectedWeaponCmd);
+		DebugMenuAddCmd("Weapons", "Weapon Set 1 (Thug)", WeaponCheat1);
+		DebugMenuAddCmd("Weapons", "Weapon Set 2 (Pro)", WeaponCheat2);
+		DebugMenuAddCmd("Weapons", "Weapon Set 3 (Nutter)", WeaponCheat3);
+		DebugMenuAddCmd("Weapons", "Give All (Best per Slot)", GiveBestArsenalCmd);
+		DebugMenuAddCmd("Weapons", "Clear All Weapons", ClearAllWeaponsCmd);
+
+		for(size_t i = 0; i < s_weaponCatalogTypes.size() && i < WEAPONTYPE_TOTALWEAPONS; i++){
+			DebugMenuAddCmd("Weapons|Quick Give Single Weapon",
+				s_weaponCatalogNames[i].c_str(), kQuickGiveWeaponCallbacks[i]);
+		}
+
+		DebugMenuSetOnOpenCallback(OnDebugMenuOpened);
+		RefreshVehicleTuningCatalog();
 
 		CTweakVars::AddDBG("Debug");
 	}

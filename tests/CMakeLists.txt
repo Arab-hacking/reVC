@@ -584,6 +584,37 @@ if(TARGET custom_archive_integration_tests)
     set_target_properties(weapon_data_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME weapon_data_tests COMMAND weapon_data_tests)
 
+    add_executable(vehicle_tuning_and_weapons_tests
+        VehicleTuningAndWeaponsTests.cpp
+        ../src/vehicles/cTransmission.cpp
+        ../src/weapons/WeaponInfo.cpp
+        ../src/modelinfo/WeaponModelInfo.cpp
+        ../src/animation/AnimManager.cpp
+        ../src/animation/AnimAssocDefinitions.cpp
+        ../src/core/KeyGen.cpp)
+    target_include_directories(vehicle_tuning_and_weapons_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(vehicle_tuning_and_weapons_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(vehicle_tuning_and_weapons_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(vehicle_tuning_and_weapons_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(vehicle_tuning_and_weapons_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME vehicle_tuning_and_weapons_tests COMMAND vehicle_tuning_and_weapons_tests)
+
+    add_executable(debug_menu_dynamic_tests
+        DebugMenuDynamicTests.cpp
+        ../src/extras/debugmenu.cpp)
+    target_include_directories(debug_menu_dynamic_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(debug_menu_dynamic_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL DEBUG)
+    target_compile_options(debug_menu_dynamic_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(debug_menu_dynamic_tests PRIVATE -Wl,--gc-sections)
+    set_target_properties(debug_menu_dynamic_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME debug_menu_dynamic_tests COMMAND debug_menu_dynamic_tests)
+
     foreach(compat_target ped_subsystem_compat_tests android_ped_subsystem_compat_tests)
         add_executable(${compat_target}
             PedSubsystemCompatTests.cpp
