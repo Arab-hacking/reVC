@@ -615,6 +615,20 @@ if(TARGET custom_archive_integration_tests)
     set_target_properties(debug_menu_dynamic_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME debug_menu_dynamic_tests COMMAND debug_menu_dynamic_tests)
 
+    add_executable(upgrade_frame_hierarchy_tests
+        UpgradeFrameHierarchyTests.cpp
+        ../src/fakerw/fake.cpp)
+    target_include_directories(upgrade_frame_hierarchy_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(upgrade_frame_hierarchy_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(upgrade_frame_hierarchy_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(upgrade_frame_hierarchy_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(upgrade_frame_hierarchy_tests PRIVATE librw::librw)
+    set_target_properties(upgrade_frame_hierarchy_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME upgrade_frame_hierarchy_tests COMMAND upgrade_frame_hierarchy_tests)
+
     foreach(compat_target ped_subsystem_compat_tests android_ped_subsystem_compat_tests)
         add_executable(${compat_target}
             PedSubsystemCompatTests.cpp

@@ -282,6 +282,12 @@ CVehicle::~CVehicle()
 	for(int32 i = 0; i < NUM_VEHICLE_UPGRADES; i++)
 		m_anUpgrades[i] = -1;
 
+	bUsingSpecialColModel = false;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		if(CWorld::Players[i].m_pVehicleEx == this)
+			CWorld::Players[i].m_pVehicleEx = nil;
+	}
+
 	m_nAlarmState = 0;
 	if (m_audioEntityId >= 0){
 		DMAudio.DestroyEntity(m_audioEntityId);
@@ -3440,6 +3446,9 @@ ExtractUpgradeAtomic(CBaseModelInfo *mi)
 void
 CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 {
+	if(GetClump() == nil)
+		return;
+
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(modelIndex);
 	if(mi == nil){
 		REVC_LOG_WARNING("%s: upgrade model %d does not exist", GetModelInfo()->GetModelName(), modelIndex);
@@ -3497,7 +3506,8 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 			RwFrame *wheelChild = RpAtomicGetFrame(wheelAtomic);
 			RpClumpAddAtomic(GetClump(), wheelAtomic);
 			if(wheelChild){
-				RwFrameRemoveChild(wheelChild);
+				if(RwFrameGetParent(wheelChild))
+					RwFrameRemoveChild(wheelChild);
 				RwFrameAddChild(wheelFrame, wheelChild);
 				RwFrameUpdateObjects(wheelChild);
 			}
@@ -3507,7 +3517,11 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 			// callback that applies the model's wheel scale and spin.
 			CVisibilityPlugins::SetAtomicRenderCallback(wheelAtomic, CVisibilityPlugins::RenderSAWheelAtomicCB);
 		}
+		RwFrame *unusedFrame = RpAtomicGetFrame(atomic);
+		RpAtomicSetFrame(atomic, nil);
 		RpAtomicDestroy(atomic);
+		if(unusedFrame)
+			RwFrameDestroy(unusedFrame);
 		mi->RemoveRef();
 		return;
 	}
@@ -3529,8 +3543,9 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	// node, so moving the node moves the part.
 	RwFrame *frame = RpAtomicGetFrame(atomic);
 	RpClumpAddAtomic(GetClump(), atomic);
-	if(frame){
-		RwFrameRemoveChild(frame);
+	if(frame && parentFrame){
+		if(RwFrameGetParent(frame))
+			RwFrameRemoveChild(frame);
 		RwFrameAddChild(parentFrame, frame);
 		RwFrameUpdateObjects(frame);
 	}
@@ -3545,7 +3560,9 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	// A part is drawn like a high-detail component; alpha materials need the
 	// sorted path so the windows of a fitted part blend with the car's own.
 	bool hasAlpha = false;
-	RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), CVehicleModelInfo::HasAlphaMaterialCB, &hasAlpha);
+	RpGeometry *geo = RpAtomicGetGeometry(atomic);
+	if(geo)
+		RpGeometryForAllMaterials(geo, CVehicleModelInfo::HasAlphaMaterialCB, &hasAlpha);
 	if(hasAlpha){
 		CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailAlphaCB);
 		CVisibilityPlugins::SetAtomicFlag(atomic, ATOMIC_FLAG_DRAWLAST);
@@ -3789,6 +3806,8 @@ CVehicle::SetupUpgradesAfterLoad(void)
 void
 CVehicle::AddReplacementUpgrade(int32 modelIndex, int32 nodeId)
 {
+	if(GetClump() == nil)
+		return;
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(modelIndex);
 	if(mi == nil)
 		return;
@@ -3802,16 +3821,16 @@ CVehicle::AddReplacementUpgrade(int32 modelIndex, int32 nodeId)
 	if(!CStreaming::HasVehicleUpgradeLoaded(modelIndex))
 		return;
 
-	RwObject *object = mi->CreateInstance();
-	if(object == nil || RwObjectGetType(object) != rpATOMIC)
+	RpAtomic *atomic = ExtractUpgradeAtomic(mi);
+	if(atomic == nil)
 		return;
-	RpAtomic *atomic = (RpAtomic*)object;
 	mi->AddRef();
 
 	RwFrame *frame = RpAtomicGetFrame(atomic);
 	RpClumpAddAtomic(GetClump(), atomic);
 	if(frame){
-		RwFrameRemoveChild(frame);
+		if(RwFrameGetParent(frame))
+			RwFrameRemoveChild(frame);
 		RwFrameAddChild(car->m_aCarNodes[nodeId], frame);
 		RwFrameUpdateObjects(frame);
 	}

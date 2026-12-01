@@ -118,12 +118,18 @@ Frame*
 Frame::removeChild(void)
 {
 	Frame *parent = this->getParent();
+	if(parent == nil)
+		return this;
 	Frame *child = parent->child;
 	if(child == this)
 		parent->child = this->next;
 	else{
-		while(child->next != this)
+		while(child && child->next != this)
 			child = child->next;
+		if(child == nil){
+			this->object.parent = this->next = nil;
+			return this;
+		}
 		child->next = this->next;
 	}
 	this->object.parent = this->next = nil;

@@ -3105,7 +3105,11 @@ CAutomobile::HydraulicControl(void)
 	int i;
 	float wheelPositions[4];
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
+	if(mi == nil)
+		return;
 	CColModel *normalColModel = mi->GetColModel();
+	if(normalColModel == nil || normalColModel->numLines < 4)
+		return;
 	float wheelRadius = 0.5f*mi->m_wheelScale;
 	CPlayerInfo *playerInfo = &CWorld::Players[CWorld::PlayerInFocus];
 	CColModel *specialColModel = &playerInfo->m_ColModel;
@@ -3115,9 +3119,12 @@ CAutomobile::HydraulicControl(void)
 
 		if(!bUsingSpecialColModel)
 			return;
-		if(specialColModel != nil)	// this is always true
+		if(specialColModel != nil && specialColModel->numLines >= 4)
 			for(i = 0; i < 4; i++)
 				wheelPositions[i] = specialColModel->lines[i].p0.z - m_aSuspensionSpringRatio[i]*m_aSuspensionLineLength[i];
+		else
+			for(i = 0; i < 4; i++)
+				wheelPositions[i] = normalColModel->lines[i].p0.z - m_aSuspensionSpringRatio[i]*m_aSuspensionLineLength[i];
 		for(i = 0; i < 4; i++){
 			m_aSuspensionSpringLength[i] = m_pHandlingData->m_fSuspensionUpperLimit - m_pHandlingData->m_fSuspensionLowerLimit;
 			m_aSuspensionLineLength[i] = normalColModel->lines[i].p0.z - normalColModel->lines[i].p1.z;
@@ -3150,7 +3157,7 @@ CAutomobile::HydraulicControl(void)
 	if(!bUsingSpecialColModel){
 		// Init special col model
 
-		if(playerInfo->m_pVehicleEx && playerInfo->m_pVehicleEx == this)
+		if(playerInfo->m_pVehicleEx && playerInfo->m_pVehicleEx != this)
 			playerInfo->m_pVehicleEx->bUsingSpecialColModel = false;
 		playerInfo->m_pVehicleEx = this;
 		playerInfo->m_ColModel = *normalColModel;
