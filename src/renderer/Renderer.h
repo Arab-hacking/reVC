@@ -37,6 +37,7 @@ extern bool gbDontRenderVehicles;
 
 class CVehicle;
 class CPtrList;
+class CSunShadowMap;
 
 // unused
 struct BlockedRange
@@ -47,6 +48,7 @@ struct BlockedRange
 
 class CRenderer
 {
+	friend class CSunShadowMap;
 	static int32 ms_nNoOfVisibleEntities;
 	static std::vector<CEntity *> ms_aVisibleEntityPtrs;
 	static int32 ms_nNoOfInVisibleEntities;

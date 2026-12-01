@@ -923,7 +923,7 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                             float emStr = ca * effEs;
                             bool realEmission = ((brm.flags & BR_MAT_EMISSIVE) != 0) ||
                                                 (brm.emissionTex[0] != '\0') ||
-                                                (hasEs && emStr > 0.001f);
+                                                ((!mn || mn->empty()) && hasEs && emStr > 0.001f);
                             if (realEmission) {
                                 for (int k = 0; k < 3; k++) {
                                     float v = std::isfinite(ec[k]) && ec[k] > 0.f ? ec[k] : 0.f;

@@ -627,6 +627,65 @@ static void TestStage1FormatsPluginsAndUniforms(void)
 			clump0->destroy();
 		}
 
+		// 1b-3. Generic MatFX10 explicit non-emissive material ("pbrBuilding") with NO emissionTex
+		// must NOT become emissive/pulsing even if template floats emissionStrength/emissionPulse are non-zero.
+		{
+			std::vector<uint8> fxB;
+			PutU32(fxB, 10); PutU32(fxB, 10);
+			auto addKeyB = [&](const char *k){
+				uint32 len = (uint32)std::strlen(k);
+				PutU32(fxB, len);
+				fxB.insert(fxB.end(), k, k + len);
+			};
+			PutU32(fxB, 1); addKeyB("diffuseTex"); { std::vector<uint8> dc = MakeTextureChunk("wall_diff.png"); fxB.insert(fxB.end(), dc.begin(), dc.end()); }
+			PutU32(fxB, 0);
+			PutU32(fxB, 3);
+			addKeyB("emissionStrength"); PutF32(fxB, 1.5f);
+			addKeyB("emissionAlbedoMult"); PutF32(fxB, 1.0f);
+			addKeyB("emissionPulse"); PutF32(fxB, 1.0f);
+			PutU32(fxB, 0); PutU32(fxB, 0);
+			PutU32(fxB, 1); addKeyB("emissionColor"); PutF32(fxB, 1.0f); PutF32(fxB, 1.0f); PutF32(fxB, 1.0f); PutF32(fxB, 1.0f);
+			PutU32(fxB, 0);
+			PutU32(fxB, 1); addKeyB("materialName");
+			{ const char *mnB = "pbrBuilding"; PutU32(fxB, (uint32)std::strlen(mnB)); fxB.insert(fxB.end(), mnB, mnB + std::strlen(mnB)); }
+			PutU32(fxB, 0);
+			std::vector<uint8> matStructB;
+			PutU32(matStructB, 0); matStructB.push_back(255); matStructB.push_back(255); matStructB.push_back(255); matStructB.push_back(255);
+			PutU32(matStructB, 0); PutU32(matStructB, 0); PutF32(matStructB, 1.f); PutF32(matStructB, 0.f); PutF32(matStructB, 1.f);
+			std::vector<uint8> matExtB; Append(matExtB, Chunk(br::rwMATFX, fxB));
+			std::vector<uint8> matBodyB; Append(matBodyB, Chunk(br::rwSTRUCT, matStructB)); Append(matBodyB, Chunk(br::rwEXTENSION, matExtB));
+			std::vector<uint8> mlSB; PutU32(mlSB, 1); PutU32(mlSB, 0xFFFFFFFFu);
+			std::vector<uint8> mlBB; Append(mlBB, Chunk(br::rwSTRUCT, mlSB)); Append(mlBB, Chunk(br::rwMATERIAL, matBodyB));
+			std::vector<uint8> gsB; PutU32(gsB, 0x16u | (1u << 16)); PutU32(gsB, 1); PutU32(gsB, 3); PutU32(gsB, 1);
+			for(int i=0;i<3;i++){ PutF32(gsB, 0.25f*i); PutF32(gsB, 0.5f); }
+			PutU16(gsB,1); PutU16(gsB,0); PutU16(gsB,0); PutU16(gsB,2);
+			PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,2); PutU32(gsB,1); PutU32(gsB,1);
+			PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,1); PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,1); PutF32(gsB,0);
+			for(int i=0;i<3;i++){ PutF32(gsB,0); PutF32(gsB,0); PutF32(gsB,1); }
+			std::vector<uint8> gbB; Append(gbB, Chunk(br::rwSTRUCT, gsB)); Append(gbB, Chunk(br::rwMATLIST, mlBB)); Append(gbB, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> glsB; PutU32(glsB, 1); std::vector<uint8> glbB; Append(glbB, Chunk(br::rwSTRUCT, glsB)); Append(glbB, Chunk(br::rwGEOMETRY, gbB));
+			std::vector<uint8> flB; PutU32(flB, 1); for(int i=0;i<12;i++) PutF32(flB, (i==0||i==4||i==8)?1.f:0.f); PutU32(flB, 0xFFFFFFFFu); PutU32(flB, 0);
+			std::vector<uint8> flbB; Append(flbB, Chunk(br::rwSTRUCT, flB)); Append(flbB, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> atsB; PutU32(atsB,0); PutU32(atsB,0); PutU32(atsB,5); PutU32(atsB,0);
+			std::vector<uint8> atbB; Append(atbB, Chunk(br::rwSTRUCT, atsB)); Append(atbB, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> clsB; PutU32(clsB, 1); PutU32(clsB, 0); PutU32(clsB, 0);
+			std::vector<uint8> clbB; Append(clbB, Chunk(br::rwSTRUCT, clsB)); Append(clbB, Chunk(br::rwFRAMELIST, flbB)); Append(clbB, Chunk(br::rwGEOMLIST, glbB)); Append(clbB, Chunk(br::rwATOMIC, atbB)); Append(clbB, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> bldDff = Chunk(br::rwCLUMP, clbB);
+			br::RwFixStats stB;
+			Check(br::normalizeDffToSA(bldDff, stB), "normalizeDffToSA pbrBuilding no-emissionTex");
+			rw::StreamMemory memB;
+			memB.open(bldDff.data(), (rw::uint32)bldDff.size());
+			Check(rw::findChunk(&memB, rw::ID_CLUMP, nil, nil), "find pbrBuilding clump");
+			rw::Clump *clumpB = rw::Clump::streamRead(&memB);
+			Check(clumpB != nil && !clumpB->atomics.isEmpty(), "read pbrBuilding clump");
+			rw::Atomic *aB = rw::Atomic::fromClump(clumpB->atomics.link.next);
+			const rw::BrMaterialExt *extB = rw::getBrMaterialExt(aB->geometry->matList.materials[0]);
+			Check(extB != nil && (extB->flags & rw::BR_MATF_BUILDING) != 0, "pbrBuilding keeps BR_MATF_BUILDING");
+			Check((extB->flags & (rw::BR_MATF_EMISSIVE | rw::BR_MATF_HAS_EMISSION)) == 0 && Near(extB->emissionPulse, 0.0f),
+			      "pbrBuilding without emissionTex ignores template emissionStrength/emissionPulse");
+			clumpB->destroy();
+		}
+
 	// 1c. librw uniform getters/setters round-trip
 	rw::setColorInterp(0.75f);
 	Check(Near(rw::getColorInterp(), 0.75f), "colorInterp round-trip");

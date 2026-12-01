@@ -40,7 +40,7 @@ main(void)
 				if(u_emissiveStrength.x > 0.001){
 					mCombined += BR_EvalEmissiveContribution(t0.rgb, emSample.rgb);
 				}else if(u_emissiveSaturation.y > 0.5){
-					mCombined += emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5));
+					mCombined += emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * BR_EvalEmissiveNightScale());
 				}
 			}else if(u_emissiveStrength.x > 0.001){
 				mCombined += BR_EvalEmissiveContribution(t0.rgb, t0.rgb);
@@ -84,7 +84,7 @@ main(void)
 			if(u_emissiveStrength.x > 0.001){
 				color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(t0.rgb, emSample.rgb) * visibility, 0.0, 1.0);
 			}else if(u_emissiveSaturation.y > 0.5){
-				color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+				color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * BR_EvalEmissiveNightScale() * visibility), 0.0, 1.0);
 			}
 		}else if(u_emissiveStrength.x > 0.001){
 			color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(t0.rgb, t0.rgb) * visibility, 0.0, 1.0);
@@ -110,7 +110,7 @@ main(void)
 		if(u_emissiveStrength.x > 0.001){
 			color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(surface.rgb, emSample.rgb) * visibility, 0.0, 1.0);
 		}else if(u_emissiveSaturation.y > 0.5){
-			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * BR_EvalEmissiveNightScale() * visibility), 0.0, 1.0);
 		}
 	}else if(u_emissiveStrength.x > 0.001){
 		color.rgb = clamp(color.rgb + BR_EvalEmissiveContribution(surface.rgb, surface.rgb) * visibility, 0.0, 1.0);

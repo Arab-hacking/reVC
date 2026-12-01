@@ -39,7 +39,8 @@ main(void)
 			vec3 emAdd = BR_EvalEmissiveContribution(baseSrgb, emSample.rgb);
 			color.rgb = clamp(color.rgb + emAdd * visibility, 0.0, 1.0);
 		}else if(u_emissiveSaturation.y > 0.5){
-			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * visibility), 0.0, 1.0);
+			float nightScale = BR_EvalEmissiveNightScale();
+			color.rgb = clamp(color.rgb + emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * nightScale * visibility), 0.0, 1.0);
 		}
 	}else if(u_emissiveStrength.x > 0.001){
 		vec3 emAdd = BR_EvalEmissiveContribution(baseSrgb, baseSrgb);

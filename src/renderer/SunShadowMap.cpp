@@ -12,6 +12,7 @@
 #include "World.h"
 #include "Renderer.h"
 #include "ModelInfo.h"
+#include "TempColModels.h"
 #include "VisibilityPlugins.h"
 #include "Entity.h"
 #include "Vehicle.h"
@@ -33,9 +34,25 @@ CSunShadowMap::IsActive(void)
 #if defined(LIBRW) && defined(RW_GL3)
 
 static bool
-ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, float skyFloaterMinZ)
+TryGetRwAtomicWorldSphere(CEntity *ent, CBaseModelInfo *mi, CVector &outCenter, float &outRadius)
 {
-	if(ent == nil || !ent->bIsVisible || ent->bIsBIGBuilding || ent->bIsSubway || ent->bUnderwater)
+	RwObject *rwObj = ent->m_rwObject != nil ? ent->m_rwObject : mi->GetRwObject();
+	if(rwObj == nil || RwObjectGetType(rwObj) != rpATOMIC)
+		return false;
+	rw::Atomic *atom = (rw::Atomic*)rwObj;
+	float r = atom->boundingSphere.radius;
+	if(r <= 0.01f)
+		return false;
+	const rw::V3d &lc = atom->boundingSphere.center;
+	outCenter = ent->GetMatrix() * CVector(lc.x, lc.y, lc.z);
+	outRadius = r;
+	return true;
+}
+
+static bool
+ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, float skyFloaterMinZ, bool fromVisibleList)
+{
+	if(ent == nil || !ent->bIsVisible || ent->bIsSubway || ent->bUnderwater)
 		return false;
 
 	if(ent->m_area != CGame::currArea && ent->m_area != AREA_EVERYWHERE)
@@ -47,8 +64,21 @@ ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, 
 
 	if(mi->IsSimple()){
 		CSimpleModelInfo *smi = (CSimpleModelInfo*)mi;
-		if(smi->m_noShadows || smi->m_additive || smi->m_isSubway)
+		if(smi->m_additive || smi->m_isSubway || smi->m_isCodeGlass || smi->m_isArtistGlass)
 			return false;
+
+		if(ent->bIsBIGBuilding && !fromVisibleList){
+			float distSq = (TheCamera.GetPosition() - ent->GetPosition()).MagnitudeSqr();
+			float nearDist = smi->GetNearDistance();
+			if(!smi->m_isBigBuilding && distSq < nearDist * nearDist)
+				return false; // self far-proxy replaced by regular sector building at near distance
+
+			CSimpleModelInfo *nonLOD = smi->GetRelatedModel();
+			if(nonLOD != nil && nonLOD->GetRwObject() != nil && nonLOD->m_alpha == 255 && distSq < nearDist * nearDist)
+				return false; // near model is loaded & opaque and casts the shadow itself
+			if(ent->m_rwObject == nil && nonLOD == nil && distSq < nearDist * nearDist)
+				return false;
+		}
 	}
 
 	if(mi->GetModelType() == MITYPE_TIME){
@@ -57,18 +87,40 @@ ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, 
 			return false;
 	}
 
+	CColModel *col = mi->GetColModel();
+	bool hasWeakCol = (col == nil || col == &CTempColModels::ms_colModelBBox);
 	CVector boundCenter = ent->GetBoundCentre();
-#ifdef ANDROID
 	float rawBoundRadius = ent->GetBoundRadius();
-	if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && rawBoundRadius < 2.2f)
-		return false;
 	float boundRadius = Max(rawBoundRadius, 1.5f);
-#else
-	float boundRadius = Max(ent->GetBoundRadius(), 1.5f);
+
+	CVector rwCenter;
+	float rwRadius = 0.0f;
+	bool hasGeomSphere = TryGetRwAtomicWorldSphere(ent, mi, rwCenter, rwRadius);
+	if(hasGeomSphere){
+		if(hasWeakCol){
+			boundCenter = rwCenter;
+			boundRadius = Max(rwRadius, 1.5f);
+		}else{
+			float dist = (rwCenter - boundCenter).Magnitude();
+			if(dist + boundRadius <= rwRadius){
+				boundCenter = rwCenter;
+				boundRadius = rwRadius;
+			}else if(dist + rwRadius > boundRadius && dist > 1.0e-4f){
+				float newR = 0.5f * (boundRadius + dist + rwRadius);
+				float t = (newR - boundRadius) / dist;
+				boundCenter = boundCenter + (rwCenter - boundCenter) * t;
+				boundRadius = newR;
+			}
+		}
+	}
+
+#ifdef ANDROID
+	if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && rawBoundRadius < 2.2f && (!hasGeomSphere || rwRadius < 2.2f))
+		return false;
 #endif
 
 	// Skip ungrounded interior shells / floating map blocks suspended high in empty sky
-	// (custom SA/BR IPLs often place interiors at Z = +80..+1500 with interior=0).
+	// (custom SA/BR IPLs often place interiors at Z = +150..+1500 with interior=0).
 	if((ent->IsBuilding() || ent->IsDummy()) && (boundCenter.z - boundRadius) > skyFloaterMinZ)
 		return false;
 
@@ -131,18 +183,23 @@ RenderShadowEntity(CEntity *ent)
 }
 
 static void
+RenderShadowEntityIfNeeded(CEntity *ent, const SunShadowMath::ShadowSetup &setup, float skyFloaterMinZ, bool fromVisibleList)
+{
+	if(ent == nil || ent->m_scanCode == CWorld::GetCurrentScanCode())
+		return;
+	ent->m_scanCode = CWorld::GetCurrentScanCode();
+
+	if(!ShouldRenderShadowEntity(ent, setup, skyFloaterMinZ, fromVisibleList))
+		return;
+
+	RenderShadowEntity(ent);
+}
+
+static void
 RenderShadowSectorList(CPtrList &list, const SunShadowMath::ShadowSetup &setup, float skyFloaterMinZ)
 {
 	for(CPtrNode *node = list.first; node != nil; node = node->next){
-		CEntity *ent = (CEntity*)node->item;
-		if(ent == nil || ent->m_scanCode == CWorld::GetCurrentScanCode())
-			continue;
-		ent->m_scanCode = CWorld::GetCurrentScanCode();
-
-		if(!ShouldRenderShadowEntity(ent, setup, skyFloaterMinZ))
-			continue;
-
-		RenderShadowEntity(ent);
+		RenderShadowEntityIfNeeded((CEntity*)node->item, setup, skyFloaterMinZ, false);
 	}
 }
 
@@ -188,10 +245,10 @@ CSunShadowMap::Render(void)
 		SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
 #ifdef ANDROID
 		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 96.0f : 72.0f,
-		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 185.0f : 155.0f,
+		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 240.0f : 195.0f,
 #else
 		112.0f,
-		200.0f,
+		280.0f,
 #endif
 		rw::gl3::SHADOW_MAP_SIZE);
 
@@ -222,13 +279,13 @@ CSunShadowMap::Render(void)
 
 	CPed *playerPed = FindPlayerPed();
 	float refZ = playerPed ? Max(camPos.z, playerPed->GetPosition().z) : camPos.z;
-	const float skyFloaterMinZ = refZ + 55.0f;
+	const float skyFloaterMinZ = refZ + 125.0f;
 
 	// Expand XY sector scan upstream toward the sun so tall buildings/trees cast shadows into view
 #ifdef ANDROID
-	const float casterMargin = 52.0f;
+	const float casterMargin = 85.0f;
 #else
-	const float casterMargin = 96.0f;
+	const float casterMargin = 150.0f;
 #endif
 	const float minWorldX = setup.focusWorld.x - (setup.halfExtentXY + casterMargin);
 	const float maxWorldX = setup.focusWorld.x + (setup.halfExtentXY + casterMargin);
@@ -259,6 +316,31 @@ CSunShadowMap::Render(void)
 			RenderShadowSectorList(sec->m_lists[ENTITYLIST_PEDS_OVERLAP], setup, skyFloaterMinZ);
 		}
 	}
+
+	// Include visible entities already collected by ConstructRenderList() (covers large buildings
+	// whose pivots lie outside casterMargin or whose collision is ms_colModelBBox).
+	for(int i = 0; i < CRenderer::ms_nNoOfVisibleEntities; i++)
+		RenderShadowEntityIfNeeded(CRenderer::ms_aVisibleEntityPtrs[i], setup, skyFloaterMinZ, true);
+#ifdef NEW_RENDERER
+	if(gbNewRenderer){
+		for(int i = 0; i < CRenderer::ms_nNoOfVisibleBuildings; i++)
+			RenderShadowEntityIfNeeded(CRenderer::ms_aVisibleBuildingPtrs[i], setup, skyFloaterMinZ, true);
+		for(int i = 0; i < CRenderer::ms_nNoOfVisibleVehicles; i++)
+			RenderShadowEntityIfNeeded(CRenderer::ms_aVisibleVehiclePtrs[i], setup, skyFloaterMinZ, true);
+		for(CLink<CVisibilityPlugins::AlphaObjectInfo> *node = CVisibilityPlugins::m_alphaBuildingList.head.next;
+		    node != &CVisibilityPlugins::m_alphaBuildingList.tail;
+		    node = node->next)
+			RenderShadowEntityIfNeeded(node->item.entity, setup, skyFloaterMinZ, true);
+	}
+#endif
+	for(CLink<CVisibilityPlugins::AlphaObjectInfo> *node = CVisibilityPlugins::m_alphaEntityList.head.next;
+	    node != &CVisibilityPlugins::m_alphaEntityList.tail;
+	    node = node->next)
+		RenderShadowEntityIfNeeded(node->item.entity, setup, skyFloaterMinZ, true);
+
+	// Include active big buildings / landmarks stored only in ms_bigBuildingsList.
+	for(int lvl = 0; lvl < NUM_LEVELS; lvl++)
+		RenderShadowSectorList(CWorld::GetBigBuildingList((eLevelName)lvl), setup, skyFloaterMinZ);
 
 	CVisibilityPlugins::InitAlphaAtomicList();
 	CVisibilityPlugins::ms_cullCompsDist = prevCullComps;

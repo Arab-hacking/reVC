@@ -716,7 +716,7 @@ InstallCustomModel2dfxLights(CBaseModelInfo *info, const std::vector<SAStaticMod
 		const bool withoutCorona = (fx.flags1 & 0x08) != 0;
 		const bool atDay = (fx.flags1 & 0x20) != 0;
 		const bool atNight = (fx.flags1 & 0x40) != 0;
-		const bool nightOnly = !atDay || (atNight && !atDay);
+		const bool nightOnly = isStreetLamp ? true : (!atDay || (atNight && !atDay));
 
 		const float minCoronaDist = isStreetLamp ? 280.0f : 185.0f;
 		effect->light.dist = fx.coronaDist > minCoronaDist ? fx.coronaDist : minCoronaDist;
@@ -1941,6 +1941,18 @@ CFileLoader::Load2dEffect(const char *line)
 		effect->light.corona = RwTextureRead(corona, nil);
 		effect->light.shadow = RwTextureRead(shadow, nil);
 		effect->light.shadowIntensity = shadowIntens;
+#if defined(CUSTOM_MODELS) && defined(LIBRW)
+		if(SAStaticModel::IsOutdoorStreetLampName(mi->GetModelName())){
+			switch(lightType){
+			case LIGHT_ON: lightType = LIGHT_ON_NIGHT; break;
+			case LIGHT_FLICKER: lightType = LIGHT_FLICKER_NIGHT; break;
+			case LIGHT_RANDOM_FLICKER: lightType = LIGHT_RANDOM_FLICKER_NIGHT; break;
+			case LIGHT_FLASH1: lightType = LIGHT_FLASH1_NIGHT; break;
+			case LIGHT_FLASH2: lightType = LIGHT_FLASH2_NIGHT; break;
+			case LIGHT_FLASH3: lightType = LIGHT_FLASH3_NIGHT; break;
+			}
+		}
+#endif
 		effect->light.lightType = lightType;
 		effect->light.roadReflection = roadReflection;
 		effect->light.flareType = flare;

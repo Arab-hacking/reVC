@@ -189,6 +189,8 @@ static uint32 s_savedShadowZWrite;
 static uint32 s_savedShadowZTest;
 static uint32 s_savedShadowCull;
 static bool32 s_savedShadowVertexAlpha;
+static uint32 s_savedShadowAlphaFunc;
+static float32 s_savedShadowAlphaRef;
 static uint32 s_savedShadowFbo;
 
 static bool32 stateDirty = 1;
@@ -1307,7 +1309,7 @@ setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *out
 		if(emTex != nil){
 			if(brmat->emissionStrength > 0.001f){
 				str = brmat->emissionStrength;
-				if(brmat->emissionPulse > 0.01f)
+				if(brmat->emissionPulse > 0.01f && (brmat->flags & BR_MATF_VEHICLE))
 					str *= getEmissiveBlink();
 			}else{
 				// BR building_emissive_0x01041400.frag: strength <= 0 with bound emissionTex
@@ -1316,7 +1318,7 @@ setupBrMaterialForMesh(Material *m, uint32 flags, uint32 *outPrevCull, bool *out
 			}
 		}else if(hasEmFlag && brmat->emissionStrength > 0.001f){
 			str = brmat->emissionStrength;
-			if(brmat->emissionPulse > 0.01f)
+			if(brmat->emissionPulse > 0.01f && (brmat->flags & BR_MATF_VEHICLE))
 				str *= getEmissiveBlink();
 		}
 		float32 st4[4] = {
@@ -2529,6 +2531,8 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	s_savedShadowZTest = rwStateCache.ztest;
 	s_savedShadowCull = rwStateCache.cullmode;
 	s_savedShadowVertexAlpha = rwStateCache.vertexAlpha;
+	s_savedShadowAlphaFunc = rwStateCache.alphaFunc;
+	s_savedShadowAlphaRef = alphaRef;
 	s_savedShadowFbo = currentFramebuffer;
 
 	bindFramebuffer(s_shadowFbo);
@@ -2537,10 +2541,13 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	glGlobals.presentHeight = -1;
 
 	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	setTexture(0, nil);
 	setRenderState(ZTESTENABLE, (void*)1);
 	setRenderState(ZWRITEENABLE, (void*)1);
 	setRenderState(CULLMODE, (void*)CULLNONE);
 	setRenderState(VERTEXALPHA, (void*)0);
+	setRenderState(ALPHATESTFUNC, (void*)ALPHAGREATEREQUAL);
+	setRenderState(ALPHATESTREF, (void*)96);
 	setAlphaBlend(false);
 	flushGlRenderState();
 
@@ -2571,6 +2578,12 @@ endShadowPass(void)
 	setRenderState(ZWRITEENABLE, (void*)(uintptr)s_savedShadowZWrite);
 	setRenderState(CULLMODE, (void*)(uintptr)s_savedShadowCull);
 	setRenderState(VERTEXALPHA, (void*)(uintptr)s_savedShadowVertexAlpha);
+	setRenderState(ALPHATESTFUNC, (void*)(uintptr)s_savedShadowAlphaFunc);
+	if(alphaRef != s_savedShadowAlphaRef){
+		alphaRef = s_savedShadowAlphaRef;
+		uniformStateDirty[RWGL_ALPHAREF] = true;
+		stateDirty = 1;
+	}
 	flushGlRenderState();
 
 	bindFramebuffer(s_savedShadowFbo);
@@ -2602,22 +2615,30 @@ shadowRenderAtomic(Atomic *atomic, InstanceDataHeader *header, bool32 skinned)
 	int32 n = header->numMeshes;
 	while(n--){
 		Material *m = inst->material;
-		// Let sunlight pass through semi-transparent glass windows/covers.
-		if(m == nil || m->color.alpha < 160){
+		const BrMaterialExt *brmat = m ? getBrMaterialExt(m) : nil;
+		bool isCutout = brmat && (brmat->flags & BR_MATF_OPACITY_CUTOUT) != 0;
+		bool isTerrain = brmat && (brmat->flags & BR_MATF_TERRAIN) != 0;
+		// Let sunlight pass through semi-transparent glass windows/covers,
+		// while keeping cutout foliage/fences and opaque terrain as shadow casters.
+		if(m == nil || (m->color.alpha < 160 && !isCutout)){
 			inst++;
 			continue;
 		}
-		setMaterial(flags, m->color, m->surfaceProps);
+		RGBA matCol = m->color;
+		if(isCutout && matCol.alpha < 160)
+			matCol.alpha = 255;
+		setMaterial(flags, matCol, m->surfaceProps);
 		setTexture(0, m->texture);
 		setAlphaBlend(false);
 
+		bool useAT = getAlphaTest() && !isTerrain;
 		if(skinned){
-			if(getAlphaTest())
+			if(useAT)
 				shadowSkinShader->use();
 			else
 				shadowSkinShader_noAT->use();
 		}else{
-			if(getAlphaTest())
+			if(useAT)
 				shadowStaticShader->use();
 			else
 				shadowStaticShader_noAT->use();

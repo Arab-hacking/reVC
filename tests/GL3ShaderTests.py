@@ -470,12 +470,14 @@ class GL3ShaderTests(unittest.TestCase):
             self.assertIn("u_colorInterp.x", src)
 
         # BR helper functions in header.frag & usage across pipelines
-        for fn in ("BR_CheckClipPlane", "BR_ApplyColorGradeMatrix", "BR_ApplySnow", "BR_EvalEmissiveContribution"):
+        for fn in ("BR_CheckClipPlane", "BR_ApplyColorGradeMatrix", "BR_ApplySnow",
+                   "BR_EvalEmissiveNightScale", "BR_EvalEmissiveContribution"):
             self.assertIn(fn, h_fs)
         for src in (simple_fs, mat_fs, world_fs, veh_fs, pipes_cpp):
             self.assertIn("BR_CheckClipPlane(", src)
         for src in (simple_fs, world_fs):
             self.assertIn("BR_EvalEmissiveContribution(", src)
+            self.assertIn("BR_EvalEmissiveNightScale(", src)
         for src in (cf_fs, ct_fs):
             self.assertIn("u_postfxVignette", src)
             self.assertIn("u_postfxContrast", src)
@@ -488,6 +490,16 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertNotIn("setUniform(u_emissiveStrength, one4)", gl3dev_cpp)
         self.assertNotIn("setUniform(u_emissiveSaturation, one4)", gl3dev_cpp)
         self.assertNotIn("setUniform(u_envMapCoef, one4)", gl3dev_cpp)
+        # Building emissive materials must not pulse with getEmissiveBlink(), only BR_MATF_VEHICLE
+        setup_blk = gl3dev_cpp.split("setupBrMaterialForMesh(", 1)[1].split("\nvoid\nfinishBrMaterialForMesh", 1)[0]
+        self.assertIn("getEmissiveBlink()", setup_blk)
+        self.assertNotRegex(setup_blk, r'emissionPulse\s*>\s*0\.01f\)')
+        # Shadow pass must save/reset/restore ALPHATESTFUNC/ALPHATESTREF and respect cutout/terrain flags
+        shadow_blk = gl3dev_cpp.split("beginShadowPass(", 1)[1]
+        self.assertIn("ALPHATESTFUNC", shadow_blk)
+        self.assertIn("ALPHATESTREF", shadow_blk)
+        self.assertIn("BR_MATF_OPACITY_CUTOUT", shadow_blk)
+        self.assertIn("BR_MATF_TERRAIN", shadow_blk)
         self.assertIn("drawBrInstWithSmoothAlpha", gl3render_cpp)
         self.assertIn("242", gl3render_cpp)
         for src in (gl3render_cpp, gl3matfx_cpp, gl3skin_cpp, pipes_cpp):
@@ -502,6 +514,18 @@ class GL3ShaderTests(unittest.TestCase):
         rim_fs = embedded_source(EXTRAS / "simple.frag")
         self.assertIn("BR_CheckClipPlane(", rim_fs)
         self.assertIn("BR_EvalEmissiveContribution(", rim_fs)
+        self.assertIn("BR_EvalEmissiveNightScale(", rim_fs)
+
+        # Sun shadow coverage & daytime streetlamp corona suppression contracts
+        sun_shadow_cpp = (ROOT / "src/renderer/SunShadowMap.cpp").read_text()
+        file_loader_cpp = (ROOT / "src/core/FileLoader.cpp").read_text()
+        self.assertIn("GetBigBuildingList", sun_shadow_cpp)
+        self.assertIn("ms_aVisibleEntityPtrs", sun_shadow_cpp)
+        self.assertIn("TryGetRwAtomicWorldSphere", sun_shadow_cpp)
+        self.assertIn("ms_colModelBBox", sun_shadow_cpp)
+        self.assertNotIn("smi->m_noShadows", sun_shadow_cpp)
+        self.assertIn("isStreetLamp ? true", file_loader_cpp)
+        self.assertIn("LIGHT_ON_NIGHT", file_loader_cpp.split("CFileLoader::Load2dEffect", 1)[1].split("case EFFECT_PARTICLE", 1)[0])
 
         # Terrain texture stages {1, 2, 4, 6} + mask on stage 7 without clobbering 3 & 5
         self.assertIn("{ 1, 2, 4, 6 }", pipes_cpp)

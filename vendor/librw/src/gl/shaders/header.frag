@@ -156,14 +156,24 @@ vec3 BR_ApplySnow(vec3 baseCol, vec3 worldPos, vec3 worldNormal, float noSnow)
 	return mix(baseCol, snowCol, snowCov * u_snowColor.a);
 }
 
+float BR_EvalEmissiveNightScale(void)
+{
+	if(u_emissiveStrength.z > 0.5)
+		return 1.0;
+	return max(clamp(u_atmosphere.w, 0.0, 1.0), clamp(u_colorInterp.x, 0.0, 1.0));
+}
+
 vec3 BR_EvalEmissiveContribution(vec3 baseTexSrgb, vec3 emTexSample)
 {
 	if(u_emissiveStrength.x <= 0.001)
 		return vec3(0.0);
+	float nightScale = BR_EvalEmissiveNightScale();
+	if(nightScale <= 0.001)
+		return vec3(0.0);
 	vec3 src = u_emissiveColorAlpha.a > 0.5 ? emTexSample : baseTexSrgb;
 	float lum = br_luminance(src);
 	vec3 sat = mix(vec3(lum), src, clamp(u_emissiveSaturation.x, 0.0, 2.5));
-	return sat * u_emissiveColorAlpha.rgb * u_emissiveStrength.x;
+	return sat * u_emissiveColorAlpha.rgb * (u_emissiveStrength.x * nightScale);
 }
 
 float AtmosphereVisibility(vec3 worldPos, float oldVisibility)
