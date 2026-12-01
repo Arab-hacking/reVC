@@ -447,17 +447,23 @@ int main() {
 		"5001, very_long_model_name_23, txd_a, 450, 0\n"
 		"5002, lod1_reverse_order, txd_a, 320, 0\n"
 		"5003, lod2_reverse_order, txd_a, 900, 0\n"
-		"5004, tilted_br_prop, txd_a, 200, 0\n"
+		"5004, tilted_br_prop, txd_a, 200, 32\n"
+		"end\n"
+		"tobj\n"
+		"5005, night_lit_sign, txd_a, 180, 0, 19, 6\n"
 		"end\n";
 	CCustomWorld::LoadIde();
 
 	// Give 5001 a dedicated non-bbox collision model so LinkLods col sharing is observable
-	int nearSlot = -1, lod1Slot = -1, lod2Slot = -1, propSlot = -1;
+	int nearSlot = -1, lod1Slot = -1, lod2Slot = -1, propSlot = -1, nightSlot = -1;
 	assert(CModelInfo::GetModelInfo("very_long_model_name_23", &nearSlot) != nil);
 	assert(CModelInfo::GetModelInfo("lod1_reverse_order", &lod1Slot) != nil);
 	assert(CModelInfo::GetModelInfo("lod2_reverse_order", &lod2Slot) != nil);
 	assert(CModelInfo::GetModelInfo("tilted_br_prop", &propSlot) != nil);
+	assert(CModelInfo::GetModelInfo("night_lit_sign", &nightSlot) != nil);
 	assert(std::strcmp(CModelInfo::GetModelInfo(nearSlot)->GetModelName(), "very_long_model_name_23") == 0);
+	assert(((CSimpleModelInfo *)CModelInfo::GetModelInfo(propSlot))->m_ignoreLight == 0);
+	assert(((CSimpleModelInfo *)CModelInfo::GetModelInfo(nightSlot))->m_ignoreLight == 1);
 
 	CColModel *realNearCol = new CColModel();
 	realNearCol->boundingBox.min = CVector(-12.0f, -12.0f, -5.0f);

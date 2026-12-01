@@ -261,6 +261,21 @@ static void TestElevatedPitchedCameraShadowCoverageAcrossRotations(void)
 			CHECK(uv.y > 0.05f && uv.y < 0.95f);
 			CHECK(uv.z > 0.05f && uv.z < 0.95f);
 		}
+
+		// With reduced leadDist and extended PC halfExtentXY=128/halfDepthZ=300,
+		// pitched-down cameras must still cover ground behind the camera without
+		// stripping nearby receiver shadows when turning quickly.
+		Vec3 steepFwd = MakeVec3(std::sin(yaw) * 0.72f, std::cos(yaw) * 0.72f, -0.694f);
+		ShadowSetup wideSetup = ComputeSunShadowSetup(middaySun, camPos, steepFwd, 128.0f, 300.0f, 2048);
+		CHECK(wideSetup.active);
+		Vec3 groundBehind = MakeVec3(
+			camPos.x - std::sin(yaw) * 35.0f,
+			camPos.y - std::cos(yaw) * 35.0f,
+			0.0f);
+		Vec3 uvBehind = ProjectPointToShadowUVDepth(wideSetup.shadowMatrix, groundBehind);
+		CHECK(uvBehind.x > 0.05f && uvBehind.x < 0.95f);
+		CHECK(uvBehind.y > 0.05f && uvBehind.y < 0.95f);
+		CHECK(uvBehind.z > 0.05f && uvBehind.z < 0.95f);
 	}
 }
 

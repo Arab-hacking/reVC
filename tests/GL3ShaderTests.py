@@ -494,12 +494,16 @@ class GL3ShaderTests(unittest.TestCase):
         setup_blk = gl3dev_cpp.split("setupBrMaterialForMesh(", 1)[1].split("\nvoid\nfinishBrMaterialForMesh", 1)[0]
         self.assertIn("getEmissiveBlink()", setup_blk)
         self.assertNotRegex(setup_blk, r'emissionPulse\s*>\s*0\.01f\)')
-        # Shadow pass must save/reset/restore ALPHATESTFUNC/ALPHATESTREF and respect cutout/terrain flags
+        # Shadow pass must save/reset/restore ALPHATESTFUNC/ALPHATESTREF and respect cutout/terrain/texture-alpha flags
         shadow_blk = gl3dev_cpp.split("beginShadowPass(", 1)[1]
         self.assertIn("ALPHATESTFUNC", shadow_blk)
         self.assertIn("ALPHATESTREF", shadow_blk)
         self.assertIn("BR_MATF_OPACITY_CUTOUT", shadow_blk)
         self.assertIn("BR_MATF_TERRAIN", shadow_blk)
+        self.assertIn("hasTexAlpha", shadow_blk)
+        # Unlit static geometry (u_surfProps.w >= 1.5) must still receive sun shadows when u_atmosphere.x >= 0.5
+        shade_blk = h_fs.split("ShadeWorldSurfaceEx(", 1)[1].split("\nvec4\n", 1)[0]
+        self.assertIn("SampleSunShadow(", shade_blk.split("u_surfProps.w >= 1.5", 1)[1])
         self.assertIn("drawBrInstWithSmoothAlpha", gl3render_cpp)
         self.assertIn("242", gl3render_cpp)
         for src in (gl3render_cpp, gl3matfx_cpp, gl3skin_cpp, pipes_cpp):
@@ -516,14 +520,29 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertIn("BR_EvalEmissiveContribution(", rim_fs)
         self.assertIn("BR_EvalEmissiveNightScale(", rim_fs)
 
-        # Sun shadow coverage & daytime streetlamp corona suppression contracts
+        # Sun shadow coverage, caster streaming, clump spheres & collision relinking contracts
         sun_shadow_cpp = (ROOT / "src/renderer/SunShadowMap.cpp").read_text()
         file_loader_cpp = (ROOT / "src/core/FileLoader.cpp").read_text()
+        custom_world_cpp = (ROOT / "src/extras/custom/CustomWorld.cpp").read_text()
+        streaming_cpp = (ROOT / "src/core/Streaming.cpp").read_text()
+        renderer_cpp = (ROOT / "src/renderer/Renderer.cpp").read_text()
+        custompipes_cpp = (ROOT / "src/extras/custompipes.cpp").read_text()
         self.assertIn("GetBigBuildingList", sun_shadow_cpp)
         self.assertIn("ms_aVisibleEntityPtrs", sun_shadow_cpp)
         self.assertIn("TryGetRwAtomicWorldSphere", sun_shadow_cpp)
+        self.assertIn("rpCLUMP", sun_shadow_cpp)
+        self.assertIn("RequestPendingCasters", sun_shadow_cpp)
+        self.assertIn("RequestPendingCasters", streaming_cpp)
         self.assertIn("ms_colModelBBox", sun_shadow_cpp)
         self.assertNotIn("smi->m_noShadows", sun_shadow_cpp)
+        self.assertIn("ForEachAllocatedSector", file_loader_cpp)
+        relink_blk = file_loader_cpp.split("ForEachAllocatedSector", 1)[1]
+        self.assertLess(relink_blk.index("CWorld::Remove(relink[ri])"),
+                        relink_blk.index("mi->SetColModel(col, true)"))
+        self.assertNotIn("m.flags & 0x20", custom_world_cpp)
+        self.assertIn("TOINT(poly[a1].x) > xend", renderer_cpp)
+        gloss_clump_blk = custompipes_cpp.split("AttachGlossPipe(rw::Clump *clump)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("AttachGlossPipe(rw::Atomic::fromClump", gloss_clump_blk)
         self.assertIn("isStreetLamp ? true", file_loader_cpp)
         self.assertIn("LIGHT_ON_NIGHT", file_loader_cpp.split("CFileLoader::Load2dEffect", 1)[1].split("case EFFECT_PARTICLE", 1)[0])
 

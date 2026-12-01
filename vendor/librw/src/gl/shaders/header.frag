@@ -273,7 +273,7 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 	float rad = max(u_shadowParams.y * 1.85, 0.0005);
 	float s2 = slope * slope;
 	float s4 = s2 * s2;
-	float zRef = proj.z - max(0.01 * s4, 0.0001);
+	float zRef = proj.z - max(0.0014 * s4, 0.00012);
 
 	float vis = 0.0;
 	vis += (zRef <= texture(tex5, proj.xy).r) ? 1.0 : 0.0;
@@ -627,7 +627,13 @@ vec3 ShadeWorldSurfaceEx(
 {
 	if(u_atmosphere.x >= 1.5){
 		if(u_surfProps.w >= 1.5){
-			vec3 mUnlit = mix(u_fogColor.rgb, clamp(texSrgb * vertColor, 0.0, 1.0), visibility);
+			float hasMobNrm;
+			vec3 mobN = ResolveWorldNormal(worldPos, worldNormal, hasMobNrm);
+			float mobSunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
+			vec3 mobL = mobSunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(mobSunLen2) : vec3(0.0, 0.0, 1.0);
+			float mobDay = smoothstep(-0.04, 0.20, mobL.z);
+			float mobShadow = mobDay > 0.001 ? SampleSunShadow(worldPos, mobN) : 1.0;
+			vec3 mUnlit = mix(u_fogColor.rgb, clamp(texSrgb * vertColor, 0.0, 1.0) * mobShadow, visibility);
 			return BR_ApplyMobileColorGrade(mUnlit);
 		}
 		vec3 mLit = BR_ShadeMobileWorldLinear(texSrgb, vertColor, worldPos, worldNormal, isSkinDynamic);
@@ -638,7 +644,13 @@ vec3 ShadeWorldSurfaceEx(
 		vec3 unlit = clamp(texSrgb * vertColor, 0.0, 1.0);
 		if(u_atmosphere.x < 0.5)
 			return pow(unlit, vec3(u_localInvGamma.x));
-		vec3 emissiveHdr = BR_SRGBtoLINEAR(vec4(unlit, 1.0)).rgb * 1.45;
+		float hasVertNrm;
+		vec3 unlitN = ResolveWorldNormal(worldPos, worldNormal, hasVertNrm);
+		float unlitSunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
+		vec3 unlitL = unlitSunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(unlitSunLen2) : vec3(0.0, 0.0, 1.0);
+		float unlitDay = smoothstep(-0.04, 0.20, unlitL.z);
+		float unlitShadow = unlitDay > 0.001 ? SampleSunShadow(worldPos, unlitN) : 1.0;
+		vec3 emissiveHdr = BR_SRGBtoLINEAR(vec4(unlit, 1.0)).rgb * 1.45 * mix(0.45, 1.0, unlitShadow);
 		float wpUnlit = max(u_skyAmbient.a, 2.5);
 		return mix(u_fogColor.rgb, BR_TonemapAces(emissiveHdr, wpUnlit, 2.2), visibility);
 	}

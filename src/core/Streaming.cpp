@@ -22,6 +22,7 @@
 #include "Zones.h"
 #include "Radar.h"
 #include "Camera.h"
+#include "SunShadowMap.h"
 #include "Record.h"
 #include "CarCtrl.h"
 #include "Population.h"
@@ -591,6 +592,7 @@ CStreaming::Update(void)
 		StreamZoneModels(FindPlayerCoors());
 	}
 
+	CSunShadowMap::RequestPendingCasters();
 	LoadRequestedModels();
 
 	if(CWorld::Players[0].m_pRemoteVehicle){

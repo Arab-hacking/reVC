@@ -588,6 +588,31 @@ int main() {
         fxClump->destroy();
     }
 
+    // Single-atomic fast path must heal missing or undersized bounding spheres
+    // (common in custom BR/SA DFF exports) so shadow/cull checks never drop the mesh.
+    {
+        Clump *badSphereClump = MakeClump(sand, roof, false, false);
+        Atomic *orig = Atomic::fromClump(badSphereClump->atomics.link.next);
+        Geometry *g = orig->geometry;
+        g->morphTargets[0].vertices[0] = makeV3d(10.0f, -5.0f, 0.0f);
+        g->morphTargets[0].vertices[1] = makeV3d(30.0f, 15.0f, 12.0f);
+        g->morphTargets[0].vertices[2] = makeV3d(10.0f, 15.0f, 0.0f);
+        g->morphTargets[0].boundingSphere = { { 0.0f, 0.0f, 0.0f }, 0.25f };
+        orig->boundingSphere = { { 0.0f, 0.0f, 0.0f }, 0.0f };
+        const char *error = nil;
+        Atomic *healed = SAStaticModel::TakeAtomic(badSphereClump, &error);
+        assert(healed && !error);
+        assert(healed->boundingSphere.radius > 10.0f);
+        assert(healed->geometry->morphTargets[0].boundingSphere.radius > 10.0f);
+        for(int i = 0; i < 3; i++){
+            V3d d = sub(healed->geometry->morphTargets[0].vertices[i],
+                        healed->boundingSphere.center);
+            assert(length(d) <= healed->boundingSphere.radius + 1.0e-3f);
+        }
+        DestroyAtomic(healed);
+        badSphereClump->destroy();
+    }
+
     // Outdoor street lamps & 2dfx-lit static poles keep mesh drawDist >= 298m / 285m (< 299m non-big)
     assert(SAStaticModel::IsOutdoorStreetLampName("lamppost2"));
     assert(SAStaticModel::IsOutdoorStreetLampName("Gay_lamppost"));

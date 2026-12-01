@@ -470,6 +470,68 @@ void EstimateStreetLampLights(rw::Atomic *bakedAtomic, std::vector<LightEffect> 
     }
 }
 
+void EnsureValidAtomicBoundingSphere(rw::Atomic *a)
+{
+    if(a == nil || a->geometry == nil)
+        return;
+    rw::Geometry *g = a->geometry;
+    if((g->flags & rw::Geometry::NATIVE) || g->numMorphTargets < 1 ||
+       g->morphTargets == nil || g->morphTargets[0].vertices == nil || g->numVertices <= 0)
+        return;
+
+    const rw::V3d *verts = g->morphTargets[0].vertices;
+    rw::Sphere &ms = g->morphTargets[0].boundingSphere;
+    bool curValid = Finite(ms.center) && std::isfinite(ms.radius) && ms.radius > 0.05f;
+    rw::V3d lo = { 1.0e30f, 1.0e30f, 1.0e30f };
+    rw::V3d hi = { -1.0e30f, -1.0e30f, -1.0e30f };
+    bool haveVerts = false;
+    bool enclosesAll = curValid;
+    const double curLimitSq = curValid ? ((double)ms.radius + 0.5) * ((double)ms.radius + 0.5) : 0.0;
+
+    for(int i = 0; i < g->numVertices; i++){
+        const rw::V3d &v = verts[i];
+        if(!Finite(v))
+            continue;
+        if(v.x < lo.x) lo.x = v.x;
+        if(v.y < lo.y) lo.y = v.y;
+        if(v.z < lo.z) lo.z = v.z;
+        if(v.x > hi.x) hi.x = v.x;
+        if(v.y > hi.y) hi.y = v.y;
+        if(v.z > hi.z) hi.z = v.z;
+        haveVerts = true;
+        if(enclosesAll){
+            const double dx = (double)v.x - ms.center.x;
+            const double dy = (double)v.y - ms.center.y;
+            const double dz = (double)v.z - ms.center.z;
+            if(dx * dx + dy * dy + dz * dz > curLimitSq)
+                enclosesAll = false;
+        }
+    }
+    if(haveVerts && (!curValid || !enclosesAll)){
+        rw::V3d center = rw::scale(rw::add(lo, hi), 0.5f);
+        double maxRadiusSq = 0.0;
+        for(int i = 0; i < g->numVertices; i++){
+            const rw::V3d &v = verts[i];
+            if(!Finite(v))
+                continue;
+            const double dx = (double)v.x - center.x;
+            const double dy = (double)v.y - center.y;
+            const double dz = (double)v.z - center.z;
+            const double rSq = dx * dx + dy * dy + dz * dz;
+            if(rSq > maxRadiusSq)
+                maxRadiusSq = rSq;
+        }
+        const double radius = std::sqrt(maxRadiusSq);
+        if(Finite(center) && std::isfinite(radius) && radius <= 1.0e30){
+            ms.center = center;
+            ms.radius = (float)radius;
+        }
+    }
+    if(!Finite(a->boundingSphere.center) || !std::isfinite(a->boundingSphere.radius) ||
+       a->boundingSphere.radius <= 0.05f || !enclosesAll)
+        a->boundingSphere = ms;
+}
+
 rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
 {
     if(error) *error = nil;
@@ -513,6 +575,7 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
         rw::Atomic *a = parts[0].atomic;
         clump->removeAtomic(a);
         a->setFrame(frame);
+        EnsureValidAtomicBoundingSphere(a);
         return a;
     }
 

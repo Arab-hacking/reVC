@@ -1206,46 +1206,66 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 							CVector mid = (bmin + bmax) * 0.5f;
 							CVector halfExt = (bmax - bmin) * 0.5f;
 							float rad = halfExt.Magnitude();
-							if(rad > 1.5f && rad < 4000.0f &&
-							   CPools::GetColModelPool() &&
-							   CPools::GetColModelPool()->EnsureFree(8)){
-								CColModel *col = new CColModel();
-								if(col){
-									col->boundingBox.Set(bmin, bmax);
-									col->boundingSphere.Set(rad, mid);
-									col->level = LEVEL_GENERIC;
-									mi->SetColModel(col, true);
-									if(CPools::GetPtrNodePool() &&
-									   CPools::GetPtrNodePool()->EnsureFree(512)){
-										const CVector &camPos = TheCamera.GetPosition();
-										int cx = CWorld::GetSectorIndexX(camPos.x);
-										int cy = CWorld::GetSectorIndexY(camPos.y);
+								if(rad > 1.5f && rad < 4000.0f &&
+								   CPools::GetColModelPool() &&
+								   CPools::GetColModelPool()->EnsureFree(8)){
+									CColModel *col = new CColModel();
+									if(col){
+										col->boundingBox.Set(bmin, bmax);
+										col->boundingSphere.Set(rad, mid);
+										col->level = LEVEL_GENERIC;
 										std::vector<CEntity*> relink;
-										for(int sy = cy - 8; sy <= cy + 8; sy++){
-											for(int sx = cx - 8; sx <= cx + 8; sx++){
-												CSector *sec = CWorld::GetSector(sx, sy);
-												if(!sec) continue;
-												for(int lk = 0; lk < 2; lk++){
-													CPtrList &lst = sec->m_lists[lk == 0 ? ENTITYLIST_BUILDINGS : ENTITYLIST_BUILDINGS_OVERLAP];
-													for(CPtrNode *nd = lst.first; nd; nd = nd->next){
-														CEntity *ent = (CEntity*)nd->item;
-														if(ent && ent->GetModelIndex() == id && !ent->bIsBIGBuilding){
-															bool dup = false;
-															for(size_t ri = 0; ri < relink.size(); ri++)
-																if(relink[ri] == ent){ dup = true; break; }
-															if(!dup) relink.push_back(ent);
-														}
+										CWorld::AdvanceCurrentScanCode();
+										const uint16 scanCode = CWorld::GetCurrentScanCode();
+										CWorld::ForEachAllocatedSector([&](CSector *sec){
+											static const int kStaticLists[6] = {
+												ENTITYLIST_BUILDINGS, ENTITYLIST_BUILDINGS_OVERLAP,
+												ENTITYLIST_OBJECTS, ENTITYLIST_OBJECTS_OVERLAP,
+												ENTITYLIST_DUMMIES, ENTITYLIST_DUMMIES_OVERLAP
+											};
+											for(int lk = 0; lk < 6; lk++){
+												CPtrList &lst = sec->m_lists[kStaticLists[lk]];
+												for(CPtrNode *nd = lst.first; nd; nd = nd->next){
+													CEntity *ent = (CEntity*)nd->item;
+													if(ent && ent->m_scanCode != scanCode &&
+													   (uint32)ent->GetModelIndex() == id &&
+													   !ent->bIsBIGBuilding){
+														ent->m_scanCode = scanCode;
+														relink.push_back(ent);
 													}
 												}
 											}
-										}
-										for(size_t ri = 0; ri < relink.size(); ri++){
+										});
+										// Remove BEFORE replacing mi's colModel so GetBoundRect() matches
+										// the sectors/lists the entity was originally inserted into.
+										for(size_t ri = 0; ri < relink.size(); ri++)
 											CWorld::Remove(relink[ri]);
-											CWorld::Add(relink[ri]);
+										mi->SetColModel(col, true);
+										for(int lvl = 0; lvl < NUM_LEVELS; lvl++){
+											for(CPtrNode *nd = CWorld::GetBigBuildingList((eLevelName)lvl).first; nd; nd = nd->next){
+												CEntity *bigEnt = (CEntity*)nd->item;
+												if(!bigEnt) continue;
+												CBaseModelInfo *bigMi = CModelInfo::GetModelInfo(bigEnt->GetModelIndex());
+												if(bigMi && bigMi->IsSimple()){
+													CSimpleModelInfo *lodSmi = (CSimpleModelInfo*)bigMi;
+													if(lodSmi->GetRelatedModel() == mi &&
+													   !lodSmi->DoesOwnColModel() &&
+													   lodSmi->GetColModel() == &CTempColModels::ms_colModelBBox)
+														lodSmi->SetColModel(col, false);
+												}
+											}
+										}
+										if(!relink.empty()){
+											if(CPools::GetPtrNodePool()){
+												size_t est = relink.size() * 4 + 256;
+												if(est > 65536) est = 65536;
+												CPools::GetPtrNodePool()->EnsureFree((int32)est);
+											}
+											for(size_t ri = 0; ri < relink.size(); ri++)
+												CWorld::Add(relink[ri]);
 										}
 									}
 								}
-							}
 						}
 					}
 				}

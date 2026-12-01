@@ -862,11 +862,12 @@ void CCustomWorld::LoadIde(void)
             object->SetLodDistances(distances);
             object->m_alpha = 255;
             // Only VC-compatible object flags; BR flags are not LOD IDs.
+            // SA/BR bit 0x20 does not match VC IGNORE_LIGHT and stripping rpGEOMETRYLIGHT
+            // suppresses normal sun shading/shadow receivers on static world meshes.
             object->m_noFade = !!(m.flags & 2);
             object->m_drawLast = !!(m.flags & 4);
             object->m_additive = !!(m.flags & 8);
-            object->m_ignoreLight = !!(m.flags & 0x20) ||
-                (type == MITYPE_TIME && m.timeOn >= 18 && m.timeOff <= 8);
+            object->m_ignoreLight = (type == MITYPE_TIME && m.timeOn >= 18 && m.timeOff <= 8);
             object->m_noZwrite = !!(m.flags & 0x40);
             object->m_noShadows = !!(m.flags & 0x80);
             object->SetColModel(&CTempColModels::ms_colModelBBox);

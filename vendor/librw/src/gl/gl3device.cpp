@@ -2547,7 +2547,7 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	setRenderState(CULLMODE, (void*)CULLNONE);
 	setRenderState(VERTEXALPHA, (void*)0);
 	setRenderState(ALPHATESTFUNC, (void*)ALPHAGREATEREQUAL);
-	setRenderState(ALPHATESTREF, (void*)96);
+	setRenderState(ALPHATESTREF, (void*)48);
 	setAlphaBlend(false);
 	flushGlRenderState();
 
@@ -2617,10 +2617,14 @@ shadowRenderAtomic(Atomic *atomic, InstanceDataHeader *header, bool32 skinned)
 		Material *m = inst->material;
 		const BrMaterialExt *brmat = m ? getBrMaterialExt(m) : nil;
 		bool isCutout = brmat && (brmat->flags & BR_MATF_OPACITY_CUTOUT) != 0;
+		bool isBlend = brmat && (brmat->flags & BR_MATF_OPACITY_BLEND) != 0;
+		bool isSmooth = brmat && (brmat->flags & BR_MATF_SMOOTH_ALPHA) != 0;
 		bool isTerrain = brmat && (brmat->flags & BR_MATF_TERRAIN) != 0;
+		bool hasTexAlpha = (m != nil && m->texture != nil && m->texture->raster != nil &&
+		                    PLUGINOFFSET(Gl3Raster, m->texture->raster, nativeRasterOffset)->hasAlpha);
 		// Let sunlight pass through semi-transparent glass windows/covers,
-		// while keeping cutout foliage/fences and opaque terrain as shadow casters.
-		if(m == nil || (m->color.alpha < 160 && !isCutout)){
+		// while keeping cutout foliage/fences, non-blend opaque/mid-alpha surfaces, and terrain as shadow casters.
+		if(m == nil || (!isCutout && (m->color.alpha < 128 || (m->color.alpha < 160 && isBlend)))){
 			inst++;
 			continue;
 		}
@@ -2631,7 +2635,8 @@ shadowRenderAtomic(Atomic *atomic, InstanceDataHeader *header, bool32 skinned)
 		setTexture(0, m->texture);
 		setAlphaBlend(false);
 
-		bool useAT = getAlphaTest() && !isTerrain;
+		bool needAlphaTest = hasTexAlpha || isCutout || isSmooth || isBlend || matCol.alpha < 255;
+		bool useAT = getAlphaTest() && !isTerrain && needAlphaTest;
 		if(skinned){
 			if(useAT)
 				shadowSkinShader->use();

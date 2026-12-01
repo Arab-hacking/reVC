@@ -1642,7 +1642,7 @@ CRenderer::ScanSectorPoly(RwV2d *poly, int32 numVertices, void (*scanfunc)(CPtrL
 	for(i = 0; i < numVertices; i++){
 		a1 = a2++;
 		if(a2 == numVertices) a2 = 0;
-		if(poly[a1].x > xend)
+		if(TOINT(poly[a1].x) > xend)
 			xend = TOINT(poly[a1].x);
 		if(TOINT(poly[a1].y) != TOINT(poly[a2].y))
 			break;

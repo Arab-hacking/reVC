@@ -18,6 +18,10 @@
 #include "Vehicle.h"
 #include "Ped.h"
 #include "PlayerPed.h"
+#include "Streaming.h"
+#ifdef CUSTOM_MODELS
+#include "CustomModels.h"
+#endif
 #ifdef ANDROID
 #include "Frontend.h"
 #include "Timer.h"
@@ -25,10 +29,90 @@
 
 static bool s_sunShadowActive = false;
 
+enum { MAX_PENDING_SHADOW_CASTERS = 64 };
+struct PendingShadowCaster {
+	int32 modelId;
+	float distSq;
+};
+static PendingShadowCaster s_pendingShadowCasters[MAX_PENDING_SHADOW_CASTERS];
+static int s_pendingShadowCasterCount = 0;
+
+static void
+QueuePendingShadowCaster(int32 modelId, float distSq)
+{
+	if(modelId < 0 || modelId >= NUMSTREAMINFO)
+		return;
+	for(int i = 0; i < s_pendingShadowCasterCount; i++){
+		if(s_pendingShadowCasters[i].modelId == modelId){
+			if(distSq < s_pendingShadowCasters[i].distSq)
+				s_pendingShadowCasters[i].distSq = distSq;
+			return;
+		}
+	}
+	if(s_pendingShadowCasterCount < MAX_PENDING_SHADOW_CASTERS){
+		s_pendingShadowCasters[s_pendingShadowCasterCount++] = { modelId, distSq };
+		return;
+	}
+	int worstIdx = 0;
+	for(int i = 1; i < MAX_PENDING_SHADOW_CASTERS; i++){
+		if(s_pendingShadowCasters[i].distSq > s_pendingShadowCasters[worstIdx].distSq)
+			worstIdx = i;
+	}
+	if(distSq < s_pendingShadowCasters[worstIdx].distSq)
+		s_pendingShadowCasters[worstIdx] = { modelId, distSq };
+}
+
 bool
 CSunShadowMap::IsActive(void)
 {
 	return s_sunShadowActive;
+}
+
+void
+CSunShadowMap::RequestPendingCasters(void)
+{
+	if(s_pendingShadowCasterCount <= 0)
+		return;
+	if(CStreaming::ms_disableStreaming || CRenderer::m_loadingPriority ||
+	   CStreaming::ms_numModelsRequested >= 12 ||
+	   (CStreaming::ms_memoryAvailable > 0 &&
+	    CStreaming::ms_memoryUsed >= (CStreaming::ms_memoryAvailable * 82u) / 100u)){
+		s_pendingShadowCasterCount = 0;
+		return;
+	}
+
+	// Sort nearest pending shadow casters first and queue up to 6 per frame.
+	for(int i = 0; i < s_pendingShadowCasterCount - 1; i++){
+		int best = i;
+		for(int j = i + 1; j < s_pendingShadowCasterCount; j++){
+			if(s_pendingShadowCasters[j].distSq < s_pendingShadowCasters[best].distSq)
+				best = j;
+		}
+		if(best != i){
+			PendingShadowCaster tmp = s_pendingShadowCasters[i];
+			s_pendingShadowCasters[i] = s_pendingShadowCasters[best];
+			s_pendingShadowCasters[best] = tmp;
+		}
+	}
+
+	int queued = 0;
+	for(int i = 0; i < s_pendingShadowCasterCount && queued < 6; i++){
+		int32 id = s_pendingShadowCasters[i].modelId;
+		if(id < 0 || id >= STREAM_OFFSET_TXD)
+			continue;
+		if(CStreaming::ms_aInfoForModel[id].m_loadState != STREAMSTATE_NOTLOADED)
+			continue;
+		bool canLoad = CStreaming::IsObjectInCdImage(id);
+#ifdef CUSTOM_MODELS
+		if(!canLoad && CCustomModels::CanServe(id))
+			canLoad = true;
+#endif
+		if(!canLoad)
+			continue;
+		CStreaming::RequestModel(id, 0);
+		queued++;
+	}
+	s_pendingShadowCasterCount = 0;
 }
 
 #if defined(LIBRW) && defined(RW_GL3)
@@ -37,16 +121,73 @@ static bool
 TryGetRwAtomicWorldSphere(CEntity *ent, CBaseModelInfo *mi, CVector &outCenter, float &outRadius)
 {
 	RwObject *rwObj = ent->m_rwObject != nil ? ent->m_rwObject : mi->GetRwObject();
-	if(rwObj == nil || RwObjectGetType(rwObj) != rpATOMIC)
+	if(rwObj == nil)
 		return false;
-	rw::Atomic *atom = (rw::Atomic*)rwObj;
-	float r = atom->boundingSphere.radius;
-	if(r <= 0.01f)
-		return false;
-	const rw::V3d &lc = atom->boundingSphere.center;
-	outCenter = ent->GetMatrix() * CVector(lc.x, lc.y, lc.z);
-	outRadius = r;
-	return true;
+	if(RwObjectGetType(rwObj) == rpATOMIC){
+		rw::Atomic *atom = (rw::Atomic*)rwObj;
+		float r = atom->boundingSphere.radius;
+		if(r <= 0.01f)
+			return false;
+		const rw::V3d &lc = atom->boundingSphere.center;
+		outCenter = ent->GetMatrix() * CVector(lc.x, lc.y, lc.z);
+		outRadius = r;
+		return true;
+	}
+	if(RwObjectGetType(rwObj) == rpCLUMP){
+		rw::Clump *clump = (rw::Clump*)rwObj;
+		bool have = false;
+		CVector accCenter(0.0f, 0.0f, 0.0f);
+		float accRadius = 0.0f;
+		FORLIST(lnk, clump->atomics){
+			rw::Atomic *atom = rw::Atomic::fromClump(lnk);
+			if(atom == nil || !(atom->object.object.flags & rw::Atomic::RENDER))
+				continue;
+			float r = atom->boundingSphere.radius;
+			if(r <= 0.01f)
+				continue;
+			rw::V3d lc = atom->boundingSphere.center;
+			if(ent->m_rwObject != nil && atom->getFrame() != nil){
+				const rw::Matrix *ltm = atom->getFrame()->getLTM();
+				if(ltm != nil){
+					CVector worldPt(ltm->pos.x + ltm->right.x * lc.x + ltm->up.x * lc.y + ltm->at.x * lc.z,
+					                ltm->pos.y + ltm->right.y * lc.x + ltm->up.y * lc.y + ltm->at.y * lc.z,
+					                ltm->pos.z + ltm->right.z * lc.x + ltm->up.z * lc.y + ltm->at.z * lc.z);
+					lc.x = worldPt.x;
+					lc.y = worldPt.y;
+					lc.z = worldPt.z;
+					goto have_world_sphere;
+				}
+			}
+			{
+				CVector w = ent->GetMatrix() * CVector(lc.x, lc.y, lc.z);
+				lc.x = w.x; lc.y = w.y; lc.z = w.z;
+			}
+have_world_sphere:
+			CVector c(lc.x, lc.y, lc.z);
+			if(!have){
+				accCenter = c;
+				accRadius = r;
+				have = true;
+			}else{
+				float dist = (c - accCenter).Magnitude();
+				if(dist + accRadius <= r){
+					accCenter = c;
+					accRadius = r;
+				}else if(dist + r > accRadius && dist > 1.0e-4f){
+					float newR = 0.5f * (accRadius + dist + r);
+					float t = (newR - accRadius) / dist;
+					accCenter = accCenter + (c - accCenter) * t;
+					accRadius = newR;
+				}
+			}
+		}
+		if(have){
+			outCenter = accCenter;
+			outRadius = accRadius;
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool
@@ -115,7 +256,7 @@ ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, 
 	}
 
 #ifdef ANDROID
-	if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && rawBoundRadius < 2.2f && (!hasGeomSphere || rwRadius < 2.2f))
+	if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && rawBoundRadius < 0.8f && (!hasGeomSphere || rwRadius < 0.8f))
 		return false;
 #endif
 
@@ -133,8 +274,17 @@ ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, 
 	if(ent->m_rwObject == nil){
 		if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && mi->GetRwObject() != nil)
 			ent->CreateRwObject();
-		if(ent->m_rwObject == nil)
+		if(ent->m_rwObject == nil){
+			if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) &&
+			   !ent->bDontStream &&
+			   (!ent->bStreamingDontDelete || (ent->bIsBIGBuilding && ent->bStreamBIGBuilding))){
+				float dx = boundCenter.x - setup.focusWorld.x;
+				float dy = boundCenter.y - setup.focusWorld.y;
+				float dz = boundCenter.z - setup.focusWorld.z;
+				QueuePendingShadowCaster(ent->GetModelIndex(), dx * dx + dy * dy + dz * dz);
+			}
 			return false;
+		}
 	}
 
 	return true;
@@ -209,12 +359,14 @@ CSunShadowMap::Render(void)
 	s_sunShadowActive = false;
 
 	if(!GL3Atmosphere::Enabled || Scene.camera == nil || !CGame::CanSeeOutSideFromCurrArea()){
+		s_pendingShadowCasterCount = 0;
 		rw::gl3::disableShadowMap();
 		return;
 	}
 #ifdef ANDROID
 	int8 mobTier = FrontEndMenuManager.m_PrefsMobileGraphics;
 	if(mobTier <= CMenuManager::MOBILE_GFX_LOW){
+		s_pendingShadowCasterCount = 0;
 		rw::gl3::disableShadowMap();
 		return;
 	}
@@ -228,6 +380,7 @@ CSunShadowMap::Render(void)
 		return;
 	}
 #endif
+	s_pendingShadowCasterCount = 0;
 
 	float rawShad = CTimeCycle::GetShadowStrength() / 255.0f;
 	float cloudFactor = 1.0f - 0.55f * GL3Atmosphere::Clamp01(CWeather::CloudCoverage)
@@ -244,11 +397,11 @@ CSunShadowMap::Render(void)
 		SunShadowMath::MakeVec3(camPos.x, camPos.y, camPos.z),
 		SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
 #ifdef ANDROID
-		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 96.0f : 72.0f,
-		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 240.0f : 195.0f,
+		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 110.0f : 88.0f,
+		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 260.0f : 220.0f,
 #else
-		112.0f,
-		280.0f,
+		128.0f,
+		300.0f,
 #endif
 		rw::gl3::SHADOW_MAP_SIZE);
 
@@ -279,13 +432,13 @@ CSunShadowMap::Render(void)
 
 	CPed *playerPed = FindPlayerPed();
 	float refZ = playerPed ? Max(camPos.z, playerPed->GetPosition().z) : camPos.z;
-	const float skyFloaterMinZ = refZ + 125.0f;
+	const float skyFloaterMinZ = refZ + 220.0f;
 
 	// Expand XY sector scan upstream toward the sun so tall buildings/trees cast shadows into view
 #ifdef ANDROID
-	const float casterMargin = 85.0f;
+	const float casterMargin = (mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 115.0f : 95.0f;
 #else
-	const float casterMargin = 150.0f;
+	const float casterMargin = 165.0f;
 #endif
 	const float minWorldX = setup.focusWorld.x - (setup.halfExtentXY + casterMargin);
 	const float maxWorldX = setup.focusWorld.x + (setup.halfExtentXY + casterMargin);

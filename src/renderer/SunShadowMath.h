@@ -145,7 +145,7 @@ inline ShadowSetup ComputeSunShadowSetup(
 		? MakeVec3(camForward.x / fwdLen, camForward.y / fwdLen, camForward.z / fwdLen)
 		: MakeVec3(0.0f, 0.0f, 0.0f);
 	float pitchDown = (cf.z < 0.0f) ? -cf.z : 0.0f;
-	float leadDist = (fwdLen > 1.0e-4f) ? (halfExtentXY * (0.42f + 0.28f * pitchDown)) : 0.0f;
+	float leadDist = (fwdLen > 1.0e-4f) ? (halfExtentXY * (0.34f + 0.20f * pitchDown)) : 0.0f;
 	float focusOffsetZ = (cf.z < 0.0f) ? (cf.z * leadDist) : 0.0f;
 	Vec3 focus = MakeVec3(
 		camPos.x + cf.x * leadDist,
