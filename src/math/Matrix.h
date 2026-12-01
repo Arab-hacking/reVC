@@ -144,10 +144,16 @@ CMatrix operator*(const CMatrix &m1, const CMatrix &m2);
 inline CVector MultiplyInverse(const CMatrix &mat, const CVector &vec)
 {
 	CVector v(vec.x - mat.px, vec.y - mat.py, vec.z - mat.pz);
-	return CVector(
-		mat.rx * v.x + mat.ry * v.y + mat.rz * v.z,
-		mat.fx * v.x + mat.fy * v.y + mat.fz * v.z,
-		mat.ux * v.x + mat.uy * v.y + mat.uz * v.z);
+	float rx2 = mat.rx * mat.rx + mat.ry * mat.ry + mat.rz * mat.rz;
+	float fx2 = mat.fx * mat.fx + mat.fy * mat.fy + mat.fz * mat.fz;
+	float ux2 = mat.ux * mat.ux + mat.uy * mat.uy + mat.uz * mat.uz;
+	float outX = mat.rx * v.x + mat.ry * v.y + mat.rz * v.z;
+	float outY = mat.fx * v.x + mat.fy * v.y + mat.fz * v.z;
+	float outZ = mat.ux * v.x + mat.uy * v.y + mat.uz * v.z;
+	if(rx2 > 1.0e-12f && (rx2 - 1.0f > 1.0e-4f || 1.0f - rx2 > 1.0e-4f)) outX /= rx2;
+	if(fx2 > 1.0e-12f && (fx2 - 1.0f > 1.0e-4f || 1.0f - fx2 > 1.0e-4f)) outY /= fx2;
+	if(ux2 > 1.0e-12f && (ux2 - 1.0f > 1.0e-4f || 1.0f - ux2 > 1.0e-4f)) outZ /= ux2;
+	return CVector(outX, outY, outZ);
 }
 
 

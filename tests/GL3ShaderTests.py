@@ -551,6 +551,29 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertIn("setTexture(7,", pipes_cpp)
         self.assertIn("uniform sampler2D tex6;", pipes_cpp)
         self.assertIn("uniform sampler2D tex7;", pipes_cpp)
+        self.assertIn("u_terrainMaskFlipV", pipes_cpp)
+        self.assertIn("u_terrainAlphaFade", pipes_cpp)
+        self.assertIn('registerUniform("u_terrainMaskFlipV"', pipes_cpp)
+        self.assertIn('registerUniform("u_terrainAlphaFade"', pipes_cpp)
+        self.assertIn("IsGpuTerrainSplatMaterial", pipes_cpp.split("AtomicFirstPass(", 1)[1].split("\n}\n", 1)[0])
+        self.assertIn("TryRenderTerrainMesh(", pipes_cpp.split("RenderBlendPass(", 1)[1].split("\n}\n", 1)[0])
+
+        def extract_pipe_cstr(var):
+            blk = pipes_cpp.split("static const char *" + var + " =\n", 1)[1].split(";\n", 1)[0]
+            return "".join(ast.literal_eval(t) for t in re.findall(r'"(?:[^"\\]|\\.)*"', blk))
+
+        ter_vs = extract_pipe_cstr("neoTerrain_vert_src")
+        ter_fs = extract_pipe_cstr("neoTerrain_frag_src")
+        ter_try = pipes_cpp.split("TryRenderTerrainMesh(", 1)[1].split("\n}\n", 1)[0]
+        # Mask UV must come straight from in_tex0 (not stage 0's u_uvMatrix), and mask tex must not force CLAMP.
+        self.assertNotIn("u_uvMatrix", ter_vs)
+        self.assertIn("v_tex0 = in_tex0;", ter_vs)
+        self.assertNotIn("m->texture->setAddressU(Texture::CLAMP)", ter_try)
+        self.assertNotIn("m->texture->setAddressV(Texture::CLAMP)", ter_try)
+        self.assertEqual(re.findall(r'(?<![A-Za-z0-9_])\d+\.\d*[fF]\b', ter_vs + ter_fs), [])
+        ter_declared_u = (set(re.findall(r'\buniform\s+\w+\s+(\w+)(?:\[\w+\])?\s*;', h_vs + h_fs + ter_vs + ter_fs)))
+        ter_used_u = set(re.findall(r'\b(u_[A-Za-z0-9_]+)\b', ter_vs + ter_fs))
+        self.assertEqual(ter_used_u - ter_declared_u, set())
 
         # Water RT planar reflection + pass wrappers + SkyUnderColor
         self.assertIn("u_waterReflVP", water_cpp)

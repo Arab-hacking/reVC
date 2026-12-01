@@ -28,6 +28,7 @@
 #include "Zones.h"
 #include "ZoneCull.h"
 #include "CdStream.h"
+#include <cmath>
 #include <vector>
 #include "FileLoader.h"
 #include "ColRecordBounds.h"
@@ -2117,7 +2118,22 @@ CFileLoader::LoadCarGenerator(const char *line, int32 iplId)
 }
 
 static void
-BuildMatrixFromQuatPos(RwMatrix *xform, const float pos[3], const float quat[4])
+ScaleMatrixAxes(RwMatrix *xform, const float scale[3])
+{
+	if(scale == nil)
+		return;
+	const float sx = (std::isfinite(scale[0]) && std::fabs(scale[0]) >= 1.0e-4f) ? scale[0] : 1.0f;
+	const float sy = (std::isfinite(scale[1]) && std::fabs(scale[1]) >= 1.0e-4f) ? scale[1] : 1.0f;
+	const float sz = (std::isfinite(scale[2]) && std::fabs(scale[2]) >= 1.0e-4f) ? scale[2] : 1.0f;
+	if(sx == 1.0f && sy == 1.0f && sz == 1.0f)
+		return;
+	xform->right.x *= sx; xform->right.y *= sx; xform->right.z *= sx;
+	xform->up.x    *= sy; xform->up.y    *= sy; xform->up.z    *= sy;
+	xform->at.x    *= sz; xform->at.y    *= sz; xform->at.z    *= sz;
+}
+
+static void
+BuildMatrixFromQuatPos(RwMatrix *xform, const float pos[3], const float quat[4], const float scale[3] = nil)
 {
 	double norm = (double)quat[0]*quat[0] + (double)quat[1]*quat[1] +
 	              (double)quat[2]*quat[2] + (double)quat[3]*quat[3];
@@ -2144,6 +2160,7 @@ BuildMatrixFromQuatPos(RwMatrix *xform, const float pos[3], const float quat[4])
 	xform->right.z = xz - wy;
 	xform->up.z    = yz + wx;
 	xform->at.z    = 1.0f - (xx + yy);
+	ScaleMatrixAxes(xform, scale);
 	xform->pos.x   = pos[0];
 	xform->pos.y   = pos[1];
 	xform->pos.z   = pos[2];
@@ -2198,8 +2215,12 @@ CreatePlacedObjectInstance(int id, int area, RwMatrix *xform)
 		}else
 			entity->bUsesCollision = false;
 
-		if(col && entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
-			entity->bUnderwater = true;
+		if(col){
+			const CVector &u = entity->GetMatrix().GetUp();
+			const float upMag = std::sqrt(u.x*u.x + u.y*u.y + u.z*u.z);
+			if(entity->GetPosition().z + col->boundingBox.min.z * upMag < 6.0f)
+				entity->bUnderwater = true;
+		}
 	}else{
 		entity = new CDummyObject;
 		entity->SetModelIndexNoCreate(id);
@@ -2225,8 +2246,14 @@ CreatePlacedObjectInstance(int id, int area, RwMatrix *xform)
 void
 CFileLoader::LoadObjectInstance(int id, int area, const float pos[3], const float quat[4])
 {
+	LoadObjectInstance(id, area, pos, quat, nil);
+}
+
+void
+CFileLoader::LoadObjectInstance(int id, int area, const float pos[3], const float quat[4], const float scale[3])
+{
 	RwMatrix *xform = RwMatrixCreate();
-	BuildMatrixFromQuatPos(xform, pos, quat);
+	BuildMatrixFromQuatPos(xform, pos, quat, scale);
 	CreatePlacedObjectInstance(id, area, xform);
 }
 
@@ -2249,6 +2276,9 @@ CFileLoader::LoadObjectInstance(const char *line)
 		angle = -RADTODEG(2.0f * Acos(angle));
 		xform = RwMatrixCreate();
 		RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
+		const float sc[3] = { scale.x, scale.y, scale.z };
+		ScaleMatrixAxes(xform, sc);
+		RwMatrixUpdate(xform);
 		RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
 		CreatePlacedObjectInstance(id, (int)area, xform);
 		return;
@@ -2262,6 +2292,9 @@ CFileLoader::LoadObjectInstance(const char *line)
 		angle = -RADTODEG(2.0f * Acos(angle));
 		xform = RwMatrixCreate();
 		RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
+		const float sc[3] = { scale.x, scale.y, scale.z };
+		ScaleMatrixAxes(xform, sc);
+		RwMatrixUpdate(xform);
 		RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
 		CreatePlacedObjectInstance(id, 0, xform);
 		return;

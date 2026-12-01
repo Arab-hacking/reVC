@@ -153,6 +153,27 @@ bool Identity(const rw::Matrix &m)
            m.pos.x == 0 && m.pos.y == 0 && m.pos.z == 0;
 }
 
+// Static models placed via .ipl discard the DFF clump root frame in native
+// SetRelatedModelInfoCB (RpAtomicSetFrame(atomic, RwFrameCreate())), and their
+// .col/.cls collisions are never shifted by FrameList. Keep only sub-part
+// transforms strictly beneath clump->getFrame() for multi-atomic clumps.
+static rw::Matrix ClumpRelativeLTM(const rw::Clump *clump, const rw::Frame *frame)
+{
+    rw::Matrix out;
+    out.setIdentity();
+    if(frame == nil)
+        return out;
+    const rw::Frame *root = clump ? clump->getFrame() : nil;
+    std::vector<const rw::Frame*> chain;
+    for(const rw::Frame *cur = frame; cur != nil && cur != root && chain.size() < 64; cur = cur->getParent())
+        chain.push_back(cur);
+    for(size_t i = chain.size(); i > 0; i--){
+        rw::Matrix tmp = out;
+        rw::Matrix::mult(&out, &chain[i - 1]->matrix, &tmp);
+    }
+    return out;
+}
+
 struct Part {
     rw::Atomic *atomic;
     rw::Matrix matrix;
@@ -285,6 +306,16 @@ void ExtractClumpLights(rw::Clump *clump, std::vector<LightEffect> &out)
     if(clump == nil || s_geo2dfxOffset <= 0)
         return;
 
+    int renderableCount = 0;
+    FORLIST(lnk, clump->atomics){
+        rw::Atomic *a = rw::Atomic::fromClump(lnk);
+        if(a == nil || !(a->object.object.flags & rw::Atomic::RENDER) || a->geometry == nil)
+            continue;
+        rw::Geometry *g = a->geometry;
+        if(g->numTriangles > 0 || (g->meshHeader && g->meshHeader->totalIndices > 0))
+            renderableCount++;
+    }
+
     FORLIST(lnk, clump->atomics){
         rw::Atomic *a = rw::Atomic::fromClump(lnk);
         if(a == nil || a->geometry == nil)
@@ -295,8 +326,8 @@ void ExtractClumpLights(rw::Clump *clump, std::vector<LightEffect> &out)
 
         bool hasLtm = false;
         rw::Matrix ltm;
-        if(a->getFrame() != nil){
-            ltm = *a->getFrame()->getLTM();
+        if(renderableCount > 1 && a->getFrame() != nil){
+            ltm = ClumpRelativeLTM(clump, a->getFrame());
             hasLtm = Finite(ltm) && !Identity(ltm);
         }
 
@@ -554,21 +585,22 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
             return Fail(error, "renderable atomic has no triangles/vertices");
         if(rw::skinGlobals.geoOffset > 0 && rw::Skin::get(g))
             return Fail(error, "skinned geometry is not a static object");
-        rw::Matrix matrix = *a->getFrame()->getLTM();
+        rw::Matrix matrix = ClumpRelativeLTM(clump, a->getFrame());
         if(!Finite(matrix)) return Fail(error, "non-finite frame transform");
         parts.push_back({ a, matrix, triangles, meshOnly });
     }
     if(parts.empty()) return Fail(error, "clump has no visible geometry");
 
-    if(parts.size() == 1 && Identity(parts[0].matrix)){
-        // InitClump must first uninstance foreign native geometry. Otherwise
-        // detaching it here leaves an atomic that the current renderer cannot
-        // draw, even though the single-atomic fast path needs no CPU copy.
+    if(parts.size() == 1){
+        // Single-atomic static models discard FrameList in native VC/SA/BR
+        // (SetRelatedModelInfoCB -> RpAtomicSetFrame(atomic, RwFrameCreate())),
+        // and their .col/.cls collisions stay in unshifted geometry space.
+        // InitClump must first uninstance foreign native geometry so the
+        // current renderer can draw the detached atomic without a CPU copy.
         rw::Geometry *g = parts[0].atomic->geometry;
         if((g->flags & rw::Geometry::NATIVE) &&
            (g->instData == nil || g->instData->platform != rw::platform))
             return Fail(error, "cannot render foreign native geometry");
-        // The overwhelmingly common SA static DFF needs no extra vertex copy.
         // Material->texture still points into the IDE-selected current TXD.
         rw::Frame *frame = rw::Frame::create();
         if(frame == nil) return Fail(error, "cannot allocate atomic frame");

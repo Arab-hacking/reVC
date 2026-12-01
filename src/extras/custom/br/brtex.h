@@ -411,13 +411,24 @@ static inline bool bakeTerrain(const br::TerrainRecipe& r, const std::function<b
     for (int i = 0; i < 4; i++) if (!r.layers[i].empty() && load(r.layers[i], lay[i]) && !lay[i].mips.empty()) { have[i] = true; nLay++; }
     if (!nLay) { if (!haveMask) return false; out = mask; out.name = r.tex; return true; }   // слоёв нет — хоть маску (лучше, чем ничего)
     if (size < 16) size = 16; if (size > 2048) size = 2048;
-    // tiles <= 0 -> авто: шейдер BR берёт UV слоёв как мировые XY / 5 м, т.е. на чанк шириной extent приходится extent/5 повторов
-    if (tiles <= 0.f) tiles = r.extent > 1.f ? r.extent / 5.f : 8.f;
-    if (tiles > size / 4.f) tiles = size / 4.f;
+    // tiles <= 0 -> авто: шейдер BR берёт UV слоёв как мировые XY / 5 м, т.е. на чанк (extentX x extentY)
+    // приходятся независимые повторы по X и Y — прямоугольные чанки не растягиваются.
+    float tilesX = tiles > 0.f ? tiles : (r.extentX > 1.f ? r.extentX / 5.f : (r.extent > 1.f ? r.extent / 5.f : 8.f));
+    float tilesY = tiles > 0.f ? tiles : (r.extentY > 1.f ? r.extentY / 5.f : (r.extent > 1.f ? r.extent / 5.f : 8.f));
+    float maxTiles = std::max(tilesX, tilesY);
+    if (maxTiles > size / 4.f) {
+        float clampScale = (size / 4.f) / maxTiles;
+        tilesX *= clampScale;
+        tilesY *= clampScale;
+        maxTiles = size / 4.f;
+    }
+    auto sanitizeScale = [](float s) -> float {
+        return (std::isfinite(s) && s > 0.01f && s <= 1000.f) ? s : 1.f;
+    };
     // слои: уменьшаем до размера одного повтора (size / tiles), чтобы не алиасило
     const Mip* lm[4] = { nullptr, nullptr, nullptr, nullptr }; std::vector<Mip> tmp; tmp.reserve(8);
     for (int i = 0; i < 4; i++) if (have[i]) {
-        float rep = tiles * (r.scale[i] > 0.01f ? r.scale[i] : 1.f); uint32_t want = std::max<uint32_t>(4, (uint32_t)(size / rep));
+        float rep = maxTiles * sanitizeScale(r.scale[i]); uint32_t want = std::max<uint32_t>(4, (uint32_t)(size / rep));
         // Не редуцировать слой ниже 64px: на больших чанках want*2 выходит
         // единиц пикселей, слой вырождается в свой средний цвет и запекание
         // превращается в плоские поля по маске (деталь текстуры теряется).
@@ -442,7 +453,9 @@ static inline bool bakeTerrain(const br::TerrainRecipe& r, const std::function<b
         if (sum <= 1e-4f) { for (int i = 0; i < 4; i++) if (have[i]) { w[i] = 1; sum = 1; break; } }
         float acc[3] = { 0, 0, 0 };
         for (int i = 0; i < 4; i++) if (w[i] > 0) {
-            float rep = tiles * (r.scale[i] > 0.01f ? r.scale[i] : 1.f), px[4]; sampleWrap(*lm[i], u * rep, v * rep, px);
+            float sc = sanitizeScale(r.scale[i]);
+            float repX = tilesX * sc, repY = tilesY * sc, px[4];
+            sampleWrap(*lm[i], u * repX, v * repY, px);
             for (int k = 0; k < 3; k++) acc[k] += px[k] * w[i] / sum;
         }
         uint8_t* d = &o.rgba[((size_t)y * size + x) * 4]; for (int k = 0; k < 3; k++) d[k] = (uint8_t)std::min(255.f, acc[k] + 0.5f); d[3] = 255;

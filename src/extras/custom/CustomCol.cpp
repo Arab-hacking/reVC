@@ -399,10 +399,6 @@ FixBounds(const Block &b, float radius[1], float center[3], float bmin[3], float
 	memcpy(center, b.center, 12);
 	memcpy(bmin, b.bmin, 12);
 	memcpy(bmax, b.bmax, 12);
-#ifndef ANDROID
-	if(b.bounds)
-		return;
-#endif
 
 	float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
 	for(i = 0; i < b.nS; i++){
@@ -429,7 +425,6 @@ FixBounds(const Block &b, float radius[1], float center[3], float bmin[3], float
 			if(f > mx[k]) mx[k] = f;
 		}
 	}
-#ifdef ANDROID
 	if(b.bounds){
 		if(mn[0] <= mx[0]){
 			for(int k = 0; k < 3; k++){
@@ -483,10 +478,6 @@ FixBounds(const Block &b, float radius[1], float center[3], float bmin[3], float
 		}
 		return;
 	}
-#else
-	if(mn[0] > mx[0])
-		return;				// no geometry at all, nothing to build
-#endif
 
 	memcpy(bmin, mn, 12);
 	memcpy(bmax, mx, 12);

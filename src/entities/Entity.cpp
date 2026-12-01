@@ -267,6 +267,14 @@ CEntity::GetBoundRadius(void)
 	// keeps the entity from claiming space it does not occupy.
 	if(col == nil)
 		return 0.0f;
+	const CMatrix &mat = GetMatrix();
+	const float rx2 = mat.GetRight().MagnitudeSqr();
+	const float fx2 = mat.GetForward().MagnitudeSqr();
+	const float ux2 = mat.GetUp().MagnitudeSqr();
+	float maxSq = rx2 > fx2 ? rx2 : fx2;
+	if(ux2 > maxSq) maxSq = ux2;
+	if(maxSq > 1.0e-12f && (maxSq - 1.0f > 1.0e-4f || 1.0f - maxSq > 1.0e-4f))
+		return col->boundingSphere.radius * Sqrt(maxSq);
 	return col->boundingSphere.radius;
 }
 

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <math.h>
 
 #include "rwbase.h"
 #include "rwerror.h"
@@ -500,9 +501,14 @@ Atomic::getWorldBoundingSphere(void)
 	   (this->object.object.privateFlags & WORLDBOUNDDIRTY) == 0)
 		return s;
 	Matrix *ltm = this->getFrame()->getLTM();
-	// TODO: support scaling
 	V3d::transformPoints(&s->center, &this->boundingSphere.center, 1, ltm);
-	s->radius = this->boundingSphere.radius;
+	float sx2 = dot(ltm->right, ltm->right);
+	float sy2 = dot(ltm->up, ltm->up);
+	float sz2 = dot(ltm->at, ltm->at);
+	float maxScaleSq = sx2 > sy2 ? sx2 : sy2;
+	if(sz2 > maxScaleSq) maxScaleSq = sz2;
+	float scale = (maxScaleSq > 1.0e-12f && fabsf(maxScaleSq - 1.0f) > 1.0e-4f) ? sqrtf(maxScaleSq) : 1.0f;
+	s->radius = this->boundingSphere.radius * scale;
 	this->object.object.privateFlags &= ~WORLDBOUNDDIRTY;
 	return s;
 }

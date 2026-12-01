@@ -732,6 +732,220 @@ static void TestStage1FormatsPluginsAndUniforms(void)
 	rw::setEnvMapCoef(0.85f);
 	Check(Near(rw::getEnvMapCoef(), 0.85f), "envMapCoef round-trip");
 
+	// 1d. Terrain UV0 repair, gen.textures2 fallback, landscapeScale*, single-layer
+	// landscapeMap planar tiling, rectangular bakeTerrain proportions, and CLSF/BOLL parity.
+	{
+		auto buildTerrainTestDff = [&](const char *matName, bool useTex2, bool collapsedUv, float scaleR, float scaleG) {
+			std::vector<uint8> fx;
+			PutU32(fx, 10); PutU32(fx, 10);
+			auto addKey = [&](const char *k) {
+				uint32 len = (uint32)std::strlen(k);
+				PutU32(fx, len);
+				fx.insert(fx.end(), k, k + len);
+			};
+			if(!useTex2){
+				PutU32(fx, 1);
+				addKey("landscapeMapR"); { std::vector<uint8> tc = MakeTextureChunk("lay_r.png"); Append(fx, tc); }
+				PutU32(fx, 0);
+			}else{
+				// Mask only in textures (1), and 4 detail layers in textures2 (2)
+				PutU32(fx, 1);
+				addKey("landscapeMask"); { std::vector<uint8> tc = MakeTextureChunk("ter_mask"); Append(fx, tc); }
+				PutU32(fx, 4);
+				addKey("landscapeMapR"); { std::vector<uint8> tc = MakeTextureChunk("lay_r.png"); Append(fx, tc); }
+				addKey("landscapeMapG"); { std::vector<uint8> tc = MakeTextureChunk("lay_g.png"); Append(fx, tc); }
+				addKey("landscapeMapB"); { std::vector<uint8> tc = MakeTextureChunk("lay_b.png"); Append(fx, tc); }
+				addKey("landscapeMapA"); { std::vector<uint8> tc = MakeTextureChunk("lay_a.png"); Append(fx, tc); }
+			}
+			// float params
+			PutU32(fx, 4);
+			addKey("landscapeScaleR"); PutF32(fx, scaleR);
+			addKey("landscapeScaleG"); PutF32(fx, scaleG);
+			addKey("landscapeScaleB"); PutF32(fx, 4.0f);
+			addKey("landscapeScaleA"); PutF32(fx, 0.5f);
+			PutU32(fx, 0); // vec2
+			PutU32(fx, 0); // vec3
+			PutU32(fx, 0); // vec4
+			PutU32(fx, 0); // mat4
+			PutU32(fx, 1); addKey("materialName");
+			{ uint32 ml = (uint32)std::strlen(matName); PutU32(fx, ml); fx.insert(fx.end(), matName, matName + ml); }
+			PutU32(fx, 0); // int
+
+			std::vector<uint8> matStruct;
+			PutU32(matStruct, 0);
+			matStruct.push_back(255); matStruct.push_back(255); matStruct.push_back(255); matStruct.push_back(255);
+			PutU32(matStruct, 0); PutU32(matStruct, useTex2 ? 1 : 0);
+			PutF32(matStruct, 1.f); PutF32(matStruct, 0.f); PutF32(matStruct, 1.f);
+			std::vector<uint8> matBody;
+			Append(matBody, Chunk(br::rwSTRUCT, matStruct));
+			if(useTex2) Append(matBody, MakeTextureChunk("ter_mask"));
+			Append(matBody, Chunk(br::rwEXTENSION, Chunk(br::rwMATFX, fx)));
+			std::vector<uint8> mlS; PutU32(mlS, 1); PutU32(mlS, 0xFFFFFFFFu);
+			std::vector<uint8> mlB; Append(mlB, Chunk(br::rwSTRUCT, mlS)); Append(mlB, Chunk(br::rwMATERIAL, matBody));
+
+			// 3 vertices spanning 20m x 10m rectangle: (0,0,0), (20,0,0), (20,10,0)
+			std::vector<uint8> gs;
+			PutU32(gs, 0x02u | 0x04u | 0x10u | (1u << 16));
+			PutU32(gs, 1); PutU32(gs, 3); PutU32(gs, 1);
+			for(int i = 0; i < 3; i++){
+				if(collapsedUv){
+					PutF32(gs, 0.0f); PutF32(gs, 0.0f);
+				}else{
+					PutF32(gs, i == 0 ? 0.1f : 0.9f); PutF32(gs, i == 2 ? 0.8f : 0.2f);
+				}
+			}
+			PutU16(gs, 1); PutU16(gs, 0); PutU16(gs, 0); PutU16(gs, 2);
+			PutF32(gs, 10.f); PutF32(gs, 5.f); PutF32(gs, 0.f); PutF32(gs, 12.f);
+			PutU32(gs, 1); PutU32(gs, 1);
+			PutF32(gs, 0.f);  PutF32(gs, 0.f);  PutF32(gs, 0.f);
+			PutF32(gs, 20.f); PutF32(gs, 0.f);  PutF32(gs, 0.f);
+			PutF32(gs, 20.f); PutF32(gs, 10.f); PutF32(gs, 0.f);
+			for(int i = 0; i < 3; i++){ PutF32(gs, 0.f); PutF32(gs, 0.f); PutF32(gs, 1.f); }
+
+			std::vector<uint8> gb; Append(gb, Chunk(br::rwSTRUCT, gs)); Append(gb, Chunk(br::rwMATLIST, mlB)); Append(gb, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> gls; PutU32(gls, 1); std::vector<uint8> glb; Append(glb, Chunk(br::rwSTRUCT, gls)); Append(glb, Chunk(br::rwGEOMETRY, gb));
+			std::vector<uint8> fl; PutU32(fl, 1); for(int i = 0; i < 12; i++) PutF32(fl, (i == 0 || i == 4 || i == 8) ? 1.f : 0.f); PutU32(fl, 0xFFFFFFFFu); PutU32(fl, 0);
+			std::vector<uint8> flb; Append(flb, Chunk(br::rwSTRUCT, fl)); Append(flb, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> ats; PutU32(ats, 0); PutU32(ats, 0); PutU32(ats, 5); PutU32(ats, 0);
+			std::vector<uint8> atb; Append(atb, Chunk(br::rwSTRUCT, ats)); Append(atb, Chunk(br::rwEXTENSION, {}));
+			std::vector<uint8> cls; PutU32(cls, 1); PutU32(cls, 0); PutU32(cls, 0);
+			std::vector<uint8> clb; Append(clb, Chunk(br::rwSTRUCT, cls)); Append(clb, Chunk(br::rwFRAMELIST, flb)); Append(clb, Chunk(br::rwGEOMLIST, glb)); Append(clb, Chunk(br::rwATOMIC, atb)); Append(clb, Chunk(br::rwEXTENSION, {}));
+			return Chunk(br::rwCLUMP, clb);
+		};
+
+		// 1d-1: pbrTerrain with gen.textures2, invalid landscapeScaleG=-5.0, and collapsed UV0
+		std::vector<uint8> terDff = buildTerrainTestDff("pbrTerrain", true, true, 2.0f, -5.0f);
+		br::RwFixStats terSt;
+		Check(br::normalizeDffToSA(terDff, terSt), "normalizeDffToSA pbrTerrain");
+		Check(terSt.recipes.size() == 1, "pbrTerrain recipe extracted");
+		const br::TerrainRecipe &rec = terSt.recipes[0];
+		Check(rec.layers[0] == "lay_r" && rec.layers[1] == "lay_g" &&
+		      rec.layers[2] == "lay_b" && rec.layers[3] == "lay_a",
+		      "pbrTerrain layers populated from gen.textures2 fallback");
+		Check(Near(rec.scale[0], 2.0f) && Near(rec.scale[1], 1.0f) &&
+		      Near(rec.scale[2], 4.0f) && Near(rec.scale[3], 0.5f),
+		      "landscapeScaleR/G/B/A parsed and negative scale sanitized to 1.0");
+		Check(Near(rec.extentX, 20.0f) && Near(rec.extentY, 10.0f),
+		      "rectangular chunk extentX/extentY preserved in TerrainRecipe");
+
+		rw::StreamMemory terMem;
+		terMem.open(terDff.data(), (rw::uint32)terDff.size());
+		Check(rw::findChunk(&terMem, rw::ID_CLUMP, nil, nil), "find pbrTerrain clump");
+		rw::Clump *terClump = rw::Clump::streamRead(&terMem);
+		Check(terClump != nil && !terClump->atomics.isEmpty(), "read pbrTerrain clump");
+		rw::Atomic *terAt = rw::Atomic::fromClump(terClump->atomics.link.next);
+		rw::TexCoords *terUv = terAt->geometry->texCoords[0];
+		Check(terUv != nil, "pbrTerrain texCoords[0] present");
+		Check(Near(terUv[0].u, 0.0f) && Near(terUv[0].v, 1.0f) &&
+		      Near(terUv[1].u, 1.0f) && Near(terUv[1].v, 1.0f) &&
+		      Near(terUv[2].u, 1.0f) && Near(terUv[2].v, 0.0f),
+		      "collapsed pbrTerrain UV0 repaired to [0, 1] planar coordinates");
+		terClump->destroy();
+
+		// 1d-2: single-layer landscapeMap with collapsed UV0 gets tiled world-space planar UVs
+		std::vector<uint8> landDff = buildTerrainTestDff("landscapeMap", false, true, 3.0f, 1.0f);
+		br::RwFixStats landSt;
+		Check(br::normalizeDffToSA(landDff, landSt), "normalizeDffToSA landscapeMap");
+		rw::StreamMemory landMem;
+		landMem.open(landDff.data(), (rw::uint32)landDff.size());
+		Check(rw::findChunk(&landMem, rw::ID_CLUMP, nil, nil), "find landscapeMap clump");
+		rw::Clump *landClump = rw::Clump::streamRead(&landMem);
+		Check(landClump != nil && !landClump->atomics.isEmpty(), "read landscapeMap clump");
+		rw::Atomic *landAt = rw::Atomic::fromClump(landClump->atomics.link.next);
+		rw::TexCoords *landUv = landAt->geometry->texCoords[0];
+		Check(landUv != nil, "landscapeMap texCoords[0] present");
+		// 20m * 0.2 * 3.0 = 12.0, 10m * 0.2 * 3.0 = 6.0
+		Check(Near(landUv[0].u, 0.0f) && Near(landUv[0].v, 0.0f) &&
+		      Near(landUv[1].u, 12.0f) && Near(landUv[1].v, 0.0f) &&
+		      Near(landUv[2].u, 12.0f) && Near(landUv[2].v, -6.0f),
+		      "collapsed single-layer landscapeMap UV0 tiled proportionally without stretching");
+		landClump->destroy();
+
+		// 1d-3: bakeTerrain separates tilesX vs tilesY for rectangular extentX != extentY
+		brtex::Texture maskTex;
+		maskTex.name = "rect_mask";
+		maskTex.hasAlpha = true;
+		{
+			brtex::Mip m; m.w = 4; m.h = 4; m.rgba.resize(4 * 4 * 4);
+			for(size_t i = 0; i < 16; i++){
+				m.rgba[i*4+0] = 255; m.rgba[i*4+1] = 0; m.rgba[i*4+2] = 0; m.rgba[i*4+3] = 0;
+			}
+			maskTex.mips.push_back(m);
+		}
+		brtex::Texture layTex;
+		layTex.name = "checker_lay";
+		{
+			brtex::Mip m; m.w = 4; m.h = 4; m.rgba.resize(4 * 4 * 4, 255);
+			for(int y = 0; y < 4; y++){
+				for(int x = 0; x < 4; x++){
+					uint8_t v = ((x < 2) == (y < 2)) ? 255 : 0;
+					size_t p = (size_t)(y * 4 + x) * 4;
+					m.rgba[p+0] = v; m.rgba[p+1] = v; m.rgba[p+2] = v; m.rgba[p+3] = 255;
+				}
+			}
+			layTex.mips.push_back(m);
+		}
+		br::TerrainRecipe rectRec;
+		rectRec.tex = "rect_mask";
+		rectRec.layers[0] = "checker_lay";
+		rectRec.scale[0] = 1.0f;
+		rectRec.extentX = 20.0f; // 20 * 0.2 * 1 = 4 tiles across X
+		rectRec.extentY = 10.0f; // 10 * 0.2 * 1 = 2 tiles across Y
+		brtex::Texture baked;
+		auto loader = [&](const std::string &nm, brtex::Texture &dst) -> bool {
+			if(nm == "rect_mask") { dst = maskTex; return true; }
+			if(nm == "checker_lay") { dst = layTex; return true; }
+			return false;
+		};
+		Check(brtex::bakeTerrain(rectRec, loader, baked, 256) && !baked.mips.empty(),
+		      "bakeTerrain succeeded on rectangular TerrainRecipe");
+		const auto &bm = baked.mips[0];
+		auto isBright = [&](uint32_t x, uint32_t y) { return bm.rgba[((size_t)y * bm.w + x) * 4] > 128; };
+		int horizTrans = 0, vertTrans = 0;
+		const uint32_t probeRow = bm.h / 8;
+		const uint32_t probeCol = bm.w / 16;
+		for(uint32_t x = 1; x < bm.w; x++)
+			if(isBright(x, probeRow) != isBright(x - 1, probeRow)) horizTrans++;
+		for(uint32_t y = 1; y < bm.h; y++)
+			if(isBright(probeCol, y) != isBright(probeCol, y - 1)) vertTrans++;
+		Check(horizTrans >= 6 && vertTrans <= 4 && horizTrans > vertTrans,
+		      "bakeTerrain preserves aspect ratio (tilesX=4, tilesY=2 -> 2x more X transitions than Y)");
+
+		// 1d-4: br::convertClsToCol converts large CLSF (>256m) without +-256m clamping on BOTH desktop and Android
+		std::vector<uint8> clsfBig(72 + 16 + 3 * 12 + 4 + 16, 0);
+		std::memcpy(&clsfBig[0], "CLSF", 4);
+		std::memcpy(&clsfBig[8], "BigClsfRoad", 11);
+		size_t h = 32;
+		auto wf = [&](size_t o, float v){ uint32 u; std::memcpy(&u, &v, 4); clsfBig[o]=u; clsfBig[o+1]=u>>8; clsfBig[o+2]=u>>16; clsfBig[o+3]=u>>24; };
+		auto wu32 = [&](size_t o, uint32 u){ clsfBig[o]=u; clsfBig[o+1]=u>>8; clsfBig[o+2]=u>>16; clsfBig[o+3]=u>>24; };
+		wf(h + 0x00, 421.f);
+		wf(h + 0x04,   0.f); wf(h + 0x08,   0.f); wf(h + 0x0c,  0.f);
+		wf(h + 0x10, -420.f); wf(h + 0x14, -10.f); wf(h + 0x18, -1.f);
+		wf(h + 0x1c,  420.f); wf(h + 0x20,  10.f); wf(h + 0x24,  1.f);
+		wu32(72, 0); // nS
+		wu32(76, 0); // nL
+		wu32(80, 0); // nB
+		wu32(84, 3); // nV
+		size_t vOff = 88;
+		wf(vOff +  0, -420.f); wf(vOff +  4, 0.f);  wf(vOff +  8, 0.f);
+		wf(vOff + 12,  420.f); wf(vOff + 16, 0.f);  wf(vOff + 20, 0.f);
+		wf(vOff + 24,    0.f); wf(vOff + 28, 10.f); wf(vOff + 32, 0.f);
+		size_t fCntOff = vOff + 36;
+		wu32(fCntOff, 1); // nF
+		size_t tOff = fCntOff + 4;
+		wu32(tOff + 0, 0); wu32(tOff + 4, 1); wu32(tOff + 8, 2);
+		clsfBig[tOff + 12] = 80;
+		wu32(4, (uint32)(clsfBig.size() - 8));
+		br::ClsStats clsSt;
+		std::vector<uint8> vcCol = br::convertClsToCol(clsfBig, clsSt);
+		Check(clsSt.blocks == 1 && clsSt.bad == 0 && vcCol.size() >= 100 && std::memcmp(vcCol.data(), "COLL", 4) == 0,
+		      "br::convertClsToCol converts large CLSF to COLL on desktop & Android");
+		float firstVx = 0.0f;
+		// COLL header 72 + 4 (nS) + 4 (nL) + 4 (nB) + 4 (nV) -> vertex 0 @ offset 88
+		std::memcpy(&firstVx, &vcCol[88], 4);
+		Check(Near(firstVx, -420.0f), "CLSF >256m vertex preserved on desktop & Android without +-256m clamp");
+	}
+
 	const float ttm[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
 	float ttmOut[4] = {};
 	rw::setTerrainTileMult(ttm);

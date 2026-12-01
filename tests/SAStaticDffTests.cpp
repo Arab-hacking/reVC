@@ -221,11 +221,13 @@ int main() {
     assert(g->matList.materials[0]->texture->dict == ideTxd);
     assert(g->matList.materials[0]->texture != otherSand);
     assert(g->matList.materials[1]->texture != otherRoof);
-    assert(Near(g->morphTargets[0].vertices[0].x, 12));
+    // Clump root (10,0,0) is discarded (matches SetRelatedModelInfoCB / .col);
+    // only child transforms beneath root (one=(2,3,0), two=(0,5,0) * (-2,3,1)) bake.
+    assert(Near(g->morphTargets[0].vertices[0].x, 2));
     assert(Near(g->morphTargets[0].vertices[0].y, 3));
-    assert(Near(g->morphTargets[0].vertices[3].x, 10));
+    assert(Near(g->morphTargets[0].vertices[3].x, 0));
     assert(Near(g->morphTargets[0].vertices[3].y, 5));
-    assert(Near(g->morphTargets[0].vertices[4].x, 8));
+    assert(Near(g->morphTargets[0].vertices[4].x, -2));
     assert(g->triangles[0].v[0] == 0 && g->triangles[0].v[1] == 1 && g->triangles[0].v[2] == 2);
     assert(g->triangles[1].v[0] == 3 && g->triangles[1].v[1] == 5 && g->triangles[1].v[2] == 4);
     assert(g->meshHeader && Near(g->texCoords[0][3].u, 0.8f));
@@ -293,7 +295,8 @@ int main() {
            merged->geometry->triangles[1].v[0] == 3 &&
            merged->geometry->triangles[1].v[1] == 5 &&
            merged->geometry->triangles[1].v[2] == 4);
-    assert(Near(merged->geometry->morphTargets[0].vertices[3].x, 10));
+    assert(Near(merged->geometry->morphTargets[0].vertices[3].x, 0));
+    assert(Near(merged->geometry->morphTargets[0].vertices[3].y, 5));
     DestroyAtomic(merged);
     assert(sand->refCount == 1 && roof->refCount == 1);
 
@@ -304,9 +307,9 @@ int main() {
     assert(error && std::strstr(error, "BinMesh index") && read->countAtomics() == 2);
     read->destroy();
 
-    // Triangle-strip BinMesh splits also need parity-correct winding and
-    // degenerate connectors removed when the frame is baked.
-    source = MakeClump(sand, roof, false, true);
+    // Triangle-strip BinMesh splits in a multi-part clump also need
+    // parity-correct winding and degenerate connectors removed when baked.
+    source = MakeClump(sand, roof, true, true);
     Geometry *stripGeo = Atomic::fromClump(source->atomics.link.next)->geometry;
     MeshHeader *stripHeader = stripGeo->allocateMeshes(1, 6, 0);
     stripHeader->flags = MeshHeader::TRISTRIP;
@@ -319,7 +322,7 @@ int main() {
     read = ReadDff(stripDff);
     assert(Atomic::fromClump(read->atomics.link.next)->geometry->meshHeader->flags == MeshHeader::TRISTRIP);
     merged = SAStaticModel::TakeAtomic(read, &error);
-    assert(merged && error == nil && merged->geometry->numTriangles == 2);
+    assert(merged && error == nil && merged->geometry->numTriangles == 3);
     read->destroy();
     assert(merged->geometry->triangles[0].v[0] == 0 &&
            merged->geometry->triangles[0].v[1] == 1 &&
@@ -340,16 +343,25 @@ int main() {
     source->destroy();
     assert(sand->refCount == 1 && roof->refCount == 1);
 
-    // One child translated within the DFF cannot use the fast path: the VC
-    // instance frame is the IPL transform, so the local transform is baked.
+    // A single-atomic static model discards FrameList (root AND un-reset child
+    // pivot) and takes the zero-copy fast path, matching SetRelatedModelInfoCB
+    // and keeping vertices aligned with unshifted .col/.cls collisions.
     source = MakeClump(sand, roof, false, true);
+    {
+        Frame *onlyFrame = Atomic::fromClump(source->atomics.link.next)->getFrame();
+        SetTransform(onlyFrame, makeV3d(1,0,0), makeV3d(0,1,0),
+                     makeV3d(0,0,1), makeV3d(5, -4, 12));
+    }
     dff = WriteDff(source);
     source->destroy();
     read = ReadDff(dff);
+    original = Atomic::fromClump(read->atomics.link.next);
     single = SAStaticModel::TakeAtomic(read, &error);
-    assert(single && read->countAtomics() == 1);
+    assert(single == original && error == nil && read->countAtomics() == 0);
     read->destroy();
-    assert(Near(single->geometry->morphTargets[0].vertices[0].x, 10));
+    assert(Near(single->geometry->morphTargets[0].vertices[0].x, 0));
+    assert(Near(single->geometry->morphTargets[0].vertices[0].y, 0));
+    assert(Near(single->geometry->morphTargets[0].vertices[0].z, 0));
     assert(single->geometry->matList.materials[0]->texture == sand);
     DestroyAtomic(single);
 
@@ -412,7 +424,7 @@ int main() {
     read->destroy();
     assert(merged->geometry->matList.materials[0]->texture == sand);
     assert(merged->geometry->matList.materials[1]->texture == roof);
-    assert(Near(merged->geometry->morphTargets[0].vertices[4].x, 8));
+    assert(Near(merged->geometry->morphTargets[0].vertices[4].x, -2));
     DestroyAtomic(merged);
     platform = PLATFORM_NULL;
     // On GL3, InitClump first uninstances the foreign D3D9 data. Repeat that
@@ -577,14 +589,24 @@ int main() {
         std::vector<SAStaticModel::LightEffect> parsedLights;
         SAStaticModel::ExtractClumpLights(fxClump, parsedLights);
         assert(parsedLights.size() == 1);
-        // MakeClump(true, true) translates the first atomic's LTM by (12, 3, 0)
-        assert(std::fabs(parsedLights[0].pos[0] - 13.0f) < 1.0e-3f);
+        // MakeClump(true, true) has root (10,0,0) (discarded) + child one (2,3,0) -> (3, 5, 6.5)
+        assert(std::fabs(parsedLights[0].pos[0] - 3.0f) < 1.0e-3f);
         assert(std::fabs(parsedLights[0].pos[1] - 5.0f) < 1.0e-3f);
         assert(std::fabs(parsedLights[0].pos[2] - 6.5f) < 1.0e-3f);
         assert(parsedLights[0].r == 255 && parsedLights[0].g == 210 && parsedLights[0].b == 150);
         assert(std::fabs(parsedLights[0].pointlightRange - 22.0f) < 1.0e-3f);
         assert(parsedLights[0].flags1 == 0x41);
         assert(std::strcmp(parsedLights[0].coronaName, "coronastar") == 0);
+        // Removing the second atomic puts fxClump on the single-atomic fast path:
+        // neither root nor child frame offsets should shift its 2dfx light.
+        Atomic *second = Atomic::fromClump(fxClump->atomics.link.next->next);
+        fxClump->removeAtomic(second);
+        DestroyAtomic(second);
+        SAStaticModel::ExtractClumpLights(fxClump, parsedLights);
+        assert(parsedLights.size() == 1);
+        assert(std::fabs(parsedLights[0].pos[0] - 1.0f) < 1.0e-3f);
+        assert(std::fabs(parsedLights[0].pos[1] - 2.0f) < 1.0e-3f);
+        assert(std::fabs(parsedLights[0].pos[2] - 6.5f) < 1.0e-3f);
         fxClump->destroy();
     }
 

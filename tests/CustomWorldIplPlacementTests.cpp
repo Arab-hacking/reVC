@@ -417,21 +417,29 @@ void CCustomModels::SetSourceModelResolver(int (*)(int)) {}
 
 static bool Near(float a, float b, float tol = 0.0005f) { return std::fabs(a - b) < tol; }
 
-static void AssertMatrixMatchesSaQuat(const CMatrix &mat, const float q[4]) {
+static void AssertMatrixMatchesScaledSaQuat(const CMatrix &mat, const float q[4],
+                                             float sx, float sy, float sz) {
+	assert(Near(mat.GetRight().Magnitude(), std::fabs(sx)));
+	assert(Near(mat.GetForward().Magnitude(), std::fabs(sy)));
+	assert(Near(mat.GetUp().Magnitude(), std::fabs(sz)));
 	double norm = std::sqrt((double)q[0]*q[0] + (double)q[1]*q[1] + (double)q[2]*q[2] + (double)q[3]*q[3]);
 	const rw::Quat conj = rw::makeQuat((float)(q[3] / norm), -(float)(q[0] / norm),
 	                                   -(float)(q[1] / norm), -(float)(q[2] / norm));
 	rw::Matrix expected;
 	expected.rotate(conj, rw::COMBINEREPLACE);
-	assert(Near(mat.GetRight().x, expected.right.x));
-	assert(Near(mat.GetRight().y, expected.right.y));
-	assert(Near(mat.GetRight().z, expected.right.z));
-	assert(Near(mat.GetForward().x, expected.up.x));
-	assert(Near(mat.GetForward().y, expected.up.y));
-	assert(Near(mat.GetForward().z, expected.up.z));
-	assert(Near(mat.GetUp().x, expected.at.x));
-	assert(Near(mat.GetUp().y, expected.at.y));
-	assert(Near(mat.GetUp().z, expected.at.z));
+	assert(Near(mat.GetRight().x / sx, expected.right.x));
+	assert(Near(mat.GetRight().y / sx, expected.right.y));
+	assert(Near(mat.GetRight().z / sx, expected.right.z));
+	assert(Near(mat.GetForward().x / sy, expected.up.x));
+	assert(Near(mat.GetForward().y / sy, expected.up.y));
+	assert(Near(mat.GetForward().z / sy, expected.up.z));
+	assert(Near(mat.GetUp().x / sz, expected.at.x));
+	assert(Near(mat.GetUp().y / sz, expected.at.y));
+	assert(Near(mat.GetUp().z / sz, expected.at.z));
+}
+
+static void AssertMatrixMatchesSaQuat(const CMatrix &mat, const float q[4]) {
+	AssertMatrixMatchesScaledSaQuat(mat, q, 1.0f, 1.0f, 1.0f);
 }
 
 int main() {
@@ -586,6 +594,59 @@ int main() {
 	AssertMatrixMatchesSaQuat(gPlaced[1].matrix, qn90);
 	assert(gPlaced[2].area == 3 && Near(gPlaced[2].matrix.GetPosition().z, 32.0f));
 	AssertMatrixMatchesSaQuat(gPlaced[2].matrix, bq);
+
+	// Verify non-uniform scale (sx, sy, sz) in BOTH CFileLoader::LoadObjectInstance and
+	// CCustomWorld::LoadIpl (VC 13-col & GTA3 12-col with integer x), plus PlacementKey
+	// scale distinction and scale-safe CMatrix::Invert / MultiplyInverse.
+	const char *scaledScenePath = "/tmp/revc_scaled_scene_test.ipl";
+	FILE *sf = std::fopen(scaledScenePath, "wb");
+	assert(sf != nullptr);
+	const char *scaledBody =
+		"inst\n"
+		"5004, tilted_br_prop, 2, 10, 20, 30, 2.0, 0.5, 3.0, 0, 0, 0.70710678, 0.70710678\n"
+		"5004, tilted_br_prop, 11, 21, 31, 0.75, 1.5, 2.5, 0, 0, -0.70710678, 0.70710678\n"
+		"end\n";
+	std::fwrite(scaledBody, 1, std::strlen(scaledBody), sf);
+	std::fclose(sf);
+	gPlaced.clear();
+	CFileLoader::LoadScene(scaledScenePath);
+	std::remove(scaledScenePath);
+	assert(gPlaced.size() == 2);
+	assert(gPlaced[0].area == 2 && Near(gPlaced[0].matrix.GetPosition().x, 10.0f));
+	AssertMatrixMatchesScaledSaQuat(gPlaced[0].matrix, q90, 2.0f, 0.5f, 3.0f);
+	assert(gPlaced[1].area == 0 && Near(gPlaced[1].matrix.GetPosition().x, 11.0f));
+	AssertMatrixMatchesScaledSaQuat(gPlaced[1].matrix, qn90, 0.75f, 1.5f, 2.5f);
+
+	// Check scale-safe Invert (out-of-place & self-aliased) and MultiplyInverse
+	const CMatrix &smat = gPlaced[0].matrix;
+	CMatrix invOut = Invert(smat);
+	CMatrix invSelf(smat);
+	invSelf = Invert(invSelf);
+	const CVector localPt(1.5f, -2.25f, 0.75f);
+	const CVector worldPt = smat * localPt;
+	const CVector backOut = invOut * worldPt;
+	const CVector backSelf = invSelf * worldPt;
+	const CVector backMulInv = MultiplyInverse(smat, worldPt);
+	assert(Near(backOut.x, localPt.x) && Near(backOut.y, localPt.y) && Near(backOut.z, localPt.z));
+	assert(Near(backSelf.x, localPt.x) && Near(backSelf.y, localPt.y) && Near(backSelf.z, localPt.z));
+	assert(Near(backMulInv.x, localPt.x) && Near(backMulInv.y, localPt.y) && Near(backMulInv.z, localPt.z));
+
+	// Verify CCustomWorld::LoadIpl preserves scale & distinguishes PlacementKey by scale
+	const std::string scaledWorldIpl =
+		"inst\n"
+		"5004, tilted_br_prop, 0, 77.0, 88.0, 99.0, 1.25, 2.5, 0.5, 0.0, 0.0, 0.70710678, 0.70710678\n"
+		"5004, tilted_br_prop, 0, 77.0, 88.0, 99.0, 2.0,  2.5, 0.5, 0.0, 0.0, 0.70710678, 0.70710678\n"
+		"5004, tilted_br_prop, 50, 60, 10, 1.5, 0.75, 2.25, 0.0, 0.0, -0.70710678, 0.70710678\n"
+		"end\n";
+	gIplFiles.clear();
+	gIplFiles.push_back(std::make_pair(std::string("data/maps/scaled.ipl"),
+		std::vector<unsigned char>(scaledWorldIpl.begin(), scaledWorldIpl.end())));
+	gPlaced.clear();
+	CCustomWorld::LoadIpl();
+	assert(gPlaced.size() == 3);
+	AssertMatrixMatchesScaledSaQuat(gPlaced[0].matrix, q90, 1.25f, 2.5f, 0.5f);
+	AssertMatrixMatchesScaledSaQuat(gPlaced[1].matrix, q90, 2.0f, 2.5f, 0.5f);
+	AssertMatrixMatchesScaledSaQuat(gPlaced[2].matrix, qn90, 1.5f, 0.75f, 2.25f);
 
 	CCustomWorld::Shutdown();
 	CModelInfo::ShutDown();

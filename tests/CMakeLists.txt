@@ -734,6 +734,46 @@ if(TARGET custom_archive_integration_tests)
         set_target_properties(${gfx_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
         add_test(NAME ${gfx_target} COMMAND ${gfx_target})
     endforeach()
+
+    foreach(col_scale_target scaled_entity_collision_tests android_scaled_entity_collision_tests)
+        add_executable(${col_scale_target}
+            ScaledEntityCollisionTests.cpp
+            ../src/collision/Collision.cpp
+            ../src/collision/ColModel.cpp
+            ../src/collision/ColBox.cpp
+            ../src/collision/ColSphere.cpp
+            ../src/collision/ColLine.cpp
+            ../src/collision/ColPoint.cpp
+            ../src/collision/ColTriangle.cpp
+            ../src/entities/Entity.cpp
+            ../src/math/Matrix.cpp
+            ../src/math/Vector.cpp
+            ../src/math/Rect.cpp
+            ../src/core/Placeable.cpp
+            ../src/core/SurfaceTable.cpp
+            ../src/modelinfo/ModelIndices.cpp
+            ../src/fakerw/fake.cpp)
+        if(col_scale_target STREQUAL "android_scaled_entity_collision_tests")
+            target_include_directories(${col_scale_target} PRIVATE
+                android_shim
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+            target_compile_definitions(${col_scale_target} PRIVATE
+                ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        else()
+            target_include_directories(${col_scale_target} PRIVATE
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+            target_compile_definitions(${col_scale_target} PRIVATE
+                SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        endif()
+        target_compile_options(${col_scale_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+        target_link_options(${col_scale_target} PRIVATE -Wl,--gc-sections)
+        target_link_libraries(${col_scale_target} PRIVATE librw::librw)
+        set_target_properties(${col_scale_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${col_scale_target} COMMAND ${col_scale_target})
+    endforeach()
 endif()
 
 add_executable(duck_movement_tests DuckMovementTests.cpp)

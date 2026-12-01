@@ -47,6 +47,54 @@ CCollision::Update(void)
 {
 }
 
+static float
+MatrixMaxAxisScale(const CMatrix &mat)
+{
+	const float rx2 = mat.GetRight().MagnitudeSqr();
+	const float fx2 = mat.GetForward().MagnitudeSqr();
+	const float ux2 = mat.GetUp().MagnitudeSqr();
+	float maxSq = rx2 > fx2 ? rx2 : fx2;
+	if(ux2 > maxSq) maxSq = ux2;
+	if(maxSq > 1.0e-12f && (maxSq - 1.0f > 1.0e-4f || 1.0f - maxSq > 1.0e-4f))
+		return Sqrt(maxSq);
+	return 1.0f;
+}
+
+static CVector
+TransformNormalScaled(const CMatrix &mat, const CVector &n, float *depthScale = nil)
+{
+	const CVector &r = mat.GetRight();
+	const CVector &f = mat.GetForward();
+	const CVector &u = mat.GetUp();
+	const float r2 = r.MagnitudeSqr();
+	const float f2 = f.MagnitudeSqr();
+	const float u2 = u.MagnitudeSqr();
+	const float rf = DotProduct(r, f);
+	const float ru = DotProduct(r, u);
+	const float fu = DotProduct(f, u);
+	if(Abs(r2 - 1.0f) < 1.0e-4f && Abs(f2 - 1.0f) < 1.0e-4f && Abs(u2 - 1.0f) < 1.0e-4f &&
+	   Abs(rf) < 1.0e-4f && Abs(ru) < 1.0e-4f && Abs(fu) < 1.0e-4f){
+		if(depthScale) *depthScale = 1.0f;
+		return Multiply3x3(mat, n);
+	}
+	const CVector c0 = CrossProduct(f, u);
+	const CVector c1 = CrossProduct(u, r);
+	const CVector c2 = CrossProduct(r, f);
+	const float det = DotProduct(r, c0);
+	if(Abs(det) > 1.0e-12f){
+		CVector wn = (c0 * n.x + c1 * n.y + c2 * n.z) * (1.0f / det);
+		const float len = wn.Magnitude();
+		if(len > 1.0e-8f){
+			if(depthScale) *depthScale = 1.0f / len;
+			return wn * (1.0f / len);
+		}
+	}
+	if(depthScale) *depthScale = 1.0f;
+	CVector fallback = Multiply3x3(mat, n);
+	const float len = fallback.Magnitude();
+	return len > 1.0e-8f ? fallback * (1.0f / len) : fallback;
+}
+
 // unused
 eLevelName
 GetCollisionInSectorList(CPtrList &list)
@@ -1119,7 +1167,7 @@ CCollision::ProcessLineOfSight(const CColLine &line,
 
 	if(coldist < mindist){
 		point.point = matrix * point.point;
-		point.normal = Multiply3x3(matrix, point.normal);
+		point.normal = TransformNormalScaled(matrix, point.normal);
 		mindist = coldist;
 		return true;
 	}
@@ -1162,7 +1210,7 @@ CCollision::ProcessVerticalLine(const CColLine &line,
 
 	if(coldist < mindist){
 		point.point = matrix * point.point;
-		point.normal = Multiply3x3(matrix, point.normal);
+		point.normal = TransformNormalScaled(matrix, point.normal);
 		if(TempStoredPoly.valid && poly){
 			*poly = TempStoredPoly;
 			poly->verts[0] = matrix * poly->verts[0];
@@ -1225,15 +1273,17 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	// From model A space to model B space
 	matAB = Invert(matrixB, matAB);
 	matAB *= matrixA;
+	const float scaleAB = MatrixMaxAxisScale(matAB);
 
 	CColSphere bsphereAB;	// bounding sphere of A in B space
-	bsphereAB.radius = modelA.boundingSphere.radius;
+	bsphereAB.radius = modelA.boundingSphere.radius * scaleAB;
 	bsphereAB.center = matAB * modelA.boundingSphere.center;
 	if(!TestSphereBox(bsphereAB, modelB.boundingBox))
 		return 0;
 	// B to A space
 	matBA = Invert(matrixA, matBA);
 	matBA *= matrixB;
+	const float scaleBA = MatrixMaxAxisScale(matBA);
 
 	// The staging buffers are fixed-size, but collision files may legally
 	// carry far more volumes than they hold (converted SA meshes run to
@@ -1250,7 +1300,7 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	// transform modelA's spheres and lines to B space
 	for(i = 0; i < numStoredSpheresA; i++){
 		CColSphere &s = modelA.spheres[i];
-		aSpheresA[i].Set(s.radius, matAB * s.center, s.surface, s.material);
+		aSpheresA[i].Set(s.radius * scaleAB, matAB * s.center, s.surface, s.material);
 	}
 	for(i = 0; i < numStoredLinesA; i++)
 		aLinesA[i].Set(matAB * modelA.lines[i].p0, matAB * modelA.lines[i].p1);
@@ -1273,7 +1323,7 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	int numBoxesB = 0;
 	int numTrianglesB = 0;
 	for(i = 0; i < modelB.numSpheres; i++){
-		s.radius = modelB.spheres[i].radius;
+		s.radius = modelB.spheres[i].radius * scaleBA;
 		s.center = matBA * modelB.spheres[i].center;
 		if(TestSphereBox(s, modelA.boundingBox) && numSpheresB < MAXNUMSPHERES)
 			aSphereIndicesB[numSpheresB++] = i;
@@ -1335,8 +1385,10 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 			numCollisions++;
 	}
 	for(i = 0; i < numCollisions; i++){
+		float depthScale = 1.0f;
 		spherepoints[i].point = matrixB * spherepoints[i].point;
-		spherepoints[i].normal = Multiply3x3(matrixB, spherepoints[i].normal);
+		spherepoints[i].normal = TransformNormalScaled(matrixB, spherepoints[i].normal, &depthScale);
+		spherepoints[i].depth *= depthScale;
 	}
 
 	// And the same thing for the lines in A
@@ -1368,7 +1420,7 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 		if(aCollided[i]){
 			j = aLineIndicesA[i];
 			linepoints[j].point = matrixB * linepoints[j].point;
-			linepoints[j].normal = Multiply3x3(matrixB, linepoints[j].normal);
+			linepoints[j].normal = TransformNormalScaled(matrixB, linepoints[j].normal);
 		}
 
 	return numCollisions;	// sphere collisions

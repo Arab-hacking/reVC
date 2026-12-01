@@ -152,7 +152,7 @@ static void TestWorldText()
     assert(models[3].kind == customworld::Model::ANIM_OBJECT);
     assert(models[3].txd == "AnimTest" && models[3].anim == "Rclub_SpotAnim");
     const std::string badTxd =
-        "anim\n5, testing_model, AnArbitraryTxdLongerThanItsSlot, anim_block, 70, 0\nend\n";
+        "anim\n5, testing_model, AnArbitraryTxdLongerThanIts32Chr, anim_block, 70, 0\nend\n";
     s = customworld::ParseIde((const unsigned char *)badTxd.data(), badTxd.size(),
         [](const customworld::Model &) { assert(false); });
     assert(s.records == 0 && s.rejected == 1);
@@ -320,13 +320,15 @@ static void TestCommonCatalogAndTypes()
     // these SA audio IDs into VC, but they must not discard the ped skin.
     const std::string morePeds =
         "peds\n24, WBDYG1, WBDYG1, CIVMALE, STAT_TOUGH_GUY, man, 170F, 1, man, 10, 11, PED_TYPE_GEN\n"
-        "11950, MK_wfesteraddams_man, MK_wfesteraddams_man, CRIMINAL, STAT_CRIMINAL, man, 110F, 0, man, 4, 4\nend\n";
+        "11950, MK_wfesteraddams_man, MK_wfesteraddams_man, CRIMINAL, STAT_CRIMINAL, man, 110F, 0, man, 4, 4\n"
+        "11951, overlong_txd_ped, ThisTxdNameIs32CharactersLongNow, CRIMINAL, STAT_CRIMINAL, man, 110F, 0, man, 4, 4\nend\n";
     std::vector<customworld::Model> extendedPeds;
     customworld::Stats pedStats = customworld::ParseIde(
         (const uint8_t*)morePeds.data(), morePeds.size(),
         [&](const customworld::Model &m) { extendedPeds.push_back(m); });
-    assert(pedStats.records == 1 && pedStats.rejected == 1);
+    assert(pedStats.records == 2 && pedStats.rejected == 1);
     assert(extendedPeds[0].radio1 == 10 && extendedPeds[0].radio2 == 11);
+    assert(extendedPeds[1].name == "MK_wfesteraddams_man" && extendedPeds[1].txd == "MK_wfesteraddams_man");
     assert(entries[2].kind == customworld::Model::VEHICLE && entries[2].subtype == "car");
     assert(entries[2].handling == "LANDSTAL" && entries[2].gameName == "LANDSTK");
     assert(entries[3].kind == customworld::Model::VEHICLE && entries[3].subtype == "trailer");
@@ -596,8 +598,8 @@ static void TestIplFormatsBinaryCommasAndLimits()
         "; comment before inst\n"
         "inst\n"
         "5100, very_long_model_name_23, 256, 100.5, -200.25, 15.0, 0, 0, 0.70710678, 0.70710678, -1 ; sa 23-char + interior flags\n"
-        "5101, vc_obj, 2, 10.0, 20.0, 3.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0\n"
-        "5102, gta3_obj, 30.0, 40.0, 5.0, 1, 1, 1, 0, 0, 0, 1\n"
+        "5101, vc_obj, 2, 10.0, 20.0, 3.0, 1.5, 2.0, 0.5, 0.0, 0.0, 0.0, 1.0\n"
+        "5102, gta3_obj, 30, 40, 5, 2, 3, 4, 0, 0, 0, 1\n"
         "5102, gta3_obj, 10.0, 20.0, 30.0, 1, 1, 1, 0, 0, 0,1\n"
         "5100, very_long_model_name_23, 1, 2503,62245, 2443,6332, 2499,8149, 0,0, 0,0, 1,0, 1,62921e-007, -1\n"
         "end\n";
@@ -606,8 +608,25 @@ static void TestIplFormatsBinaryCommasAndLimits()
         [&](const customworld::Instance &i) { insts.push_back(i); });
     assert(s.records == 5 && s.rejected == 0);
     assert(insts[0].name == "very_long_model_name_23" && insts[0].interior == 256);
+    assert(std::fabs(insts[0].scale[0] - 1.0f) < 0.001f &&
+           std::fabs(insts[0].scale[1] - 1.0f) < 0.001f &&
+           std::fabs(insts[0].scale[2] - 1.0f) < 0.001f);
     assert(insts[1].interior == 2 && std::fabs(insts[1].pos[0] - 10.0f) < 0.001f);
-    assert(insts[2].interior == 0 && std::fabs(insts[2].pos[1] - 40.0f) < 0.001f);
+    assert(std::fabs(insts[1].scale[0] - 1.5f) < 0.001f &&
+           std::fabs(insts[1].scale[1] - 2.0f) < 0.001f &&
+           std::fabs(insts[1].scale[2] - 0.5f) < 0.001f);
+    assert(insts[2].interior == 0 && std::fabs(insts[2].pos[0] - 30.0f) < 0.001f &&
+           std::fabs(insts[2].pos[1] - 40.0f) < 0.001f &&
+           std::fabs(insts[2].pos[2] - 5.0f) < 0.001f &&
+           std::fabs(insts[2].scale[0] - 2.0f) < 0.001f &&
+           std::fabs(insts[2].scale[1] - 3.0f) < 0.001f &&
+           std::fabs(insts[2].scale[2] - 4.0f) < 0.001f);
+    assert(!(customworld::PlacementKey(10, insts[2]) == customworld::PlacementKey(10, insts[3])));
+    {
+        customworld::Instance diffScale = insts[1];
+        diffScale.scale[2] = 1.0f;
+        assert(!(customworld::PlacementKey(10, insts[1]) == customworld::PlacementKey(10, diffScale)));
+    }
     assert(insts[3].interior == 0 && std::fabs(insts[3].pos[2] - 30.0f) < 0.001f &&
            std::fabs(insts[3].quat[3] - 1.0f) < 0.001f);
     assert(std::fabs(insts[4].pos[0] - 2503.62245f) < 0.01f &&

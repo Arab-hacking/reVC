@@ -29,9 +29,7 @@ inline float F32(const uint8_t *p) {
 }
 inline bool Tag(const uint8_t *p) {
     return std::memcmp(p, "COLL", 4) == 0 ||
-#ifdef ANDROID
            std::memcmp(p, "BOLL", 4) == 0 ||
-#endif
            std::memcmp(p, "COL2", 4) == 0 ||
            std::memcmp(p, "COL3", 4) == 0;
 }

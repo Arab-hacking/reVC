@@ -41,6 +41,7 @@ public:
 	static void LoadCarGenerator(const char *line, int32 iplId);
 	static void LoadObjectInstance(const char *line);
 	static void LoadObjectInstance(int id, int area, const float pos[3], const float quat[4]);
+	static void LoadObjectInstance(int id, int area, const float pos[3], const float quat[4], const float scale[3]);
 
 	static void ReloadObjectTypes(const char *filename);
 	static void ReloadObject(const char *line);

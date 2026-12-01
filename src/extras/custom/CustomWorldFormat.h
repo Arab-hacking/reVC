@@ -19,11 +19,7 @@
 
 namespace customworld {
 
-#ifdef ANDROID
 enum { MAX_IDE_MODEL_NAME_LEN = 23, MAX_IDE_TXD_NAME_LEN = 31 };
-#else
-enum { MAX_IDE_MODEL_NAME_LEN = 23, MAX_IDE_TXD_NAME_LEN = 19 };
-#endif
 
 struct Model {
     enum Kind { OBJECT, TIME_OBJECT, ANIM_OBJECT, PED, VEHICLE, WEAPON } kind;
@@ -51,9 +47,10 @@ struct Instance {
     int id, interior, lod;
     int instIndex;          // 0-based line index inside the IPL's inst section
     std::string name;
-    float pos[3], quat[4];  // x, y, z, w
+    float pos[3], scale[3], quat[4];  // x, y, z, w
     Instance() : id(-1), interior(0), lod(-1), instIndex(-1) {
         pos[0] = pos[1] = pos[2] = 0.0f;
+        scale[0] = scale[1] = scale[2] = 1.0f;
         quat[0] = quat[1] = quat[2] = 0.0f;
         quat[3] = 1.0f;
     }
@@ -61,22 +58,23 @@ struct Instance {
 
 // Identical instances exported into multiple IPLs need only one building;
 // otherwise duplicate geometry z-fights at the same position. Compare the
-// actual resolved VC model, area, position and rotation, not the BR numeric ID
-// (which is reused) or an imprecisely rounded position. q and -q are the same
-// rotation. Keep genuinely distinct placements and alternative scenery.
+// actual resolved VC model, area, position, scale and rotation, not the BR
+// numeric ID (which is reused) or an imprecisely rounded position. q and -q
+// are the same rotation. Keep genuinely distinct placements and scenery.
 struct PlacementKey {
     int slot, interior;
-    float v[7];
+    float v[10];
     PlacementKey(int modelSlot, const Instance &i) : slot(modelSlot), interior(i.interior) {
         for(int k = 0; k < 3; k++) v[k] = i.pos[k];
         int sign = 1;
         for(int k = 3; k >= 0; k--)
             if(i.quat[k] != 0.0f) { sign = i.quat[k] < 0.0f ? -1 : 1; break; }
         for(int k = 0; k < 4; k++) v[3+k] = sign * i.quat[k];
+        for(int k = 0; k < 3; k++) v[7+k] = i.scale[k];
     }
     bool operator==(const PlacementKey &other) const {
         if(slot != other.slot || interior != other.interior) return false;
-        for(int k = 0; k < 7; k++) if(v[k] != other.v[k]) return false;
+        for(int k = 0; k < 10; k++) if(v[k] != other.v[k]) return false;
         return true;
     }
 };
@@ -84,7 +82,7 @@ struct PlacementHash {
     size_t operator()(const PlacementKey &key) const {
         size_t h = std::hash<int>()(key.slot);
         h ^= std::hash<int>()(key.interior) + 0x9e3779b9U + (h<<6) + (h>>2);
-        for(int k = 0; k < 7; k++)
+        for(int k = 0; k < 10; k++)
             h ^= std::hash<float>()(key.v[k]) + 0x9e3779b9U + (h<<6) + (h>>2);
         return h;
     }
@@ -432,6 +430,7 @@ inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
     if(!Name(i.name, MAX_IDE_MODEL_NAME_LEN)) return false;
 
     size_t posIdx = 3, quatIdx = 6;
+    i.scale[0] = i.scale[1] = i.scale[2] = 1.0f;
     if(t.size() == 10 || t.size() == 11) {
         if(!Int(t[2], i.interior) || i.interior < 0 || i.interior > 0xFFFF)
             return false;
@@ -442,6 +441,7 @@ inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
         for(int k = 0; k < 3; k++) {
             float sc;
             if(!Float(t[6+k], sc) || sc <= 0.0f || sc >= 10000.0f) return false;
+            i.scale[k] = sc;
         }
         posIdx = 3;
         quatIdx = 9;
@@ -451,6 +451,7 @@ inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
         for(int k = 0; k < 3; k++) {
             float sc;
             if(!Float(t[5+k], sc) || sc <= 0.0f || sc >= 10000.0f) return false;
+            i.scale[k] = sc;
         }
         posIdx = 2;
         quatIdx = 8;
@@ -677,6 +678,8 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
                     if(rt.size() == 10 || rt.size() == 11 || rt.size() == 13)
                         ok = ParseInstance(rt, i);
                 }
+                if(!ok && t.size() == 12)
+                    ok = ParseInstance(t, i);
                 if(!ok && t.size() == 12 && !t[5].empty() && t[6].size() >= 1 &&
                    t[6].size() <= 6 &&
                    t[5].find_first_not_of("-0123456789") == std::string::npos &&
@@ -686,8 +689,6 @@ Stats ParseWithTxdParents(const unsigned char *data, size_t size, bool ide,
                     merged.erase(merged.begin() + 6);
                     ok = ParseInstance(merged, i);
                 }
-                if(!ok && t.size() == 12)
-                    ok = ParseInstance(t, i);
             }
             if(ok) { i.instIndex = curInstIdx; onInstance(i); stats.records++; }
             else stats.rejected++;

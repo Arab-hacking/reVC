@@ -158,8 +158,8 @@ struct RwNode {
 
 // BR pbrTerrain (matfx тип 10 без diffuse): маска (RGBA-веса, имя = имя модели, lnd_mask/) + 4 тайловых слоя landscapeMapR/G/B/A.
 // В DFF наружу выносится текстура с именем маски; сборщик TXD (brtex::bakeTerrain) вместо маски кладёт запечённый композит.
-struct TerrainRecipe { std::string tex; std::string layers[4]; float scale[4] = { 1, 1, 1, 1 }; float extent = 0; };   // extent: размер чанка по XY (м) — шейдер BR тайлит слои по мировым XY/5
-struct RwFixStats { int chunks = 0, versionsChanged = 0, geomFixed = 0, geomWithFloats = 0, geomUnknown = 0, texNamesFixed = 0, rootSizeFixed = 0, lenientFixes = 0, matfxFixed = 0, longNames = 0, matfxTexFixed = 0, matfxTexExtracted = 0, fx2dDropped = 0, schemaFixes = 0, binmeshDropped = 0, terrain = 0, planarUv = 0; uint32_t srcVersion = 0; std::vector<TerrainRecipe> recipes; };
+struct TerrainRecipe { std::string tex; std::string layers[4]; float scale[4] = { 1, 1, 1, 1 }; float extent = 0, extentX = 0, extentY = 0; };   // extentX/extentY/extent: размер чанка по XY (м) — шейдер BR тайлит слои по мировым XY/5
+struct RwFixStats { int chunks = 0, versionsChanged = 0, geomFixed = 0, geomWithFloats = 0, geomUnknown = 0, texNamesFixed = 0, rootSizeFixed = 0, lenientFixes = 0, matfxFixed = 0, longNames = 0, matfxTexFixed = 0, matfxTexExtracted = 0, fx2dDropped = 0, schemaFixes = 0, binmeshDropped = 0, terrain = 0, planarUv = 0, landscapeSingleLayer = 0; float landscapeSingleScale = 1.f; uint32_t srcVersion = 0; std::vector<TerrainRecipe> recipes; };
 // Имя текстуры в нормальной форме (как в TXD/при поиске .btx): нижний регистр, без расширения, не длиннее 31 символа
 static inline std::string normTexName(std::string l) {
     for (auto& c : l) c = (char)tolower((unsigned char)c);
@@ -700,7 +700,7 @@ static inline bool genReadVecDict(const uint8_t* d, size_t n, size_t& off, size_
         std::string k;
         if (!genReadStr(d, n, off, k)) return false;
         if (off + valSize > n) return false;
-        if (keep) { GenericVec4 e; e.key = k; memcpy(e.v, d + off, 16); keep->push_back(e); }
+        if (keep) { GenericVec4 e = {}; e.key = k; memcpy(e.v, d + off, std::min(valSize, sizeof(e.v))); keep->push_back(e); }
         off += valSize;
     }
     return true;
@@ -962,11 +962,38 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                             if (!pick) { for (auto& t : texs) { if (t.key == "baseColorTex" || t.key == "colorTex") pick = &t; } }
                         }
                         const MatFxTex* mask = nullptr; const MatFxTex* lay[4] = { nullptr, nullptr, nullptr, nullptr };
+                        MatFxTex extra2[5]; int nExtra2 = 0;
                         if (!pick) {
                             // pbrTerrain: диффуза в блобе нет; наружу выносим маску (имя = имя модели), а рецепт запекания отдаём сборщику TXD
                             for (auto& t : texs) { if (t.key == "landscapeMask") mask = &t; else if (t.key == "landscapeMapR") lay[0] = &t; else if (t.key == "landscapeMapG") lay[1] = &t; else if (t.key == "landscapeMapB") lay[2] = &t; else if (t.key == "landscapeMapA") lay[3] = &t; }
+                            if (genOk) {
+                                auto addTex2 = [&](const char* k, const MatFxTex*& slot) {
+                                    if (slot) return;
+                                    for (auto& e : gen.textures2) if (e.key == k && nExtra2 < 5) {
+                                        extra2[nExtra2] = { e.off, e.len, e.key };
+                                        slot = &extra2[nExtra2++];
+                                    }
+                                };
+                                addTex2("landscapeMask", mask);
+                                addTex2("landscapeMapR", lay[0]);
+                                addTex2("landscapeMapG", lay[1]);
+                                addTex2("landscapeMapB", lay[2]);
+                                addTex2("landscapeMapA", lay[3]);
+                            }
                             for (int i = 0; i < 4; i++) if (lay[i] && matfxTexName(node.kids[extIdx].kids[fxIdx].data.data(), *lay[i]).empty()) lay[i] = nullptr;   // пустой слот слоя (тип 9)
                         }
+                        auto readScale4 = [&](const uint8_t* blob, size_t blobSz, float sc[4]) {
+                            if (type == 9) matfx9Scales(blob, blobSz, sc);
+                            else if (!matfx10Vec4(blob, blobSz, "landscapeScale", sc)) {
+                                matfx10Vec4(blob, blobSz, "u_terrainTileMult", sc);
+                                if (genOk) {
+                                    static const char* skeys[4] = { "landscapeScaleR", "landscapeScaleG", "landscapeScaleB", "landscapeScaleA" };
+                                    for (int k = 0; k < 4; k++) genericFloat(gen, skeys[k], sc[k]);
+                                }
+                            }
+                            for (int k = 0; k < 4; k++)
+                                if (!std::isfinite(sc[k]) || sc[k] <= 0.01f || sc[k] > 1000.f) sc[k] = 1.f;
+                        };
                         if (mask) {
                             // Рецепт регистрируем и когда у материала уже есть свой rwTEXTURE (у террейна это
                             // обычно та же маска в роли диффуза): раньше рецепт терялся вместе с hasTex, сплат
@@ -975,11 +1002,22 @@ static inline void convertBrMatFx(RwNode& node, size_t extIdx, size_t structIdx,
                             const auto& blob = node.kids[extIdx].kids[fxIdx].data;
                             TerrainRecipe r; r.tex = normTexName(matfxTexName(blob.data(), *mask));
                             for (int i = 0; i < 4; i++) if (lay[i]) r.layers[i] = normTexName(matfxTexName(blob.data(), *lay[i]));
-                            if (type == 9) matfx9Scales(blob.data(), blob.size(), r.scale); else matfx10Vec4(blob.data(), blob.size(), "landscapeScale", r.scale);
+                            readScale4(blob.data(), blob.size(), r.scale);
                             if (!r.tex.empty()) { st.recipes.push_back(r); st.terrain++; }
                             if (!hasTex) pick = mask;
                         } else if (!pick) {
-                            for (auto& t : texs) { if (t.key.rfind("landscapeMap", 0) == 0) { pick = &t; break; } }
+                            int singleIdx = 0;
+                            for (int k = 0; k < 4; k++) if (lay[k]) { pick = lay[k]; singleIdx = k; break; }
+                            if (!pick) {
+                                for (auto& t : texs) { if (t.key.rfind("landscapeMap", 0) == 0) { pick = &t; break; } }
+                            }
+                            if (pick) {
+                                const auto& blob = node.kids[extIdx].kids[fxIdx].data;
+                                float sc[4] = { 1.f, 1.f, 1.f, 1.f };
+                                readScale4(blob.data(), blob.size(), sc);
+                                st.landscapeSingleLayer++;
+                                st.landscapeSingleScale = sc[singleIdx];
+                            }
                         }
                         if (!hasTex && pick) {
                             std::vector<RwNode> nodes; const auto& blob = node.kids[extIdx].kids[fxIdx].data;
@@ -1198,12 +1236,14 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
         }
     }
     if (node.libid != SA_LIBID) { node.libid = SA_LIBID; st.versionsChanged++; }
-    int terrainBefore = st.terrain; size_t recipesBefore = st.recipes.size();
+    int terrainBefore = st.terrain, singleBefore = st.landscapeSingleLayer; size_t recipesBefore = st.recipes.size();
     if (node.container) for (auto& k : node.kids) fixTree(k, node.id, st);
-    // v6.9: у части ландшафтных чанков BR (LND_uznii_a17 и др.) геометрия БЕЗ UV: шейдер BR берёт координаты слоёв из
-    // мировых XY (Vertex.xy/5). В SA такой меш рисуется одним пикселем текстуры. Даём планарную UV по bbox XY -> запечённая
-    // терраин-текстура ложится на весь чанк.
-    if (node.container && node.id == rwGEOMETRY && st.terrain > terrainBefore) {
+    // v6.9: у части ландшафтных чанков BR (LND_uznii_a17 и др.) геометрия БЕЗ UV или со схлопнутым каналом UV0:
+    // шейдер BR берёт координаты слоёв из мировых XY (Vertex.xy/5). В SA такой меш рисуется одним пикселем.
+    // Заполняем XY-планарную UV (0..1 для масочного террейна и world/5м для одиночного landscapeMap*-слоя).
+    const bool hasMaskedTerrain = (st.terrain > terrainBefore);
+    const bool hasSingleLayerTerrain = (!hasMaskedTerrain && st.landscapeSingleLayer > singleBefore);
+    if (node.container && node.id == rwGEOMETRY && (hasMaskedTerrain || hasSingleLayerTerrain)) {
         for (auto& g : node.kids) if (g.id == rwSTRUCT && !g.container && g.data.size() >= 16) {
             auto& d = g.data; size_t n = d.size();
             uint32_t flags = rd32(d.data()), numTris = rd32(d.data() + 4), numVerts = rd32(d.data() + 8), numMorph = rd32(d.data() + 12);
@@ -1211,22 +1251,57 @@ static inline void fixTree(RwNode& node, uint32_t parentId, RwFixStats& st) {
             if ((flags & 0x01000000) || !numVerts || !numMorph || geometryStructSize(d.data(), n, false) != n) break;
             size_t off = 16; if (flags & 0x08) off += (size_t)numVerts * 4;
             size_t triOff = off + (size_t)numTex * numVerts * 8, vOff = triOff + (size_t)numTris * 8 + 24;
-            if (numTex) {   // UV уже есть: только размер чанка для авто-тайлинга
-                if (rd32(d.data() + vOff - 8) == 0 || vOff + (size_t)numVerts * 12 > n) break;
-                float mn[2] = { 1e30f, 1e30f }, mx[2] = { -1e30f, -1e30f };
-                for (uint32_t i = 0; i < numVerts; i++) { float v[3]; memcpy(v, d.data() + vOff + (size_t)i * 12, 12); for (int k = 0; k < 2; k++) { mn[k] = std::min(mn[k], v[k]); mx[k] = std::max(mx[k], v[k]); } }
-                for (size_t ri = recipesBefore; ri < st.recipes.size(); ri++) st.recipes[ri].extent = std::max(mx[0] - mn[0], mx[1] - mn[1]);
-                break;
-            }
             if (rd32(d.data() + vOff - 8) == 0 || vOff + (size_t)numVerts * 12 > n) break;   // нет вершин в morph target 0
             float mn[2] = { 1e30f, 1e30f }, mx[2] = { -1e30f, -1e30f };
-            for (uint32_t i = 0; i < numVerts; i++) { float v[3]; memcpy(v, d.data() + vOff + (size_t)i * 12, 12); for (int k = 0; k < 2; k++) { mn[k] = std::min(mn[k], v[k]); mx[k] = std::max(mx[k], v[k]); } }
+            for (uint32_t i = 0; i < numVerts; i++) {
+                float v[3]; memcpy(v, d.data() + vOff + (size_t)i * 12, 12);
+                if (!std::isfinite(v[0]) || !std::isfinite(v[1])) continue;
+                mn[0] = std::min(mn[0], v[0]); mx[0] = std::max(mx[0], v[0]);
+                mn[1] = std::min(mn[1], v[1]); mx[1] = std::max(mx[1], v[1]);
+            }
+            if (mn[0] > mx[0] || mn[1] > mx[1]) break;
             float ex = std::max(mx[0] - mn[0], 1e-3f), ey = std::max(mx[1] - mn[1], 1e-3f);
-            for (size_t ri = recipesBefore; ri < st.recipes.size(); ri++) st.recipes[ri].extent = std::max(ex, ey);
+            if (hasMaskedTerrain) {
+                for (size_t ri = recipesBefore; ri < st.recipes.size(); ri++) {
+                    st.recipes[ri].extentX = ex;
+                    st.recipes[ri].extentY = ey;
+                    st.recipes[ri].extent = std::max(ex, ey);
+                }
+            }
+            bool uvValid = false;
+            if (numTex > 0) {
+                uvValid = true;
+                float uMin = 1e30f, uMax = -1e30f, vMin = 1e30f, vMax = -1e30f;
+                for (uint32_t i = 0; i < numVerts; i++) {
+                    float uv[2]; memcpy(uv, d.data() + off + (size_t)i * 8, 8);
+                    if (!std::isfinite(uv[0]) || !std::isfinite(uv[1]) ||
+                        std::fabs(uv[0]) > 1e5f || std::fabs(uv[1]) > 1e5f) {
+                        uvValid = false; break;
+                    }
+                    uMin = std::min(uMin, uv[0]); uMax = std::max(uMax, uv[0]);
+                    vMin = std::min(vMin, uv[1]); vMax = std::max(vMax, uv[1]);
+                }
+                if (uvValid && (ex > 0.05f || ey > 0.05f) &&
+                    (uMax - uMin) < 1.0e-4f && (vMax - vMin) < 1.0e-4f)
+                    uvValid = false;
+            }
+            if (uvValid) break;
             std::vector<uint8_t> uv((size_t)numVerts * 8);
-            for (uint32_t i = 0; i < numVerts; i++) { float v[3]; memcpy(v, d.data() + vOff + (size_t)i * 12, 12); float u = (v[0] - mn[0]) / ex, t = 1.f - (v[1] - mn[1]) / ey; memcpy(&uv[(size_t)i * 8], &u, 4); memcpy(&uv[(size_t)i * 8 + 4], &t, 4); }
-            d.insert(d.begin() + triOff, uv.begin(), uv.end());
-            flags = (flags & ~0x00FF0000u) | 0x00010000u | 0x04u; wr32(&d[0], flags);
+            const float tileInv = 0.2f * st.landscapeSingleScale;
+            for (uint32_t i = 0; i < numVerts; i++) {
+                float v[3]; memcpy(v, d.data() + vOff + (size_t)i * 12, 12);
+                float x = std::isfinite(v[0]) ? v[0] : mn[0];
+                float y = std::isfinite(v[1]) ? v[1] : mn[1];
+                float u = hasMaskedTerrain ? ((x - mn[0]) / ex) : ((x - mn[0]) * tileInv);
+                float t = hasMaskedTerrain ? (1.f - (y - mn[1]) / ey) : (-(y - mn[1]) * tileInv);
+                memcpy(&uv[(size_t)i * 8], &u, 4); memcpy(&uv[(size_t)i * 8 + 4], &t, 4);
+            }
+            if (numTex > 0) {
+                memcpy(d.data() + off, uv.data(), uv.size());
+            } else {
+                d.insert(d.begin() + triOff, uv.begin(), uv.end());
+                flags = (flags & ~0x00FF0000u) | 0x00010000u | 0x04u; wr32(&d[0], flags);
+            }
             st.planarUv++; break;
         }
     }
@@ -1606,7 +1681,6 @@ static inline bool colBlockHasGeometry(const uint8_t* blk, size_t n) {
     return (nS | nB | nF) != 0;
 }
 
-#ifdef ANDROID
 // Direct CLSF (float32 COL1-body) -> VC COLL v1 without int16/128 (+/-256m) clamping.
 static inline bool clsfToColl(const uint8_t* blk, size_t n, std::vector<uint8_t>& out) {
     if (n < 72 || memcmp(blk + 28, "CED2", 4) == 0) return false;
@@ -1709,31 +1783,20 @@ static inline bool clsfToColl(const uint8_t* blk, size_t n, std::vector<uint8_t>
     clsPad4(out);
     return true;
 }
-#endif
 
-// Один блок .cls -> COL3 блок. Пустой вектор при ошибке.
+// Один блок .cls -> COLL/COL3 блок. Пустой вектор при ошибке.
 static inline bool clsBlockToCol(const uint8_t* blk, size_t n, std::vector<uint8_t>& out, ClsStats& st) {
     uint32_t f = clsFourcc(blk);
-#ifdef ANDROID
     if (n >= 32 && memcmp(blk + 28, "CED2", 4) == 0) return false;
-#endif
     if (f == FCC_CLST) {
         if (n < 72) { st.bad++; return false; }
         out.assign(blk, blk + n); memcpy(&out[0], "COL3", 4); clsSwapBounds(&out[32]); clsPad4(out); st.matFixed += fixColBlockMaterials(out.data(), out.size()); st.clst++; return true;
     }
-#ifdef ANDROID
     if (f == FCC_CLSF || f == FCC_BOLL || f == FCC_COLL) {
         if (!clsfToColl(blk, n, out)) { st.bad++; return false; }
         if (f == FCC_CLSF) st.clsf++; else st.passthru++;
         return true;
     }
-#else
-    if (f == FCC_CLSF) { if (!clsfToCol3(blk, n, out)) { st.bad++; return false; } st.clsf++; return true; }
-    if (f == FCC_BOLL) {
-        if (n < 72) { st.bad++; return false; }
-        out.assign(blk, blk + n); memcpy(&out[0], "COLL", 4); clsPad4(out); st.passthru++; return true;
-    }
-#endif
     out.assign(blk, blk + n); clsPad4(out); st.matFixed += fixColBlockMaterials(out.data(), out.size()); st.passthru++; return true;
 }
 

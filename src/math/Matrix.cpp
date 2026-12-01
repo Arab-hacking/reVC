@@ -598,36 +598,57 @@ operator*(const CMatrix &m1, const CMatrix &m2)
 CMatrix &
 Invert(const CMatrix &src, CMatrix &dst)
 {
-	dst.f[3][0] = dst.f[3][1] = dst.f[3][2] = 0.0f;
+	const double rx = src.f[0][0], ry = src.f[0][1], rz = src.f[0][2];
+	const double fx = src.f[1][0], fy = src.f[1][1], fz = src.f[1][2];
+	const double ux = src.f[2][0], uy = src.f[2][1], uz = src.f[2][2];
+	const double px = src.f[3][0], py = src.f[3][1], pz = src.f[3][2];
 
-	dst.f[0][0] = src.f[0][0];
-	dst.f[0][1] = src.f[1][0];
-	dst.f[0][2] = src.f[2][0];
+	// Row 0..2 of the inverse are (f x u)/det, (u x r)/det, (r x f)/det.
+	const double c0x = fy * uz - fz * uy;
+	const double c0y = fz * ux - fx * uz;
+	const double c0z = fx * uy - fy * ux;
+	const double det = rx * c0x + ry * c0y + rz * c0z;
 
-	dst.f[1][0] = src.f[0][1];
-	dst.f[1][1] = src.f[1][1];
-	dst.f[1][2] = src.f[2][1];
+	const double r2 = rx * rx + ry * ry + rz * rz;
+	const double f2 = fx * fx + fy * fy + fz * fz;
+	const double u2 = ux * ux + uy * uy + uz * uz;
+	const double rf = rx * fx + ry * fy + rz * fz;
+	const double ru = rx * ux + ry * uy + rz * uz;
+	const double fu = fx * ux + fy * uy + fz * uz;
 
-	dst.f[2][0] = src.f[0][2];
-	dst.f[2][1] = src.f[1][2];
-	dst.f[2][2] = src.f[2][2];
+	const bool orthoUnit =
+		fabs(r2 - 1.0) < 1.0e-4 && fabs(f2 - 1.0) < 1.0e-4 && fabs(u2 - 1.0) < 1.0e-4 &&
+		fabs(rf) < 1.0e-4 && fabs(ru) < 1.0e-4 && fabs(fu) < 1.0e-4;
 
+	if(orthoUnit || fabs(det) <= 1.0e-12){
+		dst.f[0][0] = (float)rx; dst.f[1][0] = (float)ry; dst.f[2][0] = (float)rz;
+		dst.f[0][1] = (float)fx; dst.f[1][1] = (float)fy; dst.f[2][1] = (float)fz;
+		dst.f[0][2] = (float)ux; dst.f[1][2] = (float)uy; dst.f[2][2] = (float)uz;
+	}else{
+		const double invDet = 1.0 / det;
+		const double c1x = uy * rz - uz * ry;
+		const double c1y = uz * rx - ux * rz;
+		const double c1z = ux * ry - uy * rx;
+		const double c2x = ry * fz - rz * fy;
+		const double c2y = rz * fx - rx * fz;
+		const double c2z = rx * fy - ry * fx;
 
-	dst.f[3][0] += dst.f[0][0] * src.f[3][0];
-	dst.f[3][1] += dst.f[0][1] * src.f[3][0];
-	dst.f[3][2] += dst.f[0][2] * src.f[3][0];
+		dst.f[0][0] = (float)(c0x * invDet);
+		dst.f[1][0] = (float)(c0y * invDet);
+		dst.f[2][0] = (float)(c0z * invDet);
 
-	dst.f[3][0] += dst.f[1][0] * src.f[3][1];
-	dst.f[3][1] += dst.f[1][1] * src.f[3][1];
-	dst.f[3][2] += dst.f[1][2] * src.f[3][1];
+		dst.f[0][1] = (float)(c1x * invDet);
+		dst.f[1][1] = (float)(c1y * invDet);
+		dst.f[2][1] = (float)(c1z * invDet);
 
-	dst.f[3][0] += dst.f[2][0] * src.f[3][2];
-	dst.f[3][1] += dst.f[2][1] * src.f[3][2];
-	dst.f[3][2] += dst.f[2][2] * src.f[3][2];
+		dst.f[0][2] = (float)(c2x * invDet);
+		dst.f[1][2] = (float)(c2y * invDet);
+		dst.f[2][2] = (float)(c2z * invDet);
+	}
 
-	dst.f[3][0] = -dst.f[3][0];
-	dst.f[3][1] = -dst.f[3][1];
-	dst.f[3][2] = -dst.f[3][2];
+	dst.f[3][0] = -(dst.f[0][0] * (float)px + dst.f[1][0] * (float)py + dst.f[2][0] * (float)pz);
+	dst.f[3][1] = -(dst.f[0][1] * (float)px + dst.f[1][1] * (float)py + dst.f[2][1] * (float)pz);
+	dst.f[3][2] = -(dst.f[0][2] * (float)px + dst.f[1][2] * (float)py + dst.f[2][2] * (float)pz);
 	return dst;
 }
 

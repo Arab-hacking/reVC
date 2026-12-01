@@ -297,7 +297,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
     for(int k = 0; k < 3; k++) {
         float lo = k == 0 ? col->boundingBox.min.x : k == 1 ? col->boundingBox.min.y : col->boundingBox.min.z;
         float hi = k == 0 ? col->boundingBox.max.x : k == 1 ? col->boundingBox.max.y : col->boundingBox.max.z;
-        limit[k] = std::max(std::fabs(lo), std::fabs(hi));
+        limit[k] = std::max(std::fabs(lo), std::fabs(hi)) * std::fabs(inst.scale[k]);
     }
     // Reject invalid geometry/coordinates, not positions outside the stock
     // grid: CWorld allocates extra sectors on demand in either direction.
@@ -333,7 +333,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
     if(CColModel *col = mi->GetColModel())
         col->level = LEVEL_GENERIC;
 #endif
-    CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat);
+    CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat, inst.scale);
     ctx.seen.insert(key);
     ctx.placed++;
 
@@ -359,7 +359,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
             if(!CPools::GetBuildingPool()->EnsureFree(101) ||
                !CPools::GetPtrNodePool()->EnsureFree(10010))
                 break;
-            CFileLoader::LoadObjectInstance(lodSlot, inst.interior & 0xFF, inst.pos, inst.quat);
+            CFileLoader::LoadObjectInstance(lodSlot, inst.interior & 0xFF, inst.pos, inst.quat, inst.scale);
             ctx.seen.insert(lodKey);
             ctx.linkedLod++;
         }
@@ -372,7 +372,7 @@ void PlaceInstance(const customworld::Instance &inst, IplContext &ctx)
            CPools::GetBuildingPool()->EnsureFree(101) &&
            CPools::GetPtrNodePool()->EnsureFree(10010)) {
             smi->m_isBigBuilding = true;
-            CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat);
+            CFileLoader::LoadObjectInstance(slot, inst.interior & 0xFF, inst.pos, inst.quat, inst.scale);
             smi->m_isBigBuilding = false;
             ctx.linkedLod++;
         }

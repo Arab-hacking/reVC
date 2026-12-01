@@ -38,6 +38,8 @@ static int32 u_terrainTileMult;
 static int32 u_terrainLayerValid;
 static int32 u_terrainFlipV;
 static int32 u_terrainMaskAlpha;
+static int32 u_terrainMaskFlipV;
+static int32 u_terrainAlphaFade;
 #endif
 
 static int32 u_reflProps;
@@ -222,7 +224,7 @@ static const char *neoTerrain_vert_src =
 "	vec4 Vertex = u_world * vec4(in_pos, 1.0);\n"
 "	gl_Position = u_proj * u_view * Vertex;\n"
 "	vec3 Normal = mat3(u_world) * in_normal;\n"
-"	v_tex0 = (u_uvMatrix * vec4(in_tex0, 0.0, 1.0)).xy;\n"
+"	v_tex0 = in_tex0;\n"
 "	if(u_atmosphere.x > 0.5 || u_surfProps.w >= 1.5){\n"
 "		vec4 brCol = mix(in_weights, in_color, clamp(u_colorInterp.x, 0.0, 1.0));\n"
 "		v_color = BR_EvalBuildingVertexColor(brCol, u_matColor, Vertex.xyz, Normal);\n"
@@ -248,6 +250,8 @@ static const char *neoTerrain_frag_src =
 "uniform vec4 u_terrainLayerValid;\n"
 "uniform vec4 u_terrainFlipV;\n"
 "uniform float u_terrainMaskAlpha;\n"
+"uniform float u_terrainMaskFlipV;\n"
+"uniform float u_terrainAlphaFade;\n"
 "FSIN vec4 v_color;\n"
 "FSIN vec2 v_tex0;\n"
 "FSIN float v_fog;\n"
@@ -256,7 +260,8 @@ static const char *neoTerrain_frag_src =
 "void main(void)\n"
 "{\n"
 "	BR_CheckClipPlane(v_worldPos);\n"
-"	vec4 m = texture(tex7, vec2(v_tex0.x, 1.0 - v_tex0.y));\n"
+"	vec2 maskUv = vec2(v_tex0.x, u_terrainMaskFlipV > 0.5 ? (1.0 - v_tex0.y) : v_tex0.y);\n"
+"	vec4 m = texture(tex7, maskUv);\n"
 "	float w3 = u_terrainMaskAlpha > 0.5 ? m.a : max(0.0, 1.0 - min(1.0, m.r + m.g + m.b));\n"
 "	vec4 w = vec4(m.rgb, w3) * u_terrainLayerValid;\n"
 "	float wSum = w.x + w.y + w.z + w.w;\n"
@@ -289,14 +294,23 @@ static const char *neoTerrain_frag_src =
 "	float visibility = AtmosphereVisibility(v_worldPos, v_fog);\n"
 "	vec4 color;\n"
 "	color.rgb = ShadeWorldSurfaceEx(splat, v_color.rgb, v_worldPos, v_worldNormal, visibility, 0.0);\n"
-"	color.a = 1.0;\n"
+"	color.a = clamp(u_terrainAlphaFade, 0.0, 1.0);\n"
 "	FRAGCOLOR(color);\n"
 "}\n";
 #endif
 
 #if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
 static bool
-TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData *inst, rw::uint32 flags)
+IsGpuTerrainSplatMaterial(rw::Material *m)
+{
+	CCustomModels::GpuTerrainSplatInfo dummy;
+	return neoTerrainShader != nil && m != nil && m->texture != nil &&
+	       m->texture->raster != nil && CCustomModels::FindGpuTerrainSplat(m->texture, dummy);
+}
+
+static bool
+TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData *inst, rw::uint32 flags,
+                     float alphaFade = 1.0f, bool manageVertexAlpha = true)
 {
 	using namespace rw;
 	using namespace rw::gl3;
@@ -311,8 +325,6 @@ TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData 
 	RGBA color = { 255, 255, 255, 255 };
 	setMaterial(flags, color, m->surfaceProps, (flags & rw::Geometry::PRELIT) ? 1.0f : 0.0f);
 	bindSnowTextureStage();
-	m->texture->setAddressU(Texture::CLAMP);
-	m->texture->setAddressV(Texture::CLAMP);
 	setTexture(7, m->texture);
 
 	static const int stageUnits[4] = { 1, 2, 4, 6 };
@@ -321,8 +333,8 @@ TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData 
 	for(int li = 0; li < 4; li++){
 		Texture *lt = splat.layers[li];
 		if(lt && lt->raster){
-			lt->setAddressU(Texture::WRAP);
-			lt->setAddressV(Texture::WRAP);
+			if(lt->getAddressU() != Texture::WRAP) lt->setAddressU(Texture::WRAP);
+			if(lt->getAddressV() != Texture::WRAP) lt->setAddressV(Texture::WRAP);
 			setTexture(stageUnits[li], lt);
 			valid4[li] = 1.0f;
 			Gl3Raster *lr = GETGL3RASTEREXT(lt->raster);
@@ -333,13 +345,20 @@ TryRenderTerrainMesh(rw::gl3::InstanceDataHeader *header, rw::gl3::InstanceData 
 	}
 	Gl3Raster *mr = GETGL3RASTEREXT(m->texture->raster);
 	float maskHasAlpha = mr->hasAlpha ? 1.0f : 0.0f;
+	float maskFlipV = mr->unflippedKtx ? 1.0f : 0.0f;
+	float fade = alphaFade < 0.0f ? 0.0f : (alphaFade > 1.0f ? 1.0f : alphaFade);
 	rw::gl3::setUniform(u_terrainTileMult, splat.scale);
 	glUniform4fv(U(u_terrainLayerValid), 1, valid4);
 	glUniform4fv(U(u_terrainFlipV), 1, flip4);
 	glUniform1f(U(u_terrainMaskAlpha), maskHasAlpha);
+	glUniform1f(U(u_terrainMaskFlipV), maskFlipV);
+	glUniform1f(U(u_terrainAlphaFade), fade);
 
-	rw::SetRenderState(VERTEXALPHA, FALSE);
-	gl3::setAlphaBlend(false);
+	if(manageVertexAlpha){
+		bool useBlend = (fade < 0.999f);
+		rw::SetRenderState(VERTEXALPHA, useBlend ? TRUE : FALSE);
+		gl3::setAlphaBlend(useBlend);
+	}
 	drawInst(header, inst);
 	setTexture(1, nil);
 	setTexture(2, nil);
@@ -444,7 +463,7 @@ worldRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	while(n--){
 		m = inst->material;
 #if defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
-		if(TryRenderTerrainMesh(header, inst, atomic->geometry->flags)){
+		if(TryRenderTerrainMesh(header, inst, atomic->geometry->flags, m->color.alpha / 255.0f, true)){
 			inst++;
 			continue;
 		}
@@ -846,6 +865,8 @@ CustomPipeRegisterGL(void)
 	u_terrainLayerValid = rw::gl3::registerUniform("u_terrainLayerValid");
 	u_terrainFlipV = rw::gl3::registerUniform("u_terrainFlipV");
 	u_terrainMaskAlpha = rw::gl3::registerUniform("u_terrainMaskAlpha");
+	u_terrainMaskFlipV = rw::gl3::registerUniform("u_terrainMaskFlipV");
+	u_terrainAlphaFade = rw::gl3::registerUniform("u_terrainAlphaFade");
 #endif
 
 	// u_eye is owned by librw (vec4). Registering it here as an unmanaged
@@ -950,9 +971,15 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 	InstanceData *inst = building->instHeader->inst;
 	for(rw::uint32 i = 0; i < building->instHeader->numMeshes; i++, inst++){
 		Material *m = inst->material;
+		bool isTerrainSplat = false;
+#if defined(EXTENDED_PIPELINES) && defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
+		isTerrainSplat = CustomPipes::IsGpuTerrainSplatMaterial(m);
+#endif
 
+		// For terrain splat masks, the mask alpha channel encodes layer 4 weight,
+		// not transparency; keep opaque terrain meshes in the first pass.
 		if(inst->vertexAlpha || m->color.alpha != 255 ||
-		   IsTextureTransparent(m->texture)){
+		   (!isTerrainSplat && IsTextureTransparent(m->texture))){
 			defer = true;
 			continue;
 		}
@@ -1057,11 +1084,21 @@ RenderBlendPass(int pass)
 		InstanceData *inst = building->instHeader->inst;
 		for(rw::uint32 j = 0; j < building->instHeader->numMeshes; j++, inst++){
 			Material *m = inst->material;
-			if(!inst->vertexAlpha && m->color.alpha == 255 && !IsTextureTransparent(m->texture) && building->fadeAlpha == 255)
+			bool isTerrainSplat = false;
+#if defined(EXTENDED_PIPELINES) && defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
+			isTerrainSplat = CustomPipes::IsGpuTerrainSplatMaterial(m);
+#endif
+			if(!inst->vertexAlpha && m->color.alpha == 255 &&
+			   (isTerrainSplat || !IsTextureTransparent(m->texture)) && building->fadeAlpha == 255)
 				continue;	// already done this one
 
 			rw::RGBA color = m->color;
 			color.alpha = (color.alpha * building->fadeAlpha)/255;
+
+#if defined(EXTENDED_PIPELINES) && defined(CUSTOM_BPC_TEXDB) && defined(CUSTOM_MODELS)
+			if(CustomPipes::TryRenderTerrainMesh(building->instHeader, inst, building->flags, color.alpha / 255.0f, false))
+				continue;
+#endif
 
 #ifdef EXTENDED_PIPELINES
 			if(CustomPipes::neoWorldShader != nil && CustomPipes::LightmapEnable &&
