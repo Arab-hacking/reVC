@@ -499,7 +499,7 @@ void CHud::Draw()
 				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 				if (weaponInfo->m_nModelId <= 0) {
 					RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
-					if (FrontEndMenuManager.m_PrefsShowHud)
+					if (FrontEndMenuManager.m_PrefsShowHud && WeaponType >= 0 && WeaponType < NUM_HUD_SPRITES)
 						Sprites[WeaponType].Draw(
 							CRect(SCREEN_SCALE_FROM_RIGHT(99.0f), SCREEN_SCALE_Y(27.0f), SCREEN_SCALE_FROM_RIGHT(35.0f), SCREEN_SCALE_Y(91.0f)),
 							CRGBA(255, 255, 255, alpha),
@@ -511,7 +511,9 @@ void CHud::Draw()
 					CBaseModelInfo *weaponModel = CModelInfo::GetModelInfo(weaponInfo->m_nModelId);
 					RwTexture *weaponIcon = CMobileTouchControls::GetWeaponIcon(WeaponType, weaponModel ? weaponModel->GetModelName() : nil);
 					if (!weaponIcon && weaponModel) {
-						RwTexDictionary *weaponTxd = CTxdStore::GetSlot(weaponModel->GetTxdSlot())->texDict;
+						int32 txdSlot = weaponModel->GetTxdSlot();
+						TxdDef *txdDef = (txdSlot >= 0 && txdSlot < TXDSTORESIZE) ? CTxdStore::GetSlot(txdSlot) : nil;
+						RwTexDictionary *weaponTxd = txdDef ? txdDef->texDict : nil;
 						if (weaponTxd)
 							weaponIcon = RwTexDictionaryFindNamedTexture(weaponTxd, weaponModel->GetModelName());
 					}
@@ -537,6 +539,15 @@ void CHud::Draw()
 							1.0f, 1.0f);
 						sprite.m_pTexture = nil;
 #endif
+					} else if (WeaponType >= 0 && WeaponType < NUM_HUD_SPRITES && Sprites[WeaponType].m_pTexture != nil) {
+						RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+						Sprites[WeaponType].Draw(
+							CRect(SCREEN_SCALE_FROM_RIGHT(99.0f), SCREEN_SCALE_Y(27.0f), SCREEN_SCALE_FROM_RIGHT(35.0f), SCREEN_SCALE_Y(91.0f)),
+							CRGBA(255, 255, 255, alpha),
+							0.015f, 0.015f,
+							1.0f, 0.0f,
+							0.015f, 1.0f,
+							1.0f, 1.0f);
 					}
 				}
 				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);

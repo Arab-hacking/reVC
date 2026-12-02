@@ -321,6 +321,14 @@ int main(void)
 	Check(CAnimManager::FindAnimationGroupIdByName("nonexistent_group") == ANIM_GROUP_NONE,
 		"FindAnimationGroupIdByName returns ANIM_GROUP_NONE without asserting");
 
+	// 9. Out-of-range GetWeaponInfo must fall back to WEAPONTYPE_UNARMED safely.
+	const CWeaponInfo *unarmedFallback = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_UNARMED);
+	Check(CWeaponInfo::GetWeaponInfo((eWeaponType)-1) == unarmedFallback &&
+	      CWeaponInfo::GetWeaponInfo(WEAPONTYPE_TOTALWEAPONS) == unarmedFallback &&
+	      CWeaponInfo::GetWeaponInfo(WEAPONTYPE_UNIDENTIFIED) == unarmedFallback &&
+	      CWeaponInfo::GetWeaponInfo((eWeaponType)999) == unarmedFallback,
+		"GetWeaponInfo safely clamps out-of-range weapon types to WEAPONTYPE_UNARMED");
+
 	std::puts("WeaponDataTests: ALL PASSED");
 	return 0;
 }

@@ -418,6 +418,8 @@ CWeaponInfo::GetAimingOffset(void) const
 CWeaponInfo*
 CWeaponInfo::GetWeaponInfo(eWeaponType weaponType)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return &aWeaponInfo[WEAPONTYPE_UNARMED];
 	return &aWeaponInfo[weaponType];
 }
 

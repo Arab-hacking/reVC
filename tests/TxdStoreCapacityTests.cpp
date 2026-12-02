@@ -4,6 +4,7 @@
 #include "common.h"
 #include "TxdStore.h"
 #include "CustomModels.h"
+#include "VehicleModelInfo.h"
 
 #include <cassert>
 #include <cstdio>
@@ -14,11 +15,16 @@
 void re3_assert(const char *, const char *, unsigned int, const char *) { std::abort(); }
 void re3_log(const char *, const char *, unsigned int, const char *, const char *, ...) {}
 RwBool RwTexDictionaryDestroy(RwTexDictionary *) { std::abort(); return false; }
+RwTexDictionary *RwTexDictionarySetCurrent(RwTexDictionary *d) { return d; }
 void CCustomModels::ForgetTxdSlot(int32) {}
+RwTexture *CVehicleModelInfo::ms_pLightsTexture = nil;
+RwTexture *CVehicleModelInfo::ms_pLightsOnTexture = nil;
 
 int main() {
     static_assert(TXDSTORESIZE <= 32768, "model-info TXD slot is a signed int16");
     CTxdStore::Initialise();
+    CTxdStore::SetCurrentTxd(-1);
+    CTxdStore::SetCurrentTxd(TXDSTORESIZE);
     const int native = CTxdStore::AddTxdSlot("NATIVE");
     const int duplicate = CTxdStore::AddTxdSlot("native");
     assert(CTxdStore::FindTxdSlot("NaTiVe") == native);

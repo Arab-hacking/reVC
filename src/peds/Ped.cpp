@@ -4581,7 +4581,8 @@ CPed::AddWeaponModel(int id)
 			int32 topId = (mgInfo && mgInfo->m_nModel2Id >= 0) ? mgInfo->m_nModel2Id : MI_MINIGUN2;
 			if (isMinigun && topId >= 0 && topId < MODELINFOSIZE){
 				CBaseModelInfo *minigunTop = CModelInfo::GetModelInfo(topId);
-				if (minigunTop && (minigunTop->GetModelType() == MITYPE_WEAPON || minigunTop->IsSimple())){
+				if (minigunTop && (minigunTop->GetModelType() == MITYPE_WEAPON ||
+				                   (topId == MI_MINIGUN2 && minigunTop->IsSimple()))){
 					RwObject *topObj = minigunTop->CreateInstance();
 					if (topObj && RwObjectGetType(topObj) == rpATOMIC){
 						RpAtomic *topAtm = (RpAtomic*)topObj;
@@ -4698,7 +4699,11 @@ CPed::GiveDelayedWeapon(eWeaponType weapon, uint32 ammo)
 int32
 CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return m_currentWeapon;
 	int slot = GetWeaponSlot(weaponType);
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
+		return m_currentWeapon;
 
 	if (m_weapons[slot].m_eWeaponType == weaponType) {
 		GetWeapon(slot).m_nAmmoTotal += ammo;
@@ -4734,17 +4739,19 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 int
 CPed::GetWeaponSlot(eWeaponType weaponType)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return WEAPONSLOT_UNARMED;
 	return CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot;
 }
 
 void
 CPed::SetCurrentWeapon(int slot)
 {
-	if (slot == -1)
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
 		return;
 
 	CWeaponInfo* weaponInfo;
-	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED) {
+	if (m_currentWeapon < TOTAL_WEAPON_SLOTS && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED) {
 		weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 		RemoveWeaponModel(weaponInfo->m_nModelId);
 	}
@@ -4762,14 +4769,18 @@ CPed::SetCurrentWeapon(int slot)
 void
 CPed::SetCurrentWeapon(eWeaponType weaponType)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return;
 	SetCurrentWeapon(CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot);
 }
 
 void
 CPed::GrantAmmo(eWeaponType weaponType, uint32 ammo)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return;
 	int slot = CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot;
-	if (slot == -1)
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
 		return;
 
 	GetWeapon(slot).m_nAmmoTotal += ammo;
@@ -4788,8 +4799,10 @@ CPed::GrantAmmo(eWeaponType weaponType, uint32 ammo)
 void
 CPed::SetAmmo(eWeaponType weaponType, uint32 ammo)
 {
+	if (weaponType < 0 || weaponType >= WEAPONTYPE_TOTALWEAPONS)
+		return;
 	int slot = CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot;
-	if (slot == -1)
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
 		return;
 
 	GetWeapon(slot).m_nAmmoTotal = ammo;
@@ -7575,8 +7588,10 @@ CPed::AnswerMobile(void)
 		} else if (phoneOutAssoc) {
 			if (phoneOutAssoc->m_CurrentTime >= 0.5f && phoneOutAssoc->m_CurrentTime - phoneOutAssoc->m_TimeStep < 0.5f) {
 				RemoveWeaponModel(MI_MOBILE);
-				SetCurrentWeapon(m_storedWeapon);
-				m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
+				if (m_storedWeapon != WEAPONTYPE_UNIDENTIFIED) {
+					SetCurrentWeapon(m_storedWeapon);
+					m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
+				}
 			}
 		}
 	} else {

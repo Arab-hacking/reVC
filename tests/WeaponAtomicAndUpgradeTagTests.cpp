@@ -12,6 +12,13 @@
 #include <cstring>
 #include <new>
 
+#define TEST_CHECK(cond) do { \
+	if (!(cond)) { \
+		std::fprintf(stderr, "CHECK FAILED (%s:%d): %s\n", __FILE__, __LINE__, #cond); \
+		std::abort(); \
+	} \
+} while (0)
+
 #include "Ped.h"
 #include "PlayerPed.h"
 #include "PedModelInfo.h"
@@ -184,7 +191,8 @@ static RwMatrix gSkinBoneMat;
 static RpHAnimHierarchy *gActiveSkinHier = nil;
 RpHAnimHierarchy *GetAnimHierarchyFromSkinClump(RpClump *) { return gActiveSkinHier; }
 RpHAnimHierarchy *GetAnimHierarchyFromClump(RpClump *) { return nil; }
-char *GetFrameNodeName(RwFrame *) { return const_cast<char *>(""); }
+bool NodeNamePluginAttach(void);
+
 void CustomPipes::AttachRimPipe(RpClump *) {}
 void CustomPipes::AttachWorldPipe(RpAtomic *) {}
 void CustomPipes::AttachGlossPipe(RpAtomic *) {}
@@ -523,23 +531,25 @@ int main(void)
 {
 	rw::Engine::init();
 	rw::EngineOpenParams params = {};
-	assert(rw::Engine::open(&params));
-	assert(RpWorldPluginAttach());
+	TEST_CHECK(rw::Engine::open(&params));
+	TEST_CHECK(RpWorldPluginAttach());
 	rw::registerHAnimPlugin();
-	assert(CVisibilityPlugins::PluginAttach());
-	assert(rw::Engine::start());
+	TEST_CHECK(NodeNamePluginAttach());
+	TEST_CHECK(CVisibilityPlugins::PluginAttach());
+	TEST_CHECK(rw::Engine::start());
+	TEST_CHECK(GetFrameNodeName(nil) == nil);
 
 	// 1. Real AtomicExt upgradeTag isolation test
 	TheCamera.LODDistMultiplier = 1.0f;
 	RwCamera *cam = RwCameraCreate();
-	assert(cam != nil);
+	TEST_CHECK(cam != nil);
 	RwFrame *camFrame = RwFrameCreate();
-	assert(camFrame != nil);
+	TEST_CHECK(camFrame != nil);
 	RwCameraSetFrame(cam, camFrame);
 	CVisibilityPlugins::SetRenderWareCamera(cam);
 	{
 		RpAtomic *atomic = RpAtomicCreate();
-		assert(atomic != nil);
+		TEST_CHECK(atomic != nil);
 		RwFrame *f = RwFrameCreate();
 		RpAtomicSetFrame(atomic, f);
 
@@ -549,16 +559,16 @@ int main(void)
 
 		int32 flags = CVisibilityPlugins::GetAtomicId(atomic);
 		uint32 tag = CVisibilityPlugins::GetAtomicUpgradeTag(atomic);
-		assert((flags & ATOMIC_FLAG_UPGRADE) != 0);
-		assert((flags & ATOMIC_FLAG_DRAWLAST) != 0);
-		assert((flags & ATOMIC_FLAG_NOCULL) != 0);
-		assert((int32)(tag & 0xFFFFu) == 8);
-		assert((int32)((tag >> 16) & 0xFFFFu) == 5722);
+		TEST_CHECK((flags & ATOMIC_FLAG_UPGRADE) != 0);
+		TEST_CHECK((flags & ATOMIC_FLAG_DRAWLAST) != 0);
+		TEST_CHECK((flags & ATOMIC_FLAG_NOCULL) != 0);
+		TEST_CHECK((int32)(tag & 0xFFFFu) == 8);
+		TEST_CHECK((int32)((tag >> 16) & 0xFFFFu) == 5722);
 
 		RpAtomic *cloned = RpAtomicClone(atomic);
-		assert(cloned != nil);
-		assert(CVisibilityPlugins::GetAtomicId(cloned) == flags);
-		assert(CVisibilityPlugins::GetAtomicUpgradeTag(cloned) == tag);
+		TEST_CHECK(cloned != nil);
+		TEST_CHECK(CVisibilityPlugins::GetAtomicId(cloned) == flags);
+		TEST_CHECK(CVisibilityPlugins::GetAtomicUpgradeTag(cloned) == tag);
 
 		RpAtomicDestroy(cloned);
 		RpAtomicDestroy(atomic);
@@ -604,46 +614,81 @@ int main(void)
 		rw::int32 nodeIDs[1] = { 24 };
 		rw::int32 nodeFlags[1] = { 0 };
 		RpHAnimHierarchy *skinHier = rw::HAnimHierarchy::create(1, nodeFlags, nodeIDs, 0, 0);
-		assert(skinHier != nil);
+		TEST_CHECK(skinHier != nil);
 		skinHier->matrices[0].setIdentity();
 		AnimBlendFrameData rightHandFrame = {};
 		rightHandFrame.BoneTag = 24;
 		gActiveSkinHier = skinHier;
 
 		CPed *ped = new CPed(PEDTYPE_CIVMALE);
-		assert(ped != nil);
+		TEST_CHECK(ped != nil);
 		ped->m_pFrames[PED_NODE_RIGHT_HAND] = &rightHandFrame;
 
 		// A: Ped model 5155 heck2 (MITYPE_PED, whose CreateInstance returns RpClump*)
 		//    must be rejected cleanly and NEVER stored into m_pWeaponModel!
 		gWeaponRenderedCount = 0;
 		ped->AddWeaponModel(5155);
-		assert(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
+		TEST_CHECK(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
 		ped->Render();
-		assert(gWeaponRenderedCount == 0);
+		TEST_CHECK(gWeaponRenderedCount == 0);
 
 		// B: Even if a MITYPE_WEAPON somehow returns an RpClump* instead of RpAtomic*,
 		//    RwObjectGetType != rpATOMIC catches it, destroys the clump, and keeps m_pWeaponModel == nil!
 		ped->AddWeaponModel(4951);
-		assert(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
+		TEST_CHECK(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
 		ped->Render();
-		assert(gWeaponRenderedCount == 0);
+		TEST_CHECK(gWeaponRenderedCount == 0);
 
 		// C: Real MITYPE_WEAPON atomic attaches cleanly and renders through RenderWeaponCB + CountWeaponRenderCB
 		ped->AddWeaponModel(4950);
-		assert(ped->m_pWeaponModel != nil);
-		assert(RwObjectGetType((RwObject *)ped->m_pWeaponModel) == rpATOMIC);
-		assert(ped->m_wepModelID == 4950);
-		assert(RpAtomicGetRenderCallBack(ped->m_pWeaponModel) == CVisibilityPlugins::RenderWeaponCB);
+		TEST_CHECK(ped->m_pWeaponModel != nil);
+		TEST_CHECK(RwObjectGetType((RwObject *)ped->m_pWeaponModel) == rpATOMIC);
+		TEST_CHECK(ped->m_wepModelID == 4950);
+		TEST_CHECK(RpAtomicGetRenderCallBack(ped->m_pWeaponModel) == CVisibilityPlugins::RenderWeaponCB);
 		ped->Render();
 		CVisibilityPlugins::SetAtomicRenderCallback(ped->m_pWeaponModel, CountWeaponRenderCB);
 		ped->Render();
-		assert(gWeaponRenderedCount == 1);
+		TEST_CHECK(gWeaponRenderedCount == 1);
 
 		// RemoveWeaponModel must safely handle nil modelInfo / cleanup
 		CVisibilityPlugins::SetAtomicModelInfo(ped->m_pWeaponModel, nil);
 		ped->RemoveWeaponModel(-1);
-		assert(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
+		TEST_CHECK(ped->m_pWeaponModel == nil && ped->m_wepModelID == -1);
+
+		// D: RenderWeaponCB must safely ignore nil atomic, nil frame, nil modelInfo, or nil ms_pCameraPosn
+		TEST_CHECK(CVisibilityPlugins::RenderWeaponCB(nil) == nil);
+		{
+			RpAtomic *badAtomic = RpAtomicCreate();
+			TEST_CHECK(CVisibilityPlugins::RenderWeaponCB(badAtomic) == badAtomic); // nil frame & nil modelInfo
+			RwFrame *badFrame = RwFrameCreate();
+			RpAtomicSetFrame(badAtomic, badFrame);
+			TEST_CHECK(CVisibilityPlugins::RenderWeaponCB(badAtomic) == badAtomic); // nil modelInfo
+			CVisibilityPlugins::SetAtomicModelInfo(badAtomic, &goodWeapon);
+			RwV3d *savedCamPos = CVisibilityPlugins::ms_pCameraPosn;
+			CVisibilityPlugins::ms_pCameraPosn = nil;
+			TEST_CHECK(CVisibilityPlugins::RenderWeaponCB(badAtomic) == badAtomic); // nil camera pos
+			CVisibilityPlugins::ms_pCameraPosn = savedCamPos;
+			RpAtomicDestroy(badAtomic);
+			RwFrameDestroy(badFrame);
+		}
+
+		// E: CPed weapon slot / weapon type bounds guards must reject WEAPONTYPE_UNIDENTIFIED & invalid slots
+		gDummyWeaponInfo.m_nWeaponSlot = WEAPONSLOT_HANDGUN;
+		TEST_CHECK(ped->GetWeaponSlot(WEAPONTYPE_UNIDENTIFIED) == WEAPONSLOT_UNARMED);
+		TEST_CHECK(ped->GetWeaponSlot((eWeaponType)-1) == WEAPONSLOT_UNARMED);
+		TEST_CHECK(ped->GiveWeapon(WEAPONTYPE_UNIDENTIFIED, 50, true) == ped->m_currentWeapon);
+		TEST_CHECK(ped->GiveWeapon((eWeaponType)-1, 50, true) == ped->m_currentWeapon);
+		ped->SetCurrentWeapon(-1);
+		ped->SetCurrentWeapon(TOTAL_WEAPON_SLOTS + 5);
+		ped->SetCurrentWeapon(WEAPONTYPE_UNIDENTIFIED);
+		ped->GrantAmmo(WEAPONTYPE_UNIDENTIFIED, 50);
+		ped->SetAmmo(WEAPONTYPE_UNIDENTIFIED, 50);
+		// Out-of-range m_nWeaponSlot from a malformed weapon info must not index m_weapons[] out of bounds
+		gDummyWeaponInfo.m_nWeaponSlot = TOTAL_WEAPON_SLOTS + 3;
+		TEST_CHECK(ped->GiveWeapon(WEAPONTYPE_COLT45, 50, true) == ped->m_currentWeapon);
+		ped->GrantAmmo(WEAPONTYPE_COLT45, 50);
+		ped->SetAmmo(WEAPONTYPE_COLT45, 50);
+		gDummyWeaponInfo.m_nWeaponSlot = 0;
 
 		gActiveSkinHier = nil;
 		skinHier->destroy();
@@ -657,8 +702,8 @@ int main(void)
 	RwFrameDestroy(camFrame);
 
 	// 3. Tuning capacity constants
-	assert(CVehicle::NUM_WHEEL_SLOTS == 6);
-	assert(NUM_WHEELS >= 10);
+	TEST_CHECK(CVehicle::NUM_WHEEL_SLOTS == 6);
+	TEST_CHECK(NUM_WHEELS >= 10);
 
 	rw::Engine::stop();
 	rw::Engine::close();

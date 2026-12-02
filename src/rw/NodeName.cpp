@@ -82,7 +82,7 @@ NodeNamePluginAttach(void)
 char*
 GetFrameNodeName(RwFrame *frame)
 {
-	if(gPluginOffset < 0)
+	if(gPluginOffset < 0 || frame == nil)
 		return nil;
 	return NODENAMEEXT(frame);
 }

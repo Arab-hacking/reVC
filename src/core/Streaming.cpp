@@ -957,21 +957,29 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 
 		// Txd (including any streamable txdp parent chain) and anim have to be loaded
 		int animId = mi->GetAnimFileIndex();
+		int32 txdSlot = mi->GetTxdSlot();
+		if(txdSlot < 0 || txdSlot >= TXDSTORESIZE){
+			RemoveModel(streamId);
+			RwStreamClose(stream, &mem);
+			return false;
+		}
+		TxdDef *ownTxdDef = CTxdStore::GetSlot(txdSlot);
 		bool txdReady =
 #ifdef FIX_BUGS
-			HasTxdLoaded(mi->GetTxdSlot());
+			HasTxdLoaded(txdSlot);
 #else
-			CTxdStore::GetSlot(mi->GetTxdSlot())->texDict != nil;
+			(ownTxdDef && ownTxdDef->texDict != nil);
 #endif
 		if(txdReady){
-			for(int p = CTxdStore::GetParentTxdSlot(mi->GetTxdSlot()), depth = 0;
+			for(int p = CTxdStore::GetParentTxdSlot(txdSlot), depth = 0;
 			    p >= 0 && depth < 8; p = CTxdStore::GetParentTxdSlot(p), depth++){
 				bool streamable = ms_aInfoForModel[p + STREAM_OFFSET_TXD].GetCdSize() > 0
 #ifdef CUSTOM_MODELS
 					|| CCustomModels::CanServe(p + STREAM_OFFSET_TXD)
 #endif
 					;
-				if(streamable && CTxdStore::GetSlot(p)->texDict == nil && !HasTxdLoaded(p)){
+				TxdDef *parentDef = CTxdStore::GetSlot(p);
+				if(streamable && parentDef && parentDef->texDict == nil && !HasTxdLoaded(p)){
 					RequestTxd(p, ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_PRIORITY);
 					txdReady = false;
 				}
@@ -2941,10 +2949,15 @@ CStreaming::LoadCustomFile(int32 streamId)
 		// GetSlot reports a slot that was never registered as nil, so a missing
 		// dictionary has to be checked for rather than assumed away: it means
 		// "not loaded yet", which is what makes this wait instead of faulting.
-		TxdDef *ownTxd = CTxdStore::GetSlot(mi->GetTxdSlot());
+		int32 txdSlot = mi->GetTxdSlot();
+		if(txdSlot < 0 || txdSlot >= TXDSTORESIZE){
+			RemoveModel(streamId);
+			return;
+		}
+		TxdDef *ownTxd = CTxdStore::GetSlot(txdSlot);
 		bool txdReady = ownTxd && ownTxd->texDict != nil;
 		if(txdReady){
-			for(int p = CTxdStore::GetParentTxdSlot(mi->GetTxdSlot()), depth = 0;
+			for(int p = CTxdStore::GetParentTxdSlot(txdSlot), depth = 0;
 			    p >= 0 && depth < 8; p = CTxdStore::GetParentTxdSlot(p), depth++){
 				bool streamable = ms_aInfoForModel[p + STREAM_OFFSET_TXD].GetCdSize() > 0 ||
 				                  CCustomModels::CanServe(p + STREAM_OFFSET_TXD);

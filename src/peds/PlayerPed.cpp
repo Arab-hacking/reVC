@@ -407,7 +407,7 @@ CPlayerPed::MakeChangesForNewWeapon(eWeaponType weapon)
 void
 CPlayerPed::MakeChangesForNewWeapon(int32 slot)
 {
-	if(slot != -1)
+	if(slot >= 0 && slot < TOTAL_WEAPON_SLOTS)
 		MakeChangesForNewWeapon(m_weapons[slot].m_eWeaponType);
 }
 

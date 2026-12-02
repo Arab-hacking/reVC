@@ -106,27 +106,32 @@ CSpecialFX::AddWeaponStreak(int type)
 	CVector start;
 	CVector end;
 
-	if (FindPlayerPed() != nil && FindPlayerPed()->m_pWeaponModel != nil) {
+	CPlayerPed *player = FindPlayerPed();
+	RpAtomic *weaponAtomic = player ? player->m_pWeaponModel : nil;
+	if (weaponAtomic != nil && RwObjectGetType((RwObject*)weaponAtomic) == rpATOMIC) {
+		RwFrame *frame = RpAtomicGetFrame(weaponAtomic);
+		if (frame == nil)
+			return;
 		switch (type) {
 		case WEAPONTYPE_BASEBALLBAT:
-			matrix = RwFrameGetLTM(RpAtomicGetFrame(FindPlayerPed()->m_pWeaponModel));
+			matrix = RwFrameGetLTM(frame);
 			start = matrix * CVector(0.02f, 0.05f, 0.07f);
 			end = matrix * CVector(0.246f, 0.0325f, 0.796f);
 			break;
 		case WEAPONTYPE_GOLFCLUB:
-			matrix = RwFrameGetLTM(RpAtomicGetFrame(FindPlayerPed()->m_pWeaponModel));
+			matrix = RwFrameGetLTM(frame);
 			start = matrix * CVector(0.02f, 0.05f, 0.07f);
 			end = matrix * CVector(-0.054f, 0.0325f, 0.796f);
 			break;
 		case WEAPONTYPE_KATANA:
-			matrix = RwFrameGetLTM(RpAtomicGetFrame(FindPlayerPed()->m_pWeaponModel));
+			matrix = RwFrameGetLTM(frame);
 			start = matrix * CVector(0.02f, 0.05f, 0.07f);
 			end = matrix * CVector(0.096f, -0.0175f, 1.096f);
 			break;
 		default:
 			return;
 		}
-		CMotionBlurStreaks::RegisterStreak((uintptr)FindPlayerPed()->m_pWeaponModel, 100, 100, 100, start, end);
+		CMotionBlurStreaks::RegisterStreak((uintptr)weaponAtomic, 100, 100, 100, start, end);
 	}
 }
 
@@ -135,11 +140,15 @@ LookForBatCB(RwObject *object, void *data)
 {
 	static CMatrix MatLTM;
 
-	if(CVisibilityPlugins::GetAtomicModelInfo((RpAtomic*)object) == (CSimpleModelInfo*)data){
-		MatLTM = CMatrix(RwFrameGetLTM(RpAtomicGetFrame((RpAtomic*)object)));
-		CVector p1 = MatLTM * CVector(0.02f, 0.05f, 0.07f);
-		CVector p2 = MatLTM * CVector(0.246f, 0.0325f, 0.796f);
-		CMotionBlurStreaks::RegisterStreak((uintptr)object, 100, 100, 100, p1, p2);
+	if(object != nil && RwObjectGetType(object) == rpATOMIC &&
+	   CVisibilityPlugins::GetAtomicModelInfo((RpAtomic*)object) == (CSimpleModelInfo*)data){
+		RwFrame *frame = RpAtomicGetFrame((RpAtomic*)object);
+		if(frame != nil){
+			MatLTM = CMatrix(RwFrameGetLTM(frame));
+			CVector p1 = MatLTM * CVector(0.02f, 0.05f, 0.07f);
+			CVector p2 = MatLTM * CVector(0.246f, 0.0325f, 0.796f);
+			CMotionBlurStreaks::RegisterStreak((uintptr)object, 100, 100, 100, p1, p2);
+		}
 	}
 	return nil;
 }

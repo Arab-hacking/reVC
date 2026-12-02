@@ -246,7 +246,7 @@ ApplyWeaponCheatSet(const CheatWeaponSpec *specs, size_t count)
 
 void WeaponCheat1()
 {
-	static const CheatWeaponSpec specs[] = {
+	const CheatWeaponSpec specs[] = {
 		{ WEAPONTYPE_BRASSKNUCKLE, 1,   MI_BRASS_KNUCKLES, -1 },
 		{ WEAPONTYPE_BASEBALLBAT,  1,   MI_BASEBALL_BAT,   -1 },
 		{ WEAPONTYPE_MOLOTOV,      10,  MI_MOLOTOV,        -1 },
@@ -262,7 +262,7 @@ void WeaponCheat1()
 
 void WeaponCheat2()
 {
-	static const CheatWeaponSpec specs[] = {
+	const CheatWeaponSpec specs[] = {
 #ifdef FIX_BUGS
 		{ WEAPONTYPE_KATANA,            1,   MI_KATANA,          -1 },
 #else
@@ -281,7 +281,7 @@ void WeaponCheat2()
 
 void WeaponCheat3()
 {
-	static const CheatWeaponSpec specs[] = {
+	const CheatWeaponSpec specs[] = {
 #ifdef FIX_BUGS
 		{ WEAPONTYPE_CHAINSAW,       1,   MI_CHAINSAW,       -1 },
 #else

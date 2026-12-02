@@ -327,8 +327,15 @@ CVisibilityPlugins::RenderWeaponCB(RpAtomic *atomic)
 	float maxdist, distsq;
 	CSimpleModelInfo *mi;
 
+	if(atomic == nil)
+		return nil;
 	mi = GetAtomicModelInfo(atomic);
-	m = RwFrameGetLTM(RpAtomicGetFrame(atomic));
+	RwFrame *frame = RpAtomicGetFrame(atomic);
+	if(mi == nil || frame == nil || ms_pCameraPosn == nil)
+		return atomic;
+	m = RwFrameGetLTM(frame);
+	if(m == nil)
+		return atomic;
 	RwV3dSub(&view, RwMatrixGetPos(m), ms_pCameraPosn);
 	maxdist = mi->GetLodDistance(0);
 	distsq = RwV3dDotProduct(&view, &view);

@@ -238,7 +238,8 @@ void
 CTxdStore::SetCurrentTxd(int slot)
 {
 	ms_currentTxdSlot = slot;
-	RwTexDictionarySetCurrent(GetSlot(slot)->texDict);
+	TxdDef *def = (slot >= 0 && slot < TXDSTORESIZE) ? GetSlot(slot) : nil;
+	RwTexDictionarySetCurrent(def ? def->texDict : nil);
 }
 
 void

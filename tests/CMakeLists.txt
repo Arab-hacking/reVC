@@ -632,6 +632,7 @@ if(TARGET custom_archive_integration_tests)
     add_executable(weapon_atomic_and_upgrade_tag_tests
         WeaponAtomicAndUpgradeTagTests.cpp
         ../src/rw/VisibilityPlugins.cpp
+        ../src/rw/NodeName.cpp
         ../src/peds/Ped.cpp
         ../src/modelinfo/PedModelInfo.cpp
         ../src/modelinfo/WeaponModelInfo.cpp
@@ -670,12 +671,14 @@ if(TARGET custom_archive_integration_tests)
         if(compat_target STREQUAL "android_ped_subsystem_compat_tests")
             target_include_directories(${compat_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${compat_target} PRIVATE
                 ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${compat_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${compat_target} PRIVATE
                 LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         endif()

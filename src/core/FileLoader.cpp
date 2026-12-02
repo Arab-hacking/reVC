@@ -1140,10 +1140,11 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 		// The streamer normally does this already. The model's own TXD is
 		// selected for matched IMG pairs; otherwise the IDE assignment stays.
 		// RpClumpStreamRead resolves material names at read time, not later.
-		TxdDef *txd = CTxdStore::GetSlot(mi->GetTxdSlot());
+		int32 txdSlot = mi->GetTxdSlot();
+		TxdDef *txd = (txdSlot >= 0 && txdSlot < TXDSTORESIZE) ? CTxdStore::GetSlot(txdSlot) : nil;
 		if(txd == nil || txd->texDict == nil){
 			REVC_LOG_ERROR("SA static %s: selected TXD slot %d has not loaded",
-				mi->GetModelName(), mi->GetTxdSlot());
+				mi->GetModelName(), txdSlot);
 			return false;
 		}
 		txdScope.Set(txd->texDict);
