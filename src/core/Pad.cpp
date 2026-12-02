@@ -205,31 +205,41 @@ ApplyWeaponCheatSet(const CheatWeaponSpec *specs, size_t count)
 		}
 	};
 
-	for (size_t i = 0; i < count; i++) {
-		CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(specs[i].weapon);
-		bool queuedPrimary = false;
-		bool queuedSecondary = false;
-		if (wi) {
-			if (IsValidWeaponSlot(wi->m_nModelId)) {
-				queueWeaponModel(wi->m_nModelId);
-				queuedPrimary = true;
+	{
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		CCustomModels::ScopedBlockingLoad blockingScope;
+		CCustomModels::ScopedImmediateTextures immTexScope;
+#endif
+		for (size_t i = 0; i < count; i++) {
+			CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(specs[i].weapon);
+			bool queuedPrimary = false;
+			bool queuedSecondary = false;
+			if (wi) {
+				if (IsValidWeaponSlot(wi->m_nModelId)) {
+					queueWeaponModel(wi->m_nModelId);
+					queuedPrimary = true;
+				}
+				if (IsValidWeaponSlot(wi->m_nModel2Id)) {
+					queueWeaponModel(wi->m_nModel2Id);
+					queuedSecondary = true;
+				}
 			}
-			if (IsValidWeaponSlot(wi->m_nModel2Id)) {
-				queueWeaponModel(wi->m_nModel2Id);
-				queuedSecondary = true;
-			}
+			if (!queuedPrimary && specs[i].fallbackModel1 >= 0)
+				queueWeaponModel(specs[i].fallbackModel1);
+			if (!queuedSecondary && specs[i].fallbackModel2 >= 0)
+				queueWeaponModel(specs[i].fallbackModel2);
+			if (specs[i].weapon == WEAPONTYPE_DETONATOR_GRENADE && IsValidWeaponSlot(MI_BOMB))
+				queueWeaponModel(MI_BOMB);
+			if (wi)
+				CStreaming::EnsureAnimGroupLoaded(wi->m_AnimToPlay, false);
 		}
-		if (!queuedPrimary && specs[i].fallbackModel1 >= 0)
-			queueWeaponModel(specs[i].fallbackModel1);
-		if (!queuedSecondary && specs[i].fallbackModel2 >= 0)
-			queueWeaponModel(specs[i].fallbackModel2);
-		if (specs[i].weapon == WEAPONTYPE_DETONATOR_GRENADE && IsValidWeaponSlot(MI_BOMB))
-			queueWeaponModel(MI_BOMB);
-		if (wi)
-			CStreaming::EnsureAnimGroupLoaded(wi->m_AnimToPlay, false);
-	}
 
-	CStreaming::LoadAllRequestedModels(false);
+		CStreaming::LoadAllRequestedModels(false);
+#if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
+		for (size_t i = 0; i < requestedCount; i++)
+			CCustomModels::UpgradeModelTexturesImmediate(requestedIds[i]);
+#endif
+	}
 
 	for (size_t i = 0; i < count; i++)
 		FindPlayerPed()->GiveWeapon(specs[i].weapon, specs[i].ammo);

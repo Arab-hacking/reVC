@@ -420,7 +420,6 @@ CPedIK::PointGunInDirection(float zAngle, float distance, bool flag, float norma
 	m_flags |= AIMS_WITH_ARM;    // SA bTorsoUsed = true, kept in VC's flag layout
 
 	float angle = CGeneral::LimitRadianAngle(zAngle - m_ped->m_fRotationCur);
-	RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(m_ped->GetClump());
 
 	LimbMoveStatus limbResult;
 	if (normalize < 0.0f)
@@ -434,8 +433,10 @@ CPedIK::PointGunInDirection(float zAngle, float distance, bool flag, float norma
 	else if (limbResult == ANGLES_SET_EXACTLY)
 		m_flags |= GUN_POINTED_SUCCESSFULLY;
 
-	RwMatrix *head = &RpHAnimHierarchyGetMatrixArray(hier)[PED_NODE_HEAD];
-	float headAngle = -CGeneral::LimitRadianAngle(Atan2(-head->at.y, -head->at.x) - m_ped->m_fRotationCur);
+	RwMatrix *head = GetComponentMatrix(m_ped, PED_NODE_HEAD);
+	float headAngle = head
+		? -CGeneral::LimitRadianAngle(Atan2(-head->at.y, -head->at.x) - m_ped->m_fRotationCur)
+		: 0.0f;
 
 	RwV3d axis;
 	axis.x = 0.0f;

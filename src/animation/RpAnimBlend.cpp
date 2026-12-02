@@ -397,15 +397,21 @@ void RpAnimBlendClumpGiveAssociations(RpClump *clump, CAnimBlendAssociation *ass
 void RpAnimBlendClumpFillFrameArray(RpClump *clump, AnimBlendFrameData **outFrameData)
 {
 	CAnimBlendClumpData *bd = RpAnimBlendClumpGetData(clump);
+	for (int32 i = 0; i < TOTAL_PED_NODES; i++)
+		outFrameData[i] = nil;
 
 	if (IsClumpSkinned(clump)) { // 0x4D6450 (FillFrameArrayIndiciesSkinned)
 		RpHAnimHierarchy *ah = GetAnimHierarchyFromClump(clump);
-		for (int32 i = PED_NODE_UPPER_TORSO; i < TOTAL_PED_NODES; i++)
-			outFrameData[i] = &bd->m_FrameDatas[RpHAnimIDGetIndex(ah, ConvertPedNode2BoneTag((ePedNode)i))];
+		for (int32 i = PED_NODE_UPPER_TORSO; i < TOTAL_PED_NODES; i++) {
+			int32 idx = ah ? RpHAnimIDGetIndex(ah, ConvertPedNode2BoneTag((ePedNode)i)) : -1;
+			outFrameData[i] = (idx >= 0 && (uint32)idx < bd->m_NumFrameData) ? &bd->m_FrameDatas[idx] : nil;
+		}
 	} else { // 0x4D6430 (FillFrameArrayIndiciesNonSkinned)
 		for (uint32 i = 0; i < bd->m_NumFrameData; i++) {
 			AnimBlendFrameData *fd = &bd->m_FrameDatas[i];
-			outFrameData[CVisibilityPlugins::GetFrameHierarchyId(fd->Frame)] = fd;
+			int32 hierId = CVisibilityPlugins::GetFrameHierarchyId(fd->Frame);
+			if (hierId >= 0 && hierId < TOTAL_PED_NODES)
+				outFrameData[hierId] = fd;
 		}
 	}
 }

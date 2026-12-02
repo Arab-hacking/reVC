@@ -1457,7 +1457,9 @@ CPlayerPed::ProcessAnimGroups(void)
 			groupToSet = ANIM_GROUP_PLAYERROCKET;
 		} else {
 			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT
-				 || GetWeapon()->m_eWeaponType == WEAPONTYPE_MACHETE)
+				 || GetWeapon()->m_eWeaponType == WEAPONTYPE_MACHETE
+				 || GetWeapon()->m_eWeaponType == WEAPONTYPE_GOLFCLUB
+				 || GetWeapon()->m_eWeaponType == WEAPONTYPE_KATANA)
 				groupToSet = ANIM_GROUP_PLAYERBBBAT;
 			else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
 				GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
@@ -1467,7 +1469,6 @@ CPlayerPed::ProcessAnimGroups(void)
 				// I hope this is an inlined function...
 				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_PYTHON && GetWeapon()->m_eWeaponType != WEAPONTYPE_TEC9
 				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_SILENCED_INGRAM && GetWeapon()->m_eWeaponType != WEAPONTYPE_MP5
-				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_GOLFCLUB && GetWeapon()->m_eWeaponType != WEAPONTYPE_KATANA
 				&& GetWeapon()->m_eWeaponType != WEAPONTYPE_CAMERA) {
 				if (!GetWeapon()->IsType2Handed()) {
 					groupToSet = ANIM_GROUP_PLAYER;
@@ -1658,7 +1659,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		RestoreHeadingRate();
 	}
 	if (pointedGun == 1) {
-		if (m_nPedState == PED_ATTACK) {
+		if (m_nPedState == PED_ATTACK || m_nPedState == PED_AIMGUN) {
 			if (!padUsed->GetWeapon() && (m_pedIK.m_flags & CPedIK::GUN_POINTED_SUCCESSFULLY) == 0) {
 				float limitedCam = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
 

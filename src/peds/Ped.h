@@ -1046,6 +1046,15 @@ public:
 	}
 
 	// My names. Inlined in VC
+	static bool IsMeleeWeaponOrGroup(const CWeaponInfo* weapon) {
+		if (weapon == nil)
+			return false;
+		if (weapon->m_eWeaponFire == WEAPON_FIRE_MELEE)
+			return true;
+		return weapon->m_AnimToPlay >= ANIM_GROUP_MELEE_1 &&
+		       weapon->m_AnimToPlay <= ANIM_GROUP_PISTLWHP;
+	}
+
 	AnimationId GetFireAnimNotDucking(CWeaponInfo* weapon) {
 		if (m_nPedType == PEDTYPE_COP && weapon->IsFlagSet(WEAPONFLAG_COP3_RD))
 			return Get3rdFireAnim(weapon);
@@ -1055,16 +1064,16 @@ public:
 
 	static AnimationId Get3rdFireAnim(CWeaponInfo* weapon) {
 		if (weapon->IsFlagSet(WEAPONFLAG_COP3_RD))
-			return ANIM_ID_FIRE;
+			return IsMeleeWeaponOrGroup(weapon) ? ANIM_ID_FIGHT_3 : ANIM_ID_FIRE;
 		else
 			return (AnimationId)0;
 	}
 
 	static AnimationId GetFireAnimGround(CWeaponInfo* weapon, bool kickFloorIfNone = true) {
 		if (weapon->IsFlagSet(WEAPONFLAG_GROUND_2ND))
-			return ANIM_ID_CROUCHFIRE;
+			return IsMeleeWeaponOrGroup(weapon) ? ANIM_ID_FIGHT_G : ANIM_ID_CROUCHFIRE;
 		else if (weapon->IsFlagSet(WEAPONFLAG_GROUND_3RD))
-			return ANIM_ID_FIRE;
+			return IsMeleeWeaponOrGroup(weapon) ? ANIM_ID_FIGHT_G : ANIM_ID_FIRE;
 		else if (kickFloorIfNone)
 			return ANIM_ID_FIGHT_1;
 		else
@@ -1074,6 +1083,8 @@ public:
 	static AnimationId GetPrimaryFireAnim(CWeaponInfo* weapon) {
 		if (weapon->IsFlagSet(WEAPONFLAG_ANIMDETONATE))
 			return ANIM_ID_BOMBER;
+		else if (IsMeleeWeaponOrGroup(weapon))
+			return ANIM_ID_FIGHT_1;
 		else
 			return ANIM_ID_FIRE;
 	}
@@ -1115,7 +1126,7 @@ public:
 
 	static AnimationId GetSecondFireAnim(CWeaponInfo* weapon) {
 		if (weapon->IsFlagSet(WEAPONFLAG_USE_2ND))
-			return ANIM_ID_FIRE;
+			return IsMeleeWeaponOrGroup(weapon) ? ANIM_ID_FIGHT_2 : ANIM_ID_FIRE;
 		else
 			return (AnimationId)0;
 	}

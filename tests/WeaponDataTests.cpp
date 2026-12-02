@@ -329,6 +329,31 @@ int main(void)
 	      CWeaponInfo::GetWeaponInfo((eWeaponType)999) == unarmedFallback,
 		"GetWeaponInfo safely clamps out-of-range weapon types to WEAPONTYPE_UNARMED");
 
+	// 10. Check VC 26-col melee animation group aliases (baseball, golfclub, knife, sword, chainsaw)
+	//     plus SA '£' melee combo fallbacks (anim2 window + combo flags).
+	gVcWeaponDat =
+		"GolfClub MELEE 1.8 100 100 1 20 0.0 0.7 0.0 0.0 0.0 0.0 0.0 golfclub 0 16 6 0 16 6 99 261 -1 112000 1\n"
+		"Knife MELEE 1.6 100 100 1 25 0.0 0.6 0.0 0.0 0.0 0.0 0.0 knife 0 16 6 0 16 6 99 263 -1 112000 1\n"
+		"BaseballBat MELEE 1.8 100 100 1 20 0.0 0.7 0.0 0.0 0.0 0.0 0.0 baseball 0 16 6 0 16 6 99 264 -1 112000 1\n"
+		"Katana MELEE 2.0 100 100 1 40 0.0 0.8 0.0 0.0 0.0 0.0 0.0 sword 0 16 6 0 16 6 99 268 -1 112000 1\n"
+		"Chainsaw MELEE 1.8 100 100 1 50 0.0 1.0 0.0 0.0 0.0 0.0 0.0 chainsaw 0 18 6 0 18 6 99 269 -1 110200 1\n"
+		"ENDWEAPONDATA\n";
+	gArchiveWeaponDat = "\xC2\xA3 KATANA MELEE 10.0 1.8 339 -1 1 SWORDS 3 1 null\r\n";
+	CWeaponInfo::Initialise();
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_GOLFCLUB)->m_AnimToPlay == ANIM_GROUP_GCLUB_1,
+		"VC golfclub resolves to ANIM_GROUP_GCLUB_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KNIFE)->m_AnimToPlay == ANIM_GROUP_KNIFE_1,
+		"VC knife resolves to ANIM_GROUP_KNIFE_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_BASEBALLBAT)->m_AnimToPlay == ANIM_GROUP_BBBAT_1,
+		"VC baseball resolves to ANIM_GROUP_BBBAT_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_CHAINSAW)->m_AnimToPlay == ANIM_GROUP_CSAW_1,
+		"VC chainsaw resolves to ANIM_GROUP_CSAW_1");
+	const CWeaponInfo *kat2 = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KATANA);
+	Check(kat2->m_AnimToPlay == ANIM_GROUP_SWORD_1 &&
+	      kat2->m_fAnim2LoopEnd > 0.0f &&
+	      kat2->IsFlagSet(WEAPONFLAG_FIGHTMODE | WEAPONFLAG_USE_2ND | WEAPONFLAG_FINISH_3RD),
+		"SA KATANA melee retains combo window and melee flags");
+
 	std::puts("WeaponDataTests: ALL PASSED");
 	return 0;
 }

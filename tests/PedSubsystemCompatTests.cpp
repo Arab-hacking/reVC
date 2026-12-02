@@ -428,14 +428,25 @@ static void TestPedFightAndPedGroups(void) {
 	// 1) Missing MELEE.DAT (LoadFile returns -1) must not unsigned-wrap buflen or OOB read work_buff!
 	CPed::LoadFightData();
 
-	// 2) Valid melee.dat with truncated row, CRLF, high-bit whitespace 0xA0, and ENDWEAPONDATA
+	// 2) Valid melee.dat with truncated row, CRLF, high-bit whitespace 0xA0, Attack1..3 default, and ENDWEAPONDATA
+	extern FightMove tFightMoves[NUM_FIGHTMOVES];
 	gCommonFiles["data/melee.dat"] =
 		"# header\r\n"
 		"TRUNCATED_ONLY_TWO_COLS punch\r\n"
 		"PUNCH_R 0.1 0.4 0.5 0.6 1.0 H 12 3\r\n"
+		"Attack1 0.0 0.0 0.0 0.0 0.8 H default 0 1 8.5 20.0\r\n"
+		"Attack2 0.0 0.0 0.0 0.0 0.8 H default 0 1 8.5 20.0\r\n"
+		"Attack3 0.0 0.0 0.0 0.0 0.8 M default 0 1 8.5 20.0\r\n"
 		"ENDWEAPONDATA\r\n"
 		"AFTER_END 0.1 0.4 0.5 0.6 1.0 H 99 9\r\n";
 	CPed::LoadFightData();
+	assert(tFightMoves[FIGHTMOVE_MELEE1].animId == ANIM_ID_FIGHT_1 &&
+	       tFightMoves[FIGHTMOVE_MELEE1].strikeRadius > 0.0f &&
+	       tFightMoves[FIGHTMOVE_MELEE1].damage > 0);
+	assert(tFightMoves[FIGHTMOVE_MELEE2].animId == ANIM_ID_FIGHT_2 &&
+	       tFightMoves[FIGHTMOVE_MELEE2].strikeRadius > 0.0f);
+	assert(tFightMoves[FIGHTMOVE_MELEE3].animId == ANIM_ID_FIGHT_3 &&
+	       tFightMoves[FIGHTMOVE_MELEE3].hitLevel == HITLEVEL_MEDIUM);
 
 	// 3) Population::LoadPedGroups when PEDGRP.DAT is missing (fd == 0) must not crash or read garbage
 	CModelInfo::ShutDown();

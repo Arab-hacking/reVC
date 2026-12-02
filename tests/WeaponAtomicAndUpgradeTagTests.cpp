@@ -691,6 +691,27 @@ int main(void)
 		ped->SetAmmo(WEAPONTYPE_COLT45, 50);
 		gDummyWeaponInfo.m_nWeaponSlot = 0;
 
+		// F: Melee vs Gun animation ID selection helpers (SA melee groups use FIGHT_* = 214..223, not FIRE = 224)
+		CWeaponInfo swordWi = {};
+		swordWi.m_eWeaponFire = WEAPON_FIRE_MELEE;
+		swordWi.m_AnimToPlay = ANIM_GROUP_SWORD_1;
+		swordWi.m_Flags = WEAPONFLAG_FIGHTMODE | WEAPONFLAG_USE_2ND | WEAPONFLAG_GROUND_2ND | WEAPONFLAG_COP3_RD;
+		TEST_CHECK(CPed::IsMeleeWeaponOrGroup(&swordWi));
+		TEST_CHECK(CPed::GetPrimaryFireAnim(&swordWi) == ANIM_ID_FIGHT_1);
+		TEST_CHECK(CPed::GetSecondFireAnim(&swordWi) == ANIM_ID_FIGHT_2);
+		TEST_CHECK(CPed::GetFireAnimGround(&swordWi, false) == ANIM_ID_FIGHT_G);
+		TEST_CHECK(CPed::Get3rdFireAnim(&swordWi) == ANIM_ID_FIGHT_3);
+
+		CWeaponInfo gunWi = {};
+		gunWi.m_eWeaponFire = WEAPON_FIRE_INSTANT_HIT;
+		gunWi.m_AnimToPlay = ANIM_GROUP_COLT45;
+		gunWi.m_Flags = WEAPONFLAG_USE_2ND | WEAPONFLAG_GROUND_2ND | WEAPONFLAG_CROUCHFIRE | WEAPONFLAG_COP3_RD;
+		TEST_CHECK(!CPed::IsMeleeWeaponOrGroup(&gunWi));
+		TEST_CHECK(CPed::GetPrimaryFireAnim(&gunWi) == ANIM_ID_FIRE);
+		TEST_CHECK(CPed::GetSecondFireAnim(&gunWi) == ANIM_ID_FIRE);
+		TEST_CHECK(CPed::GetFireAnimGround(&gunWi, false) == ANIM_ID_CROUCHFIRE);
+		TEST_CHECK(CPed::Get3rdFireAnim(&gunWi) == ANIM_ID_FIRE);
+
 		gActiveSkinHier = nil;
 		skinHier->destroy();
 		RpGeometryDestroy(protoGeom);

@@ -172,18 +172,26 @@ AssocGroupId ResolveWeaponAnimGroup(const char *name, bool isMeleeCombo)
 	if (found != ANIM_GROUP_NONE)
 		return found;
 
-	if (isMeleeCombo) {
-		if (StrIEquals(name, "UNARMED")) return ANIM_GROUP_MELEE_1;
-		if (StrIEquals(name, "BBALLBAT")) return ANIM_GROUP_BBBAT_1;
-		if (StrIEquals(name, "GOLFCLUB")) return ANIM_GROUP_GCLUB_1;
-		if (StrIEquals(name, "KNIFE")) return ANIM_GROUP_KNIFE_1;
-		if (StrIEquals(name, "SWORDS") || StrIEquals(name, "SWORD")) return ANIM_GROUP_SWORD_1;
-		if (StrIEquals(name, "CHAINSAW")) return ANIM_GROUP_CSAW_1;
-		if (StrIEquals(name, "DILDO")) return ANIM_GROUP_DILDO_1;
-		if (StrIEquals(name, "FLOWERS")) return ANIM_GROUP_FLOWERS_1;
-		if (StrIEquals(name, "KICK_STD")) return ANIM_GROUP_KICK_STD;
-		if (StrIEquals(name, "PISTOL_WHIP")) return ANIM_GROUP_PISTLWHP;
-	}
+	if (StrIEquals(name, "UNARMED") || StrIEquals(name, "MELEE")) return ANIM_GROUP_MELEE_1;
+	if (StrIEquals(name, "BASEBALL") || StrIEquals(name, "BASEBALLBAT") ||
+	    StrIEquals(name, "BBALLBAT") || StrIEquals(name, "BAT") || StrIEquals(name, "BBBAT"))
+		return ANIM_GROUP_BBBAT_1;
+	if (StrIEquals(name, "GOLFCLUB")) return ANIM_GROUP_GCLUB_1;
+	if (StrIEquals(name, "KNIFE")) return ANIM_GROUP_KNIFE_1;
+	if (StrIEquals(name, "SWORDS") || StrIEquals(name, "SWORD") || StrIEquals(name, "KATANA"))
+		return ANIM_GROUP_SWORD_1;
+	if (StrIEquals(name, "CHAINSAW") || StrIEquals(name, "CSAW")) return ANIM_GROUP_CSAW_1;
+	if (StrIEquals(name, "DILDO")) return ANIM_GROUP_DILDO_1;
+	if (StrIEquals(name, "FLOWERS")) return ANIM_GROUP_FLOWERS_1;
+	if (StrIEquals(name, "KICK_STD")) return ANIM_GROUP_KICK_STD;
+	if (StrIEquals(name, "PISTOL_WHIP") || StrIEquals(name, "PISTLWHP")) return ANIM_GROUP_PISTLWHP;
+	if (StrIEquals(name, "PISTOL")) return ANIM_GROUP_COLT45;
+	if (StrIEquals(name, "DESERT_EAGLE")) return ANIM_GROUP_PYTHON;
+	if (StrIEquals(name, "AK47") || StrIEquals(name, "M4") || StrIEquals(name, "RUGER"))
+		return ANIM_GROUP_RIFLE;
+	if (StrIEquals(name, "TEC") || StrIEquals(name, "TEC9")) return ANIM_GROUP_UZI;
+	if (StrIEquals(name, "SCREWDRV") || StrIEquals(name, "SCREWDRIVER")) return ANIM_GROUP_MELEE_1;
+	if (StrIEquals(name, "ROCKETLA")) return ANIM_GROUP_ROCKET;
 	return ANIM_GROUP_NONE;
 }
 
@@ -322,10 +330,19 @@ void ApplyDefaultMeleeFallbacks(int weaponType, CWeaponInfo &wi)
 		wi.m_fAnimFrameFire = 6.0f / 30.0f;
 		wi.m_fAnimBreakout = 99.0f / 30.0f;
 	}
+	if (wi.m_fAnim2LoopEnd <= 0.0f) {
+		wi.m_fAnim2LoopStart = wi.m_fAnimLoopStart;
+		wi.m_fAnim2LoopEnd = wi.m_fAnimLoopEnd;
+		wi.m_fAnim2FrameFire = wi.m_fAnimFrameFire;
+	}
 	if ((wi.m_Flags & (WEAPONFLAG_FIGHTMODE | WEAPONFLAG_PARTIALATTACK)) == 0) {
 		wi.m_Flags = WEAPONFLAG_FIGHTMODE | WEAPONFLAG_PARTIALATTACK;
 		if (weaponType != WEAPONTYPE_UNARMED && weaponType != WEAPONTYPE_BRASSKNUCKLE)
 			wi.m_Flags |= WEAPONFLAG_GROUND_2ND;
+		if (weaponType == WEAPONTYPE_KATANA || weaponType == WEAPONTYPE_KNIFE ||
+		    weaponType == WEAPONTYPE_MACHETE || weaponType == WEAPONTYPE_CLEAVER ||
+		    weaponType == WEAPONTYPE_BASEBALLBAT || weaponType == WEAPONTYPE_GOLFCLUB)
+			wi.m_Flags |= WEAPONFLAG_USE_2ND | WEAPONFLAG_FINISH_3RD;
 		if (weaponType == WEAPONTYPE_CHAINSAW)
 			wi.m_Flags |= WEAPONFLAG_HEAVY;
 	}

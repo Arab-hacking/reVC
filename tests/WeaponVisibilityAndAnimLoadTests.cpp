@@ -543,6 +543,51 @@ static void TestWeaponVisibilityModelFallback(void)
 	CCustomWorld::LoadIde();
 	Check(CModelInfo::GetModelInfo(MI_COLT45) == nil, "no phantom MI_COLT45 when absent from IMG and custom");
 	Check(CModelInfo::GetModelInfo(MI_SHOTGUN) == nil, "no phantom MI_SHOTGUN when absent from IMG and custom");
+
+	// Scenario 4: VC GTA3.IMG uses "chromegun" instead of "shotgun" (and VC/loose weapon.dat uses
+	// VC anim group names baseball/golfclub/knife/sword/chainsaw/unarmed). Verify MI_SHOTGUN binds
+	// to chromegun and every melee weapon resolves its SA weapon anim group instead of melee_1.
+	CCustomWorld::Shutdown();
+	CModelInfo::ShutDown();
+	gTxdSlots.clear();
+	gCustomModels.clear();
+	gNativeDffs.clear();
+	gNativeTxds.clear();
+	CTxdStore::AddTxdSlot("generic");
+	gNativeDffs.insert("chromegun");
+	gNativeTxds.insert("chromegun");
+	gNativeDffs.insert("katana");
+	gNativeTxds.insert("katana");
+	gIdeFiles.clear();
+	gIdeFiles.push_back(std::make_pair(std::string("data/weapons.ide"), std::string(
+		"weap\n"
+		"339, katana, katana, sword, 1, 50.0\n"
+		"end\n")));
+	CCustomWorld::LoadIde();
+	Check(CModelInfo::GetModelInfo(MI_SHOTGUN) != nil &&
+	      std::strcmp(CModelInfo::GetModelInfo(MI_SHOTGUN)->GetModelName(), "chromegun") == 0,
+	      "MI_SHOTGUN resolves via chromegun fallback when shotgun.dff is absent");
+	Check(CModelInfo::GetModelInfo(MI_SHOTGUN)->GetTxdSlot() == CTxdStore::FindTxdSlot("chromegun"),
+	      "MI_SHOTGUN fallback uses chromegun TXD");
+	Check(CCustomModels::ResolveSourceWeaponModelId(349) == MI_SHOTGUN,
+	      "SA shotgun id 349 remaps to MI_SHOTGUN chromegun");
+
+	gVcWeaponDat =
+		"Shotgun INSTANT_HIT 40.0 1200 1 1 25 0.0 0.0 0.0 0.05 0.3 0.0 0.1 shotgun 6 20 6 6 20 6 99 277 -1 2001 4\n"
+		"GolfClub MELEE 1.8 100 100 1 20 0.0 0.7 0.0 0.0 0.0 0.0 0.0 golfclub 0 16 6 0 16 6 99 261 -1 112000 1\n"
+		"Knife MELEE 1.6 100 100 1 25 0.0 0.6 0.0 0.0 0.0 0.0 0.0 knife 0 16 6 0 16 6 99 263 -1 112000 1\n"
+		"BaseballBat MELEE 1.8 100 100 1 20 0.0 0.7 0.0 0.0 0.0 0.0 0.0 baseball 0 16 6 0 16 6 99 264 -1 112000 1\n"
+		"Katana MELEE 2.0 100 100 1 40 0.0 0.8 0.0 0.0 0.0 0.0 0.0 sword 0 16 6 0 16 6 99 268 -1 112000 1\n"
+		"Chainsaw MELEE 1.8 100 100 1 50 0.0 1.0 0.0 0.0 0.0 0.0 0.0 chainsaw 0 18 6 0 18 6 99 269 -1 110200 1\n";
+	gSaWeaponDat.clear();
+	CWeaponInfo::Initialise();
+	CWeaponInfo::LoadWeaponData();
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_SHOTGUN)->m_nModelId == MI_SHOTGUN, "Shotgun binds MI_SHOTGUN chromegun");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_GOLFCLUB)->m_AnimToPlay == ANIM_GROUP_GCLUB_1, "GolfClub VC anim -> gclub_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KNIFE)->m_AnimToPlay == ANIM_GROUP_KNIFE_1, "Knife VC anim -> knife_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_BASEBALLBAT)->m_AnimToPlay == ANIM_GROUP_BBBAT_1, "BaseballBat VC anim -> bbbat_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KATANA)->m_AnimToPlay == ANIM_GROUP_SWORD_1, "Katana VC anim -> sword_1");
+	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_CHAINSAW)->m_AnimToPlay == ANIM_GROUP_CSAW_1, "Chainsaw VC anim -> csaw_1");
 }
 
 static void TestWeaponAnimFallbackAndLazyLoad(void)
@@ -666,6 +711,30 @@ static void TestWeaponAnimFallbackAndLazyLoad(void)
 	CAnimBlendAssociation *fireAssoc = CAnimManager::BlendAnimation(gPlayerTestClump, ANIM_GROUP_COLT45, ANIM_ID_FIRE, 8.0f);
 	Check(fireAssoc != nil && fireAssoc->m_BlendHier != nil, "BlendAnimation created live colt45 fire assoc");
 	delete fireAssoc;
+
+	CAnimBlendAssociation *swordAssoc = CAnimManager::BlendAnimation(gPlayerTestClump, ANIM_GROUP_SWORD_1, ANIM_ID_FIGHT_1, 8.0f);
+	Check(swordAssoc != nil && swordAssoc->m_BlendHier != nil, "BlendAnimation created live sword_1 FIGHT_1 assoc");
+	delete swordAssoc;
+
+	CAnimManager::Shutdown();
+
+	// Also verify VC colt45.ifp fallback (colt45_fire present, colt45_fire_2hands absent):
+	// colt_cop ANIM_ID_FIRE must resolve cleanly via colt45_fire instead of 3/4 clips bound!
+	gCommonAnimBanks.clear();
+	gCommonAnimBanks["anim/ped.ani"] = BuildAnp3Bank("ped", pedClips);
+	std::vector<const char *> vcColtClips;
+	vcColtClips.push_back("colt45_fire");
+	vcColtClips.push_back("colt45_crouchfire");
+	vcColtClips.push_back("colt45_reload");
+	vcColtClips.push_back("colt45_crouchreload");
+	gCommonAnimBanks["anim/colt45.ani"] = BuildAnp3Bank("colt45", vcColtClips);
+	CAnimManager::Initialise();
+	int32 vcColtIdx = CAnimManager::RegisterAnimBlock("colt45");
+	CAnimManager::LoadAnimFiles();
+	Check(CAnimManager::TryLoadAnimBlockFromCustom(vcColtIdx), "load VC-style colt45 clips");
+	Check(CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT_COP, ANIM_ID_FIRE) != nil &&
+	      CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT_COP, ANIM_ID_FIRE)->m_BlendHier != nil,
+	      "colt_cop ANIM_ID_FIRE resolves to colt45_fire when colt45_fire_2hands is absent");
 
 	CAnimManager::Shutdown();
 	if(gPlayerTestClump){

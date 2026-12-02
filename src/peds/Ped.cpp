@@ -1443,8 +1443,11 @@ CPed::GetAimAnimBlendAmount(void)
 	CAnimBlendAssociation *aimAssoc = nil;
 	if (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(curWeapon))
 		aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
-	else
-		aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIRE);
+	else {
+		aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetFireAnimNotDucking(curWeapon));
+		if (!aimAssoc && GetSecondFireAnim(curWeapon))
+			aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetSecondFireAnim(curWeapon));
+	}
 
 	// -1 means "no blend", which makes MoveLimb step towards the target the way
 	// SA does when the fire animation is not playing yet.
@@ -4591,6 +4594,8 @@ CPed::AddWeaponModel(int id)
 						((CPlayerPed*)this)->m_pMinigunTopAtomic = topAtm;
 					} else if (topObj && RwObjectGetType(topObj) == rpCLUMP) {
 						RpClumpDestroy((RpClump*)topObj);
+					} else if (topObj == nil && !CStreaming::HasModelLoaded(topId)) {
+						CStreaming::RequestModel(topId, STREAMFLAGS_DEPENDENCY);
 					}
 				}
 			}
@@ -4658,6 +4663,26 @@ CPed::RequestDelayedWeapon()
 		int pending = m_wepModelID;
 		m_wepModelID = -1;
 		AddWeaponModel(pending);
+	}
+	if (IsPlayer() && m_pWeaponModel != nil && ((CPlayerPed*)this)->m_pMinigunTopAtomic == nil) {
+		CWeaponInfo *mgInfo = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MINIGUN);
+		bool holdingMinigun = (m_wepModelID == MI_MINIGUN) || (mgInfo && mgInfo->m_nModelId == m_wepModelID);
+		int32 topId = (mgInfo && mgInfo->m_nModel2Id >= 0) ? mgInfo->m_nModel2Id : MI_MINIGUN2;
+		if (holdingMinigun && topId >= 0 && topId < MODELINFOSIZE && CStreaming::HasModelLoaded(topId)) {
+			CBaseModelInfo *minigunTop = CModelInfo::GetModelInfo(topId);
+			if (minigunTop && (minigunTop->GetModelType() == MITYPE_WEAPON ||
+			                   (topId == MI_MINIGUN2 && minigunTop->IsSimple()))) {
+				RwObject *topObj = minigunTop->CreateInstance();
+				if (topObj && RwObjectGetType(topObj) == rpATOMIC) {
+					RpAtomic *topAtm = (RpAtomic*)topObj;
+					if (RpAtomicGetRenderCallBack(topAtm) == nil)
+						RpAtomicSetRenderCallBack(topAtm, AtomicDefaultRenderCallBack);
+					((CPlayerPed*)this)->m_pMinigunTopAtomic = topAtm;
+				} else if (topObj && RwObjectGetType(topObj) == rpCLUMP) {
+					RpClumpDestroy((RpClump*)topObj);
+				}
+			}
+		}
 	}
 	if (m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED) {
 		int modelId1 = CWeaponInfo::GetWeaponInfo(m_delayedWeapon)->m_nModelId;

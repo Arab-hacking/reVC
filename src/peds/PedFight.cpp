@@ -30,6 +30,39 @@
 #endif
 #include <vector>
 
+static bool
+IsWeaponMeleeAnimGroup(AssocGroupId groupId)
+{
+	switch (groupId) {
+	case ANIM_GROUP_BBBAT_1:
+	case ANIM_GROUP_GCLUB_1:
+	case ANIM_GROUP_KNIFE_1:
+	case ANIM_GROUP_SWORD_1:
+	case ANIM_GROUP_DILDO_1:
+	case ANIM_GROUP_FLOWERS_1:
+	case ANIM_GROUP_CSAW_1:
+	case ANIM_GROUP_PISTLWHP:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool
+IsBladedMeleeAnimGroup(AssocGroupId groupId)
+{
+	return groupId == ANIM_GROUP_KNIFE_1 || groupId == ANIM_GROUP_SWORD_1;
+}
+
+static AnimationId
+PickPartialMeleeAnimId(AssocGroupId groupId)
+{
+	if (groupId != ANIM_GROUP_MELEE_1 && groupId != ANIM_GROUP_CSAW_1 &&
+	    CAnimManager::GetAnimAssociation(groupId, ANIM_ID_FIGHT_M) != nil)
+		return ANIM_ID_FIGHT_M;
+	return ANIM_ID_FIGHT_3;
+}
+
 // The parallel SA bank can be missing a particular reaction. Resolve on the
 // target clump so the fallback remains in its own skeleton's animation bank.
 static CAnimBlendAssociation *
@@ -338,17 +371,21 @@ CPed::SetAttack(CEntity *victim)
 	}
 
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || curWeapon->IsFlagSet(WEAPONFLAG_FIGHTMODE) || GetWeapon()->m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE) {
-		if (IsPlayer() ||
-			(m_nPedState != PED_FIGHT && m_nMoveState != PEDMOVE_NONE && m_nMoveState != PEDMOVE_STILL
-				&& !(m_pedStats->m_flags & STAT_SHOPPING_BAGS) && curWeapon->IsFlagSet(WEAPONFLAG_PARTIALATTACK))) {
+		const bool playerMoving = IsPlayer() && (((CPlayerPed*)this)->MoveSpeed() >= 1.0f) && !m_pPointGunAt;
+		const bool npcMoving = !IsPlayer() && m_nMoveState != PEDMOVE_NONE && m_nMoveState != PEDMOVE_STILL &&
+			!(m_pedStats->m_flags & STAT_SHOPPING_BAGS);
+		if (m_nPedState != PED_FIGHT && curWeapon->IsFlagSet(WEAPONFLAG_PARTIALATTACK) && (playerMoving || npcMoving)) {
 
 			if (m_nPedState != PED_ATTACK) {
 				SetPedState(PED_ATTACK);
 				bIsAttacking = false;
 
-				CAnimBlendAssociation *animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, ANIM_ID_FIGHT_3, 8.0f);
+				AnimationId partialAnimId = PickPartialMeleeAnimId(curWeapon->m_AnimToPlay);
+				CAnimBlendAssociation *animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, partialAnimId, 8.0f);
+				if (!animAssoc && partialAnimId != ANIM_ID_FIGHT_3)
+					animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, ANIM_ID_FIGHT_3, 8.0f);
 				if (!animAssoc) {
-					ReportUnavailableWeaponAnim(this, ANIM_ID_FIGHT_3);
+					ReportUnavailableWeaponAnim(this, partialAnimId);
 					RestorePreviousState();
 					return;
 				}
@@ -359,7 +396,7 @@ CPed::SetAttack(CEntity *victim)
 				animAssoc->SetFinishCallback(FinishedAttackCB, this);
 			}
 		} else {
-			StartFightAttack(CGeneral::GetRandomNumber());
+			StartFightAttack(IsPlayer() ? CPad::GetPad(0)->GetWeapon() : CGeneral::GetRandomNumber());
 		}
 		return;
 	}
@@ -371,9 +408,12 @@ CPed::SetAttack(CEntity *victim)
 		if (m_nPedState != PED_ATTACK) {
 			SetPedState(PED_ATTACK);
 			bIsAttacking = false;
-			CAnimBlendAssociation* animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, ANIM_ID_FIGHT_3, 8.0f);
+			AnimationId partialAnimId = PickPartialMeleeAnimId(curWeapon->m_AnimToPlay);
+			CAnimBlendAssociation* animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, partialAnimId, 8.0f);
+			if (!animAssoc && partialAnimId != ANIM_ID_FIGHT_3)
+				animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, ANIM_ID_FIGHT_3, 8.0f);
 			if (!animAssoc) {
-				ReportUnavailableWeaponAnim(this, ANIM_ID_FIGHT_3);
+				ReportUnavailableWeaponAnim(this, partialAnimId);
 				RestorePreviousState();
 				return;
 			}
@@ -840,7 +880,11 @@ CPed::Attack(void)
 					case ANIM_GROUP_KNIFE_1:
 					case ANIM_GROUP_BBBAT_1:
 					case ANIM_GROUP_GCLUB_1:
+					case ANIM_GROUP_SWORD_1:
+					case ANIM_GROUP_DILDO_1:
+					case ANIM_GROUP_FLOWERS_1:
 					case ANIM_GROUP_CSAW_1:
+					case ANIM_GROUP_PISTLWHP:
 						delayBetweenAnimAndFire = 0.2f;
 						animLoopStart = 0.1f;
 						break;
@@ -982,6 +1026,9 @@ CPed::Attack(void)
 					case ANIM_GROUP_KNIFE_1:
 					case ANIM_GROUP_BBBAT_1:
 					case ANIM_GROUP_GCLUB_1:
+					case ANIM_GROUP_SWORD_1:
+					case ANIM_GROUP_DILDO_1:
+					case ANIM_GROUP_FLOWERS_1:
 					case ANIM_GROUP_CSAW_1:
 						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_BAT_ATTACK, (damagerType | (GetWeapon()->m_eWeaponType << 8)));
 						break;
@@ -1131,7 +1178,7 @@ CPed::Attack(void)
 				weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
 			} else if (GetSecondFireAnim(ourWeapon)) {
 				AnimationId nextFireAnim = weaponAnimAssoc->m_AnimId == GetSecondFireAnim(ourWeapon) ?
-					ANIM_ID_FIRE : GetSecondFireAnim(ourWeapon);
+					GetPrimaryFireAnim(ourWeapon) : GetSecondFireAnim(ourWeapon);
 				weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, nextFireAnim, 8.0f);
 				if (!weaponAnimAssoc) {
 					ReportUnavailableWeaponAnim(this, nextFireAnim);
@@ -1215,6 +1262,8 @@ CPed::StartFightAttack(uint8 buttonPressure)
 		CStreaming::EnsureAnimGroupLoaded(weaponInfo->m_AnimToPlay, IsPlayer());
 		if (GetFightIdleWithMeleeAnim(weaponInfo)) {
 			fightIdleAssoc = CAnimManager::BlendAnimation(GetClump(), weaponInfo->m_AnimToPlay, GetFightIdleWithMeleeAnim(weaponInfo), 1000.0f);
+			if (!fightIdleAssoc)
+				fightIdleAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_MELEE_1, ANIM_ID_FIGHT_IDLE, 1000.0f);
 			fightWithWeapon = true;
 		} else {
 			fightIdleAssoc = CAnimManager::BlendAnimation(GetClump(), ANIM_GROUP_MELEE_1, ANIM_ID_FIGHT_IDLE, 1000.0f);
@@ -1229,11 +1278,13 @@ CPed::StartFightAttack(uint8 buttonPressure)
 	m_fightButtonPressure = 0;
 
 	if (m_curFightMove > FIGHTMOVE_NULL && m_curFightMove != FIGHTMOVE_IDLE) {
-		animAssoc = CAnimManager::BlendAnimation(GetClump(), m_curFightMove < FIGHTMOVE_MELEE1 ? tFightMoves[m_curFightMove].animGroup : weaponInfo->m_AnimToPlay,
-			tFightMoves[m_curFightMove].animId, 8.0f);
+		AssocGroupId moveGroup = m_curFightMove < FIGHTMOVE_MELEE1 ? tFightMoves[m_curFightMove].animGroup : weaponInfo->m_AnimToPlay;
+		animAssoc = CAnimManager::BlendAnimation(GetClump(), moveGroup, tFightMoves[m_curFightMove].animId, 8.0f);
+		if (!animAssoc && m_curFightMove >= FIGHTMOVE_MELEE1 && tFightMoves[m_curFightMove].animId != ANIM_ID_FIGHT_1)
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), moveGroup, ANIM_ID_FIGHT_1, 8.0f);
 		if(!animAssoc){ EndFight(ENDFIGHT_FAST); return; }
 
-		if (weaponInfo->m_AnimToPlay == ANIM_GROUP_KNIFE_1 && m_curFightMove >= FIGHTMOVE_MELEE1) {
+		if (IsWeaponMeleeAnimGroup(weaponInfo->m_AnimToPlay) && m_curFightMove >= FIGHTMOVE_MELEE1) {
 			switch (GetWeapon()->m_eWeaponType) {
 				case WEAPONTYPE_SCREWDRIVER:
 				case WEAPONTYPE_KNIFE:
@@ -1635,7 +1686,7 @@ CPed::Fight(void)
 		}
 
 		if (curMove.hitLevel != HITLEVEL_NULL) {
-			if (animTime > curMove.endFireTime && weaponInfo->m_AnimToPlay != ANIM_GROUP_KNIFE_1) {
+			if (animTime > curMove.endFireTime && !fightWithWeapon && !IsWeaponMeleeAnimGroup(weaponInfo->m_AnimToPlay)) {
 				// The swing is over: the hand has passed the target and what is
 				// left of the clip is the arm drifting back down. Played at the
 				// speed the move was started with, that tail keeps the fist out
@@ -1682,12 +1733,13 @@ CPed::Fight(void)
 		m_curFightMove = IsPlayer() ? ChooseAttackPlayer(m_fightButtonPressure, fightWithWeapon) : ChooseAttackAI(m_fightButtonPressure, fightWithWeapon);
 
 		if (m_curFightMove != FIGHTMOVE_IDLE) {
-
-			animAssoc = CAnimManager::BlendAnimation(GetClump(), m_curFightMove < FIGHTMOVE_MELEE1 ? tFightMoves[m_curFightMove].animGroup : weaponInfo->m_AnimToPlay,
-				tFightMoves[m_curFightMove].animId, 8.0f);
+			AssocGroupId moveGroup = m_curFightMove < FIGHTMOVE_MELEE1 ? tFightMoves[m_curFightMove].animGroup : weaponInfo->m_AnimToPlay;
+			animAssoc = CAnimManager::BlendAnimation(GetClump(), moveGroup, tFightMoves[m_curFightMove].animId, 8.0f);
+			if (!animAssoc && m_curFightMove >= FIGHTMOVE_MELEE1 && tFightMoves[m_curFightMove].animId != ANIM_ID_FIGHT_1)
+				animAssoc = CAnimManager::BlendAnimation(GetClump(), moveGroup, ANIM_ID_FIGHT_1, 8.0f);
 			if(!animAssoc){ EndFight(ENDFIGHT_FAST); return; }
 
-			if (weaponInfo->m_AnimToPlay != ANIM_GROUP_KNIFE_1 || m_curFightMove < FIGHTMOVE_MELEE1) {
+			if (!IsWeaponMeleeAnimGroup(weaponInfo->m_AnimToPlay) || m_curFightMove < FIGHTMOVE_MELEE1) {
 				if (m_curFightMove == FIGHTMOVE_BACKKICK)
 					animAssoc->m_Speed = 1.15f;
 				else
@@ -2168,12 +2220,12 @@ CPed::PlayHitSound(CPed *hitTo)
 
 	eWeaponType weapon = GetWeapon()->m_eWeaponType;
 	CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(weapon);
-	if (weaponInfo->m_AnimToPlay == ANIM_GROUP_KNIFE_1) {
+	if (IsWeaponMeleeAnimGroup(weaponInfo->m_AnimToPlay)) {
 		if (m_curFightMove >= FIGHTMOVE_MELEE1) {
-			if (m_curFightMove == FIGHTMOVE_MELEE3) {
-				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_BAT_ATTACK, (weapon << 8) | ENTITY_TYPE_PED);
-			} else {
+			if (IsBladedMeleeAnimGroup(weaponInfo->m_AnimToPlay) && m_curFightMove != FIGHTMOVE_MELEE3) {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_KNIFE_ATTACK, (weapon << 8) | ENTITY_TYPE_PED);
+			} else {
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_BAT_ATTACK, (weapon << 8) | ENTITY_TYPE_PED);
 			}
 			return;
 		}
@@ -2357,7 +2409,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
 			victim->InflictDamage(this, WEAPONTYPE_UNARMED, damageMult * 3.0f, (ePedPieceTypes)piece, direction);
 	}
 
-	if (CGame::nastyGame && weaponInfo->m_AnimToPlay == ANIM_GROUP_KNIFE_1 && m_curFightMove >= FIGHTMOVE_MELEE1
+	if (CGame::nastyGame && IsBladedMeleeAnimGroup(weaponInfo->m_AnimToPlay) && m_curFightMove >= FIGHTMOVE_MELEE1
 		&& victim->GetIsOnScreen()) {
 
 		static float particleRightLen = 0.05f;
@@ -2493,6 +2545,9 @@ static const struct { const char *name; int move; } s_fightMoveNames[] = {
 	{ "Melee1",         FIGHTMOVE_MELEE1 },
 	{ "Melee2",         FIGHTMOVE_MELEE2 },
 	{ "Melee3",         FIGHTMOVE_MELEE3 },
+	{ "Attack1",        FIGHTMOVE_MELEE1 },
+	{ "Attack2",        FIGHTMOVE_MELEE2 },
+	{ "Attack3",        FIGHTMOVE_MELEE3 },
 	{ "Idle2Norm",      FIGHTMOVE_IDLE2NORM },
 };
 
@@ -2613,13 +2668,28 @@ CPed::LoadFightData(void)
 			continue;
 		}
 
-		tFightMoves[moveId].startFireTime = startFireTime / 30.0f;
-		tFightMoves[moveId].endFireTime = endFireTime / 30.0f;
-		tFightMoves[moveId].comboFollowOnTime = comboFollowOnTime / 30.0f;
-		tFightMoves[moveId].strikeRadius = strikeRadius;
-		tFightMoves[moveId].extendReachMultiplier = extendReachMultiplier;
-		tFightMoves[moveId].damage = damage;
-		tFightMoves[moveId].flags = flags;
+		if (moveId >= FIGHTMOVE_MELEE1 && moveId <= FIGHTMOVE_MELEE3 && strcmp(animName, "default") == 0) {
+			if (endFireTime > 0.0f) {
+				tFightMoves[moveId].startFireTime = startFireTime / 30.0f;
+				tFightMoves[moveId].endFireTime = endFireTime / 30.0f;
+				tFightMoves[moveId].comboFollowOnTime = comboFollowOnTime / 30.0f;
+			}
+			if (strikeRadius > 0.0f)
+				tFightMoves[moveId].strikeRadius = strikeRadius;
+			if (extendReachMultiplier > 0.0f)
+				tFightMoves[moveId].extendReachMultiplier = extendReachMultiplier;
+			if (damage > 0)
+				tFightMoves[moveId].damage = damage;
+			tFightMoves[moveId].flags = flags;
+		} else {
+			tFightMoves[moveId].startFireTime = startFireTime / 30.0f;
+			tFightMoves[moveId].endFireTime = endFireTime / 30.0f;
+			tFightMoves[moveId].comboFollowOnTime = comboFollowOnTime / 30.0f;
+			tFightMoves[moveId].strikeRadius = strikeRadius;
+			tFightMoves[moveId].extendReachMultiplier = extendReachMultiplier;
+			tFightMoves[moveId].damage = damage;
+			tFightMoves[moveId].flags = flags;
+		}
 		// The built-in table names San Andreas ids of the unarmed fighting
 		// style; the lookup below overrides it when the data file names a clip
 		// of its own.
@@ -4610,35 +4680,31 @@ CPed::DriveVehicle(void)
 
 void
 CPed::RemoveWeaponAnims(int unused, float animDelta)
-{	
-	CAnimBlendAssociation *weaponAssoc;
-	//CWeaponInfo::GetWeaponInfo(unused);
-
-	weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIRE);
-	if (weaponAssoc) {
-		weaponAssoc->m_BlendDelta = animDelta;
-		weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
-	}
-	weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIRE);
-	if (weaponAssoc) {
-		weaponAssoc->m_BlendDelta = animDelta;
-		weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
-	}
-	weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIRE);
-	if (weaponAssoc) {
-		weaponAssoc->m_BlendDelta = animDelta;
-		weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
-	}
-	weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_RELOAD);
-	if (weaponAssoc) {
-		weaponAssoc->m_BlendDelta = animDelta;
-		weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
-	}
-	weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIGHT_IDLE);
-	if (weaponAssoc) {
-		weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
-		if (weaponAssoc->m_Flags & ANIMATION_IS_PARTIAL)
+{
+	(void)unused;
+	static const AnimationId weaponAnimIds[] = {
+		ANIM_ID_FIRE,
+		ANIM_ID_CROUCHFIRE,
+		ANIM_ID_RELOAD,
+		ANIM_ID_CROUCHRELOAD,
+		ANIM_ID_FIGHT_1,
+		ANIM_ID_FIGHT_2,
+		ANIM_ID_FIGHT_3,
+		ANIM_ID_FIGHT_G,
+		ANIM_ID_FIGHT_M,
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(weaponAnimIds); i++) {
+		CAnimBlendAssociation *weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), weaponAnimIds[i]);
+		if (weaponAssoc) {
 			weaponAssoc->m_BlendDelta = animDelta;
+			weaponAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		}
+	}
+	CAnimBlendAssociation *fightIdleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIGHT_IDLE);
+	if (fightIdleAssoc) {
+		fightIdleAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
+		if (fightIdleAssoc->m_Flags & ANIMATION_IS_PARTIAL)
+			fightIdleAssoc->m_BlendDelta = animDelta;
 		else
 			CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_ID_IDLE, -animDelta);
 	}

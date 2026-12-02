@@ -599,51 +599,53 @@ struct StockWeaponSpec {
     int32 vcSourceId;
     int32 saSourceId;
     const char *name;
+    const char *altName;
     const char *txdName;
     float lodDistance;
 };
 
 static const StockWeaponSpec kStockWeaponSpecs[] = {
-    { MI_BRASS_KNUCKLES, 331, "brassknuckle", "brassknuckle", 50.0f },
-    { MI_SCREWDRIVER,      0, "screwdriver",  "screwdriver",  50.0f },
-    { MI_GOLFCLUB,       333, "golfclub",     "golfclub",     50.0f },
-    { MI_NIGHTSTICK,     334, "nitestick",    "nitestick",    50.0f },
-    { MI_KNIFE,          335, "knifecur",     "knifecur",     50.0f },
-    { MI_BASEBALL_BAT,   336, "bat",          "bat",          50.0f },
-    { MI_HAMMER,           0, "hammer",       "hammer",       50.0f },
-    { MI_MEAT_CLEAVER,     0, "cleaver",      "cleaver",      50.0f },
-    { MI_MACHETE,          0, "machete",      "machete",      50.0f },
-    { MI_KATANA,         339, "katana",       "katana",       50.0f },
-    { MI_CHAINSAW,       341, "chnsaw",       "chnsaw",       50.0f },
-    { MI_GRENADE,        342, "grenade",      "grenade",      50.0f },
-    { MI_TEARGAS,        343, "teargas",      "teargas",      50.0f },
-    { MI_MOLOTOV,        344, "molotov",      "molotov",      50.0f },
-    { MI_MISSILE,        345, "missile",      "missile",     100.0f },
-    { MI_COLT45,         346, "colt45",       "colt45",       75.0f },
-    { MI_PYTHON,         348, "python",       "python",       75.0f },
-    { MI_RUGER,          355, "ruger",        "ruger",        75.0f },
-    { MI_SHOTGUN,        349, "shotgun",      "shotgun",      75.0f },
-    { MI_SPAS12_SHOTGUN, 351, "spas12",       "spas12",       75.0f },
-    { MI_STUBBY_SHOTGUN, 350, "buddyshot",    "buddyshot",    75.0f },
-    { MI_M4,             356, "m4",           "m4",           75.0f },
-    { MI_TEC9,           357, "tec9",         "tec9",         75.0f },
-    { MI_UZI,            352, "uzi",          "uzi",          75.0f },
-    { MI_SILENCEDINGRAM, 347, "ingramsl",     "ingramsl",     75.0f },
-    { MI_MP5,            353, "mp5lng",       "mp5lng",       75.0f },
-    { MI_SNIPERRIFLE,    358, "sniper",       "sniper",       75.0f },
-    { MI_LASERSCOPE,       0, "laser",        "laser",        75.0f },
-    { MI_ROCKETLAUNCHER, 359, "rocketla",     "rocketla",     75.0f },
-    { MI_FLAMETHROWER,   362, "flame",        "flame",        75.0f },
-    { MI_M60,              0, "m60",          "m60",          75.0f },
-    { MI_MINIGUN,        363, "minigun",      "minigun",      75.0f },
-    { MI_BOMB,           364, "bomb",         "bomb",         50.0f },
-    { MI_CAMERA,         367, "camera",       "camera",       50.0f },
-    { MI_FINGERS,          0, "fingers",      "fingers",      50.0f },
-    { MI_MINIGUN2,         0, "minigun2",     "minigun",      75.0f },
+    { MI_BRASS_KNUCKLES, 331, "brassknuckle", "knuckle",      "brassknuckle", 50.0f },
+    { MI_SCREWDRIVER,      0, "screwdriver",  nil,            "screwdriver",  50.0f },
+    { MI_GOLFCLUB,       333, "golfclub",     nil,            "golfclub",     50.0f },
+    { MI_NIGHTSTICK,     334, "nitestick",    "nightstick",   "nitestick",    50.0f },
+    { MI_KNIFE,          335, "knifecur",     "knife",        "knifecur",     50.0f },
+    { MI_BASEBALL_BAT,   336, "bat",          "baseballbat",  "bat",          50.0f },
+    { MI_HAMMER,           0, "hammer",       nil,            "hammer",       50.0f },
+    { MI_MEAT_CLEAVER,     0, "cleaver",      nil,            "cleaver",      50.0f },
+    { MI_MACHETE,          0, "machete",      nil,            "machete",      50.0f },
+    { MI_KATANA,         339, "katana",       nil,            "katana",       50.0f },
+    { MI_CHAINSAW,       341, "chnsaw",       "chainsaw",     "chnsaw",       50.0f },
+    { MI_GRENADE,        342, "grenade",      nil,            "grenade",      50.0f },
+    { MI_TEARGAS,        343, "teargas",      nil,            "teargas",      50.0f },
+    { MI_MOLOTOV,        344, "molotov",      nil,            "molotov",      50.0f },
+    { MI_MISSILE,        345, "missile",      nil,            "missile",     100.0f },
+    { MI_COLT45,         346, "colt45",       "pistol",       "colt45",       75.0f },
+    { MI_PYTHON,         348, "python",       "desert_eagle", "python",       75.0f },
+    { MI_RUGER,          355, "ruger",        "ak47",         "ruger",        75.0f },
+    { MI_SHOTGUN,        349, "shotgun",      "chromegun",    "shotgun",      75.0f },
+    { MI_SPAS12_SHOTGUN, 351, "spas12",       "shotgspa",     "spas12",       75.0f },
+    { MI_STUBBY_SHOTGUN, 350, "buddyshot",    "sawnoff",      "buddyshot",    75.0f },
+    { MI_M4,             356, "m4",           nil,            "m4",           75.0f },
+    { MI_TEC9,           357, "tec9",         nil,            "tec9",         75.0f },
+    { MI_UZI,            352, "uzi",          "micro_uzi",    "uzi",          75.0f },
+    { MI_SILENCEDINGRAM, 347, "ingramsl",     "silenced",     "ingramsl",     75.0f },
+    { MI_MP5,            353, "mp5lng",       "mp5",          "mp5lng",       75.0f },
+    { MI_SNIPERRIFLE,    358, "sniper",       nil,            "sniper",       75.0f },
+    { MI_LASERSCOPE,       0, "laser",        nil,            "laser",        75.0f },
+    { MI_ROCKETLAUNCHER, 359, "rocketla",     nil,            "rocketla",     75.0f },
+    { MI_FLAMETHROWER,   362, "flame",        nil,            "flame",        75.0f },
+    { MI_M60,              0, "m60",          nil,            "m60",          75.0f },
+    { MI_MINIGUN,        363, "minigun",      nil,            "minigun",      75.0f },
+    { MI_BOMB,           364, "bomb",         "satchel",      "bomb",         50.0f },
+    { MI_CAMERA,         367, "camera",       nil,            "camera",       50.0f },
+    { MI_FINGERS,          0, "fingers",      nil,            "fingers",      50.0f },
+    { MI_MINIGUN2,         0, "minigun2",     nil,            "minigun",      75.0f },
 };
 
 static int
-PinnedSlot(ModelInfoType type, const std::string &key, bool hasCop, bool hasMedic, bool hasFireman)
+PinnedSlot(ModelInfoType type, const std::string &key, bool hasCop, bool hasMedic, bool hasFireman,
+           const std::map<std::string, customworld::Model> &defs)
 {
     static const struct { const char *name; int slot; } kPinnedPeds[] = {
         { "player",   MI_PLAYER },
@@ -670,6 +672,14 @@ PinnedSlot(ModelInfoType type, const std::string &key, bool hasCop, bool hasMedi
     } else if(type == MITYPE_WEAPON) {
         for(size_t i = 0; i < sizeof(kStockWeaponSpecs)/sizeof(kStockWeaponSpecs[0]); i++)
             if(key == kStockWeaponSpecs[i].name) return kStockWeaponSpecs[i].vcSourceId;
+        for(size_t i = 0; i < sizeof(kStockWeaponSpecs)/sizeof(kStockWeaponSpecs[0]); i++) {
+            const StockWeaponSpec &spec = kStockWeaponSpecs[i];
+            if(spec.altName && key == spec.altName &&
+               defs.find(spec.name) == defs.end() &&
+               !CCustomModels::HasModelFile(spec.name) &&
+               !CCustomModels::HasNativeImgDff(spec.name))
+                return spec.vcSourceId;
+        }
     }
     return -1;
 }
@@ -811,7 +821,7 @@ void CCustomWorld::LoadIde(void)
         // literal 0 and MI_COP..MI_MALE01 follow it, so a ped named "player"
         // must occupy slot 0. Similarly, VC weapon constants MI_BRASS_KNUCKLES..MI_MINIGUN2
         // are hardcoded 259..294 enum slots used by pickups, cheats and weapon data.
-        int slot = PinnedSlot(type, key, hasExplicitCop, hasExplicitMedic, hasExplicitFireman);
+        int slot = PinnedSlot(type, key, hasExplicitCop, hasExplicitMedic, hasExplicitFireman, ctx.definitions);
         if(slot < 0 || CModelInfo::GetModelInfo(slot) != nil){
             while(next < MODELINFOSIZE && CModelInfo::GetModelInfo(next) != nil) next++;
             slot = next;
@@ -964,20 +974,50 @@ void CCustomWorld::LoadIde(void)
     unsigned weaponFallback = 0;
     for(size_t i = 0; i < sizeof(kStockWeaponSpecs)/sizeof(kStockWeaponSpecs[0]); i++) {
         const StockWeaponSpec &spec = kStockWeaponSpecs[i];
-        if(existing.find(spec.name) != existing.end())
+        std::unordered_map<std::string, int>::const_iterator ex = existing.find(spec.name);
+        if(ex != existing.end()) {
+            if(spec.saSourceId > 0 && weaponSlots.find(spec.saSourceId) == weaponSlots.end()) {
+                CBaseModelInfo *emi = CModelInfo::GetModelInfo(ex->second);
+                if(emi && emi->GetModelType() == MITYPE_WEAPON)
+                    weaponSlots[spec.saSourceId] = ex->second;
+            }
             continue;
-        const bool hasCustomDff = CCustomModels::HasModelFile(spec.name);
-        const bool hasNativeDff = CCustomModels::HasNativeImgDff(spec.name);
+        }
+        if(spec.altName) {
+            std::unordered_map<std::string, int>::const_iterator altEx = existing.find(spec.altName);
+            if(altEx != existing.end()) {
+                if(spec.saSourceId > 0 && weaponSlots.find(spec.saSourceId) == weaponSlots.end()) {
+                    CBaseModelInfo *ami = CModelInfo::GetModelInfo(altEx->second);
+                    if(ami && ami->GetModelType() == MITYPE_WEAPON)
+                        weaponSlots[spec.saSourceId] = altEx->second;
+                }
+                if(CModelInfo::GetModelInfo(spec.vcSourceId) != nil ||
+                   (!CCustomModels::HasModelFile(spec.name) && !CCustomModels::HasNativeImgDff(spec.name)))
+                    continue;
+            }
+        }
+        const char *chosenModelName = spec.name;
+        bool hasCustomDff = CCustomModels::HasModelFile(chosenModelName);
+        bool hasNativeDff = CCustomModels::HasNativeImgDff(chosenModelName);
+        if(!hasCustomDff && !hasNativeDff && spec.altName) {
+            bool altCustom = CCustomModels::HasModelFile(spec.altName);
+            bool altNative = CCustomModels::HasNativeImgDff(spec.altName);
+            if(altCustom || altNative) {
+                chosenModelName = spec.altName;
+                hasCustomDff = altCustom;
+                hasNativeDff = altNative;
+            }
+        }
         if(!hasCustomDff && !hasNativeDff)
             continue;
-        const bool hasPair = CCustomModels::PairedImageTxd(spec.name) >= 0;
-        std::string chosenTxd = hasPair ? spec.name : spec.txdName;
+        const bool hasPair = CCustomModels::PairedImageTxd(chosenModelName) >= 0;
+        std::string chosenTxd = hasPair ? chosenModelName : spec.txdName;
         if(!hasPair &&
            CTxdStore::FindTxdSlot(chosenTxd.c_str()) == -1 &&
            !CCustomModels::HasImageTxd(chosenTxd.c_str()) &&
            !CCustomModels::HasNativeImgTxd(chosenTxd.c_str())) {
-            if(CCustomModels::HasNativeImgTxd(spec.name) || CCustomModels::HasImageTxd(spec.name))
-                chosenTxd = spec.name;
+            if(CCustomModels::HasNativeImgTxd(chosenModelName) || CCustomModels::HasImageTxd(chosenModelName))
+                chosenTxd = chosenModelName;
             else if(CTxdStore::FindTxdSlot("generic") >= 0)
                 chosenTxd = "generic";
         }
@@ -1000,11 +1040,11 @@ void CCustomWorld::LoadIde(void)
         weapon->SetNumAtomics(1);
         weapon->m_lodDistances[0] = spec.lodDistance > 50.0f ? spec.lodDistance : 50.0f;
         weapon->SetColModel(&CTempColModels::ms_colModelWeapon);
-        weapon->SetModelName(spec.name);
+        weapon->SetModelName(chosenModelName);
         weapon->SetTexDictionary(chosenTxd.c_str());
-        MatchModelString(spec.name, slot);
-        existing.emplace(spec.name, slot);
-        nameSlots[spec.name] = slot;
+        MatchModelString(chosenModelName, slot);
+        existing.emplace(chosenModelName, slot);
+        nameSlots[chosenModelName] = slot;
         if(hasCustomDff)
             brSlots[slot] = true;
         if(spec.saSourceId > 0 && weaponSlots.find(spec.saSourceId) == weaponSlots.end())

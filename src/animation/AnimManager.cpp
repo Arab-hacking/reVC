@@ -42,6 +42,7 @@ void CAnimManager::Initialise()
 	memcpy(ms_aAnimAssocDefinitions, ms_aAnimAssocDefinitionsStatic, sizeof(ms_aAnimAssocDefinitionsStatic));
 	ms_numAnimations = 0;
 	ms_numAnimBlocks = 0;
+	memset(ms_aAnimBlocks, 0, sizeof(ms_aAnimBlocks));
 	ms_numAnimAssocDefinitions = NUM_ANIM_ASSOC_GROUPS;
 	ms_AnimCache.Init(50);
 	ReadAnimAssociationDefinitions();
@@ -459,8 +460,10 @@ int32 CAnimManager::RegisterAnimBlock(const char *name)
 		strncpy(ab->Name, name, MAX_ANIM_BLOCK_NAME - 1);
 		ab->Name[MAX_ANIM_BLOCK_NAME - 1] = '\0';
 		ab->NumAnims = 0;
+		ab->FirstAnimIdx = 0;
+		ab->IsLoaded = false;
+		ab->RefCnt = 0;
 		ab->GroupId = GetFirstAssocGroup(name);
-		assert(ab->RefCnt == 0);
 	}
 
 	return GetAnimationBlockIndex(ab);

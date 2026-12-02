@@ -1245,14 +1245,15 @@ void
 CStreaming::RequestAnim(int32 animId, int32 flags)
 {
 #ifdef CUSTOM_MODELS
-	// An animation block the streaming image has no bytes for may still
-	// be provided by the custom content layer (an .ani bank named like
-	// the block). Load it synchronously, like the ped bank at startup,
-	// instead of queuing a stream item that can never be read.
+	// Prefer custom .ani/.ifp banks from mounted BPC archives or custom/anim/
+	// over stock VC GTA3.IMG ANPK files even when GTA3.IMG shares the same
+	// block name (e.g. colt45, shotgun, uzi, rifle, flame, baseball, knife,
+	// chainsaw). That gives SA skeletons matching SA/BR animations instead of
+	// legacy Vice City skeletons/clip sets, falling back to GTA3.IMG only when
+	// no custom bank exists.
 	if (animId >= 0 &&
 	    animId < (int32)CAnimManager::GetNumAnimBlocks() &&
 	    !CAnimManager::GetAnimBlocks()[animId].IsLoaded &&
-	    ms_aInfoForModel[animId + STREAM_OFFSET_ANIM].GetCdSize() == 0 &&
 	    CAnimManager::TryLoadAnimBlockFromCustom(animId)) {
 		CStreamingInfo &si = ms_aInfoForModel[animId + STREAM_OFFSET_ANIM];
 		if(si.m_loadState == STREAMSTATE_INQUEUE)
