@@ -356,6 +356,7 @@ int32 CTxdStore::AddTxdSlot(const char *n) {
 void CTxdStore::SetTxdParent(int32, int32) {}
 int32 CTxdStore::GetParentTxdSlot(int32) { return -1; }
 bool CTxdStore::HasFreeCustomSlot(void) { return true; }
+bool CTxdStore::HasFreeSlot(void) { return true; }
 
 CColModel::CColModel(void) { std::memset(this, 0, sizeof(*this)); }
 CColModel::~CColModel(void) {}
@@ -410,10 +411,16 @@ void CCustomModels::ForEachGameCollision(CollisionCallback, void *, CollisionFil
 bool CCustomModels::HasWorldFiles(void) { return !gIdeText.empty(); }
 bool CCustomModels::HasModelFile(const char *) { return true; }
 bool CCustomModels::HasImageTxd(const char *) { return true; }
+bool CCustomModels::HasNativeImgDff(const char *) { return false; }
+bool CCustomModels::HasNativeImgTxd(const char *) { return false; }
 int CCustomModels::PairedImageTxd(const char *) { return -1; }
 bool CCustomModels::ReadDataFile(const char *, std::vector<uint8> &, bool *) { return false; }
 bool CCustomModels::ReplacesNativeWorldMap(void) { return gReplacesMap; }
 void CCustomModels::SetSourceModelResolver(int (*)(int)) {}
+void CCustomModels::SetWeaponSourceModelResolver(int (*)(int)) {}
+bool CCustomModels::CanServe(int32) { return false; }
+bool CCustomModels::IsAutoMountedImage(int) { return false; }
+bool CCustomModels::GetCurrentModelHasDeclaredTextures(bool &out) { out = true; return false; }
 
 static bool Near(float a, float b, float tol = 0.0005f) { return std::fabs(a - b) < tol; }
 

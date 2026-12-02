@@ -147,6 +147,9 @@ static std::vector<brvehicle::Upgrade> vehicleUpgrades;
 static bool vehicleUpgradesRead;
 static std::map<RwObject*, int32> vehicleUpgradeInstances;
 static int32 (*sourceModelResolver)(int32);
+static int32 (*weaponSourceModelResolver)(int32);
+static bool s_hasCurrentModelTextureInfo = false;
+static bool s_currentModelDeclaresTextures = false;
 static std::map<uint64, size_t> resolvedUpgradeByVehicleAndPart;
 static std::map<int32, size_t> resolvedUpgradeByPart;
 
@@ -1568,6 +1571,26 @@ CCustomModels::HasImageTxd(const char *txdName)
 }
 
 bool
+CCustomModels::HasNativeImgDff(const char *modelName)
+{
+	if(!modelName || !modelName[0])
+		return false;
+	EnsureInitialised();
+	int img = imageModelTextures.FindDffImage(modelName);
+	return img >= 0 && !IsAutoMountedImage(img);
+}
+
+bool
+CCustomModels::HasNativeImgTxd(const char *txdName)
+{
+	if(!txdName || !txdName[0])
+		return false;
+	EnsureInitialised();
+	int img = imageModelTextures.FindAnyTxdImage(txdName);
+	return img >= 0 && !IsAutoMountedImage(img);
+}
+
+bool
 CCustomModels::FindModelDffInImage(const char *modelName, uint32 &position, uint32 &sectors)
 {
 	return imageModelTextures.FindDffRecord(modelName, position, sectors);
@@ -2169,6 +2192,20 @@ LoadModelIntoGame(const std::string &key, int32 modelId)
 #ifdef CUSTOM_BPC_TEXDB
 	ScopedBpcModelTexLoad texScope(model.get(), key, mi->GetTxdSlot());
 #endif
+	struct ScopedCurrentModelTexFlags {
+		bool prevHasInfo;
+		bool prevDeclares;
+		ScopedCurrentModelTexFlags(bool declares)
+			: prevHasInfo(s_hasCurrentModelTextureInfo),
+			  prevDeclares(s_currentModelDeclaresTextures) {
+			s_hasCurrentModelTextureInfo = true;
+			s_currentModelDeclaresTextures = declares;
+		}
+		~ScopedCurrentModelTexFlags() {
+			s_hasCurrentModelTextureInfo = prevHasInfo;
+			s_currentModelDeclaresTextures = prevDeclares;
+		}
+	} modelTexFlagsScope(!model->textureNames.empty() || !model->uv2DualNames.empty());
 	bool ok;
 #ifdef CUSTOM_SEH_GUARD
 	{
@@ -5747,6 +5784,35 @@ int32
 CCustomModels::ResolveSourceModelId(int32 sourceId)
 {
 	return sourceModelResolver ? sourceModelResolver(sourceId) : -1;
+}
+
+void
+CCustomModels::SetWeaponSourceModelResolver(int32 (*resolver)(int32))
+{
+	weaponSourceModelResolver = resolver;
+}
+
+int32
+CCustomModels::ResolveSourceWeaponModelId(int32 sourceId)
+{
+	if(weaponSourceModelResolver)
+		return weaponSourceModelResolver(sourceId);
+	int32 fallback = sourceModelResolver ? sourceModelResolver(sourceId) : -1;
+	if(fallback >= 0 && fallback < MODELINFOSIZE){
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(fallback);
+		if(mi && mi->GetModelType() == MITYPE_WEAPON)
+			return fallback;
+	}
+	return -1;
+}
+
+bool
+CCustomModels::GetCurrentModelHasDeclaredTextures(bool &outHasTextures)
+{
+	if(!s_hasCurrentModelTextureInfo)
+		return false;
+	outHasTextures = s_currentModelDeclaresTextures;
+	return true;
 }
 
 bool

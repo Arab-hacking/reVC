@@ -38,6 +38,7 @@
 #include "Shadows.h"
 #include "Weather.h"
 #include "Coronas.h"
+#include "WeaponInfo.h"
 #include "TxdStore.h"
 #include "RwHelper.h"
 #ifdef CUSTOM_MODELS
@@ -1719,6 +1720,22 @@ CVehicle::SetupPassenger(int n)
 	return pPassengers[n];
 }
 
+static int32
+ResolveVehicleBonusWeaponModelId(eWeaponType wt, int32 fallbackMi)
+{
+	auto isWeaponModel = [](int32 id) {
+		if(id < 0 || id >= MODELINFOSIZE)
+			return false;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+		return mi != nil && mi->GetModelType() == MITYPE_WEAPON;
+	};
+	if(CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(wt)){
+		if(isWeaponModel(wi->m_nModelId))
+			return wi->m_nModelId;
+	}
+	return isWeaponModel(fallbackMi) ? fallbackMi : -1;
+}
+
 void
 CVehicle::SetDriver(CPed *driver)
 {
@@ -1739,18 +1756,24 @@ CVehicle::SetDriver(CPed *driver)
 			CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 12;
 			break;
 
-		case MI_POLICE:
-			CStreaming::RequestModel(MI_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
+		case MI_POLICE: {
+			int32 shotgunId = ResolveVehicleBonusWeaponModelId(WEAPONTYPE_SHOTGUN, MI_SHOTGUN);
+			if(shotgunId >= 0)
+				CStreaming::RequestModel(shotgunId, STREAMFLAGS_DONT_REMOVE);
 			bFreebies = true;
 			break;
+		}
 
 		case MI_ENFORCER:
 			driver->m_fArmour = Max(driver->m_fArmour, CWorld::Players[0].m_nMaxArmour);
 			break;
 
 		case MI_CADDY:
-			if(!(driver->IsPlayer() && ((CPlayerPed*)driver)->DoesPlayerWantNewWeapon(WEAPONTYPE_GOLFCLUB, true)))
-				CStreaming::RequestModel(MI_GOLFCLUB, STREAMFLAGS_DONT_REMOVE);
+			if(!(driver->IsPlayer() && ((CPlayerPed*)driver)->DoesPlayerWantNewWeapon(WEAPONTYPE_GOLFCLUB, true))){
+				int32 golfclubId = ResolveVehicleBonusWeaponModelId(WEAPONTYPE_GOLFCLUB, MI_GOLFCLUB);
+				if(golfclubId >= 0)
+					CStreaming::RequestModel(golfclubId, STREAMFLAGS_DONT_REMOVE);
+			}
 			break;
 		}
 	}
@@ -1816,7 +1839,9 @@ CVehicle::RemoveDriver(void)
 #endif
 		SetStatus(STATUS_ABANDONED);
 	if(pDriver == FindPlayerPed()){
-		if(GetModelIndex() == MI_POLICE && CStreaming::HasModelLoaded(MI_SHOTGUN)){
+		int32 shotgunId = ResolveVehicleBonusWeaponModelId(WEAPONTYPE_SHOTGUN, MI_SHOTGUN);
+		int32 golfclubId = ResolveVehicleBonusWeaponModelId(WEAPONTYPE_GOLFCLUB, MI_GOLFCLUB);
+		if(GetModelIndex() == MI_POLICE && shotgunId >= 0 && CStreaming::HasModelLoaded(shotgunId)){
 			if(bFreebies){
 				if(((CPlayerPed*)pDriver)->DoesPlayerWantNewWeapon(WEAPONTYPE_SHOTGUN, true))
 					pDriver->GiveWeapon(WEAPONTYPE_SHOTGUN, 5, true);
@@ -1824,11 +1849,11 @@ CVehicle::RemoveDriver(void)
 					pDriver->GrantAmmo(WEAPONTYPE_SHOTGUN, 5);
 				bFreebies = false;
 			}
-			CStreaming::SetModelIsDeletable(MI_SHOTGUN);
-		}else if(GetModelIndex() == MI_CADDY && CStreaming::HasModelLoaded(MI_GOLFCLUB)){
+			CStreaming::SetModelIsDeletable(shotgunId);
+		}else if(GetModelIndex() == MI_CADDY && golfclubId >= 0 && CStreaming::HasModelLoaded(golfclubId)){
 			if(((CPlayerPed*)pDriver)->DoesPlayerWantNewWeapon(WEAPONTYPE_GOLFCLUB, true))
 				pDriver->GiveWeapon(WEAPONTYPE_GOLFCLUB, 1, true);
-			CStreaming::SetModelIsDeletable(MI_GOLFCLUB);
+			CStreaming::SetModelIsDeletable(golfclubId);
 		}
 	}
 	pDriver = nil;
@@ -3080,8 +3105,9 @@ CVehicle::GetAnimGroup(void) const
 // a fitted part from the car's own meshes and from a different part in the
 // same slot.
 
-// How a fitted part is tagged. Both fit in the atomic id word, and the render
-// callbacks only look at the flag bits.
+// How a fitted part is tagged. Flags live in AtomicExt::flags (including
+// ATOMIC_FLAG_UPGRADE and ATOMIC_FLAG_DRAWLAST), while modelIndex and slot live
+// separately in AtomicExt::upgradeTag so flags never clobber the tag bits.
 static inline uint32
 UpgradeAtomicTag(int32 modelIndex, int32 slot)
 {
@@ -3089,15 +3115,15 @@ UpgradeAtomicTag(int32 modelIndex, int32 slot)
 }
 
 static inline int32
-UpgradeTaggedSlot(int32 atomicId)
+UpgradeTaggedSlot(uint32 tag)
 {
-	return atomicId & 0xFFFF;
+	return (int32)(tag & 0xFFFF);
 }
 
 static inline int32
-UpgradeTaggedModel(int32 atomicId)
+UpgradeTaggedModel(uint32 tag)
 {
-	return ((uint32)atomicId >> 16) & 0xFFFF;
+	return (int32)((tag >> 16) & 0xFFFF);
 }
 
 // SA CVehicle::GetReplacementUpgrade's own callback: the first atomic on the
@@ -3112,7 +3138,7 @@ FindReplacementUpgradeCB(RwObject *object, void *data)
 	int32 id = CVisibilityPlugins::GetAtomicId((RpAtomic*)object);
 	if((id & ATOMIC_FLAG_UPGRADE) == 0)
 		return object;
-	*found = UpgradeTaggedModel(id);
+	*found = UpgradeTaggedModel(CVisibilityPlugins::GetAtomicUpgradeTag((RpAtomic*)object));
 	return nil;
 }
 
@@ -3131,19 +3157,6 @@ FindUpgradeAtomicOnNodeCB(RwObject *object, void *data)
 	return nil;
 }
 
-// SA CVehicle::GetUpgrade (0x6D3650) needs to know which model an atomic of the
-// clump came from. reVC's clump model infos are reachable, but a part's atomic
-// does not point back at its model info, so the fitting code stamps the slot on
-// the atomic and remembers the model alongside it in the atomic's id word:
-// the low 16 bits are the slot, the high 16 bits the model. Both fit, and the
-// render callbacks only look at the flag bits.
-
-// A fitted part is any atomic of the clump whose id was stamped by the fitting
-// code. ATOMIC_FLAG_UPGRADE marks it; the tag rides along in the same word, so
-// the two tests below also have to ignore the flag bits.
-#define ATOMIC_UPGRADE_SLOT_MASK 0xFFFF
-#define ATOMIC_UPGRADE_MODEL_MASK 0xFFFF0000u
-
 struct tUpgradeSearch
 {
 	int32 slot;
@@ -3155,7 +3168,7 @@ FindUpgradeAtomicCB(RpAtomic *atomic, void *data)
 {
 	tUpgradeSearch *search = (tUpgradeSearch*)data;
 	if(CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_UPGRADE){
-		if(UpgradeTaggedSlot(CVisibilityPlugins::GetAtomicId(atomic)) == search->slot){
+		if(UpgradeTaggedSlot(CVisibilityPlugins::GetAtomicUpgradeTag(atomic)) == search->slot){
 			search->found = atomic;
 			return nil;
 		}
@@ -3187,14 +3200,14 @@ RemoveUpgradeAtomicCB(RpAtomic *atomic, void *data)
 	tRemoveUpgradeData *remove = (tRemoveUpgradeData*)data;
 	if((CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_UPGRADE) == 0)
 		return atomic;
-	if(UpgradeTaggedSlot(CVisibilityPlugins::GetAtomicId(atomic)) != remove->slot)
+	uint32 tag = CVisibilityPlugins::GetAtomicUpgradeTag(atomic);
+	if(UpgradeTaggedSlot(tag) != remove->slot)
 		return atomic;
 
 	// The reference the fitting code took on the part's model goes with the
 	// atomic, otherwise the model of a part that has been taken off never
 	// unloads.
-	CBaseModelInfo *partModel = CModelInfo::GetModelInfo(
-		UpgradeTaggedModel(CVisibilityPlugins::GetAtomicId(atomic)));
+	CBaseModelInfo *partModel = CModelInfo::GetModelInfo(UpgradeTaggedModel(tag));
 	if(partModel)
 		partModel->RemoveRef();
 
@@ -3217,7 +3230,8 @@ ReleaseUpgradeRefsCB(RpAtomic *atomic, void *data)
 	int32 id = CVisibilityPlugins::GetAtomicId(atomic);
 	if((id & ATOMIC_FLAG_UPGRADE) == 0)
 		return atomic;
-	CBaseModelInfo *mi = CModelInfo::GetModelInfo(UpgradeTaggedModel(id));
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(
+		UpgradeTaggedModel(CVisibilityPlugins::GetAtomicUpgradeTag(atomic)));
 	if(mi && mi->GetNumRefs() > 0)
 		mi->RemoveRef();
 	return atomic;
@@ -3232,7 +3246,8 @@ RemoveAllUpgradesAtomicCB(RpAtomic *atomic, void *data)
 		return atomic;
 	// The fitting code took a reference on the part's model for this atomic;
 	// destroying the atomic without dropping it would pin the model forever.
-	CBaseModelInfo *partModel = CModelInfo::GetModelInfo(UpgradeTaggedModel(id));
+	CBaseModelInfo *partModel = CModelInfo::GetModelInfo(
+		UpgradeTaggedModel(CVisibilityPlugins::GetAtomicUpgradeTag(atomic)));
 	if(partModel)
 		partModel->RemoveRef();
 	RwFrame *frame = RpAtomicGetFrame(atomic);
@@ -3481,10 +3496,11 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 
 	int32 node = upgradeIndex >= 0 ? GetUpgradeParentNode((CVehicleModelInfo*)GetModelInfo(), upgradeIndex) : CAR_NODE_NONE;
 	if(IsAutomobile() && (upgradeIndex == VEHICLE_MOD_REPLACEMENT_WHEEL || tagSlot == VEHICLE_MOD_REPLACEMENT_WHEEL)){
-		// A wheel upgrade is one rim model worn by all four wheels: SA clones
-		// it onto every wheel node the car has, so a car with a damaged or
-		// missing fourth wheel still gets the three that exist.
-		static const int32 wheelNodes[NUM_WHEEL_SLOTS] = { CAR_WHEEL_RF, CAR_WHEEL_RM, CAR_WHEEL_RB, CAR_WHEEL_LF };
+		// A wheel upgrade is one rim model worn by all wheel nodes (including rear left).
+		static const int32 wheelNodes[NUM_WHEEL_SLOTS] = {
+			CAR_WHEEL_RF, CAR_WHEEL_RM, CAR_WHEEL_RB,
+			CAR_WHEEL_LF, CAR_WHEEL_LM, CAR_WHEEL_LB
+		};
 		for(int32 w = 0; w < NUM_WHEEL_SLOTS; w++){
 			RwFrame *wheelFrame = ((CAutomobile*)this)->m_aCarNodes[wheelNodes[w]];
 			if(wheelFrame == nil)
@@ -3511,8 +3527,8 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 				RwFrameAddChild(wheelFrame, wheelChild);
 				RwFrameUpdateObjects(wheelChild);
 			}
-			CVisibilityPlugins::SetAtomicId(wheelAtomic,
-				(int)UpgradeAtomicTag(modelIndex, tagSlot) | ATOMIC_FLAG_UPGRADE);
+			CVisibilityPlugins::SetAtomicId(wheelAtomic, ATOMIC_FLAG_UPGRADE);
+			CVisibilityPlugins::SetAtomicUpgradeTag(wheelAtomic, UpgradeAtomicTag(modelIndex, tagSlot));
 			// The rim is a wheel mesh, so it is drawn through the SA wheel
 			// callback that applies the model's wheel scale and spin.
 			CVisibilityPlugins::SetAtomicRenderCallback(wheelAtomic, CVisibilityPlugins::RenderSAWheelAtomicCB);
@@ -3555,8 +3571,8 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 		HideStockPartsForSlot(this, tagSlot, brSpec.stockParts);
 #endif
 
-	CVisibilityPlugins::SetAtomicId(atomic,
-		(int)(UpgradeAtomicTag(modelIndex, tagSlot)) | ATOMIC_FLAG_UPGRADE);
+	CVisibilityPlugins::SetAtomicId(atomic, ATOMIC_FLAG_UPGRADE);
+	CVisibilityPlugins::SetAtomicUpgradeTag(atomic, UpgradeAtomicTag(modelIndex, tagSlot));
 	// A part is drawn like a high-detail component; alpha materials need the
 	// sorted path so the windows of a fitted part blend with the car's own.
 	bool hasAlpha = false;
@@ -3604,13 +3620,19 @@ CVehicle::ResolveUpgradeSlot(int32 modelId, int32 &outSlot, bool &outBrCustom)
 
 	// A part the car does not accept (its model has no such node) is refused
 	// rather than hung on the chassis: the shop already hides those slots, but
-	// a script can ask for anything.
+	// a script can ask for anything. Functional upgrades (nitro/hydraulics/stereo)
+	// fall back cleanly to CAR_CHASSIS when misc_b is absent from the hierarchy.
 	if(!brCustomSlot && modKind >= 0){
 		CVehicleModelInfo *carModel = (CVehicleModelInfo*)GetModelInfo();
 		int32 node = GetUpgradeParentNode(carModel, modKind);
 		if(carModel && node > CAR_NODE_NONE && node < NUM_CAR_NODES){
-			if(IsAutomobile() && ((CAutomobile*)this)->m_aCarNodes[node] == nil)
-				return false;
+			if(IsAutomobile() && ((CAutomobile*)this)->m_aCarNodes[node] == nil){
+				bool allowChassisFallback = (modKind == VEHICLE_MOD_UPGRADE_NITRO ||
+				                             modKind == VEHICLE_MOD_UPGRADE_HYDRAULICS ||
+				                             modKind == VEHICLE_MOD_UPGRADE_STEREO);
+				if(!allowChassisFallback || ((CAutomobile*)this)->m_aCarNodes[CAR_CHASSIS] == nil)
+					return false;
+			}
 		}
 	}
 
@@ -3739,8 +3761,24 @@ CVehicle::RemoveUpgrade(int32 upgradeId)
 #ifdef CUSTOM_MODELS
 	RestoreStockPartsForSlot(this, upgradeId);
 #endif
+	if(upgradeId == VEHICLE_MOD_REPLACEMENT_WHEEL){
+		for(int32 w = 0; w < NUM_WHEEL_SLOTS; w++){
+			if(m_apHiddenWheelAtomics[w] == nil)
+				continue;
+			RpClumpAddAtomic(GetClump(), m_apHiddenWheelAtomics[w]);
+			m_apHiddenWheelAtomics[w] = nil;
+		}
+	}
 	if(upgradeId >= 0 && upgradeId < NUM_VEHICLE_UPGRADES)
 		m_anUpgrades[upgradeId] = -1;
+	if(upgradeId == VEHICLE_MOD_UPGRADE_HYDRAULICS)
+		bHydraulicInst = false;
+	if(upgradeId == VEHICLE_MOD_UPGRADE_NITRO){
+		bNosInst = false;
+		m_nNitroBoosts = 0;
+	}
+	if(upgradeId == VEHICLE_MOD_UPGRADE_STEREO)
+		bUpgradedStereo = false;
 }
 
 // SA CVehicle::RemoveAllUpgrades (0x6D3AB0).
@@ -3780,7 +3818,7 @@ CVehicle::GetUpgrade(int32 upgradeId)
 
 	RpAtomic *atomic = FindUpgradeAtomic(upgradeId);
 	if(atomic)
-		return UpgradeTaggedModel(CVisibilityPlugins::GetAtomicId(atomic));
+		return UpgradeTaggedModel(CVisibilityPlugins::GetAtomicUpgradeTag(atomic));
 
 	return m_anUpgrades[upgradeId];
 }
@@ -3834,8 +3872,8 @@ CVehicle::AddReplacementUpgrade(int32 modelIndex, int32 nodeId)
 		RwFrameAddChild(car->m_aCarNodes[nodeId], frame);
 		RwFrameUpdateObjects(frame);
 	}
-	CVisibilityPlugins::SetAtomicId(atomic,
-		(int)(UpgradeAtomicTag(modelIndex, mi->m_nVehicleMod)) | ATOMIC_FLAG_UPGRADE);
+	CVisibilityPlugins::SetAtomicId(atomic, ATOMIC_FLAG_UPGRADE);
+	CVisibilityPlugins::SetAtomicUpgradeTag(atomic, UpgradeAtomicTag(modelIndex, mi->m_nVehicleMod));
 	CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailCB);
 }
 
@@ -3859,8 +3897,8 @@ CVehicle::RemoveReplacementUpgrade(int32 frameId)
 	RpAtomic *stuck = nil;
 	RwFrameForAllObjects(node, FindUpgradeAtomicOnNodeCB, &stuck);
 	if(stuck){
-		int32 id = CVisibilityPlugins::GetAtomicId(stuck);
-		CBaseModelInfo *partModel = CModelInfo::GetModelInfo(UpgradeTaggedModel(id));
+		uint32 tag = CVisibilityPlugins::GetAtomicUpgradeTag(stuck);
+		CBaseModelInfo *partModel = CModelInfo::GetModelInfo(UpgradeTaggedModel(tag));
 		if(partModel)
 			partModel->RemoveRef();
 		RwFrame *partFrame = RpAtomicGetFrame(stuck);

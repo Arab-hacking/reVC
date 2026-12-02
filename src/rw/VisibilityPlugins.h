@@ -98,10 +98,14 @@ public:
 	// RW Plugins
 	//
 
-	union AtomicExt
+	struct AtomicExt
 	{
-		CSimpleModelInfo *modelInfo;	// used by SimpleModelInfo
-		int flags;			// used by ClumpModelInfo
+		union
+		{
+			CSimpleModelInfo *modelInfo;	// used by SimpleModelInfo
+			int flags;			// used by ClumpModelInfo
+		};
+		uint32 upgradeTag;			// packed (modelIndex << 16) | slot for fitted upgrades
 	};
 	static void SetAtomicModelInfo(RpAtomic*, CSimpleModelInfo*);
 	static CSimpleModelInfo *GetAtomicModelInfo(RpAtomic *atomic);
@@ -109,6 +113,8 @@ public:
 	static void ClearAtomicFlag(RpAtomic*, int);
 	static void SetAtomicId(RpAtomic *atomic, int);
 	static int GetAtomicId(RpAtomic *atomic);
+	static void SetAtomicUpgradeTag(RpAtomic *atomic, uint32 tag);
+	static uint32 GetAtomicUpgradeTag(RpAtomic *atomic);
 	static void SetAtomicRenderCallback(RpAtomic*, RpAtomicCallBackRender);
 
 	static void *AtomicConstructor(void *object, int32 offset, int32 len);

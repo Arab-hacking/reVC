@@ -11,6 +11,7 @@
 #include "Projectile.h"
 #include "Explosion.h"
 #include "Weapon.h"
+#include "WeaponInfo.h"
 #include "World.h"
 
 #ifdef SQUEEZE_PERFORMANCE
@@ -184,23 +185,27 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
 	if (i == ARRAY_SIZE(gaProjectileInfo))
 		return false;
 
-	switch (weapon)
-	{
-		case WEAPONTYPE_ROCKET:
-		ms_apProjectile[i] = new CProjectile(MI_MISSILE);
-		break;
-		case WEAPONTYPE_TEARGAS:
-		ms_apProjectile[i] = new CProjectile(MI_TEARGAS);
-		break;
-		case WEAPONTYPE_MOLOTOV:
-		ms_apProjectile[i] = new CProjectile(MI_MOLOTOV);
-		break;
+	int32 projModel = -1;
+	if (CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(weapon))
+		projModel = wi->m_nModelId;
+	auto isValidWeaponProjModel = [](int32 id) {
+		if (id < 0 || id >= MODELINFOSIZE)
+			return false;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+		return mi != nil && mi->GetModelType() == MITYPE_WEAPON;
+	};
+	if (!isValidWeaponProjModel(projModel)) {
+		switch (weapon) {
+		case WEAPONTYPE_ROCKET: projModel = MI_MISSILE; break;
+		case WEAPONTYPE_TEARGAS: projModel = MI_TEARGAS; break;
+		case WEAPONTYPE_MOLOTOV: projModel = MI_MOLOTOV; break;
 		case WEAPONTYPE_GRENADE:
-		case WEAPONTYPE_DETONATOR_GRENADE:
-		ms_apProjectile[i] = new CProjectile(MI_GRENADE);
-		break;
-		default: break;
+		case WEAPONTYPE_DETONATOR_GRENADE: projModel = MI_GRENADE; break;
+		default: projModel = -1; break;
+		}
 	}
+	if (isValidWeaponProjModel(projModel))
+		ms_apProjectile[i] = new CProjectile(projModel);
 
 	if (ms_apProjectile[i] == nil)
 		return false;

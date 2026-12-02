@@ -1125,6 +1125,11 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 	bool saStatic = CCustomWorld::OwnsModelSlot(id);
 	SAStaticTxdScope txdScope;
 	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+	if(saStatic && mi->GetModelType() == MITYPE_WEAPON &&
+	   !CCustomModels::CanServe(id) &&
+	   !(CStreaming::ms_aInfoForModel[id].m_size &&
+	     CCustomModels::IsAutoMountedImage(_GET_INDEX(CStreaming::ms_aInfoForModel[id].m_position))))
+		saStatic = false;
 	if(!saStatic && mi->IsBuilding() && mi->m_numAtomics == 1 &&
 	   mi->m_firstDamaged == 0 && CStreaming::ms_aInfoForModel[id].m_size)
 		saStatic = CCustomModels::IsAutoMountedImage(
@@ -1158,9 +1163,11 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 		InitClump(clump);
 #if defined(CUSTOM_MODELS) && defined(LIBRW)
 		if(saStatic){
+			bool hasDeclaredTextures = true;
+			CCustomModels::GetCurrentModelHasDeclaredTextures(hasDeclaredTextures);
 			SAStaticTextureStats texStats = { 0, 0 };
 			RpClumpForAllAtomics(clump, CountSAStaticTextures, &texStats);
-			if(texStats.uvMaterials && !texStats.resolved)
+			if(hasDeclaredTextures && texStats.uvMaterials && !texStats.resolved)
 				REVC_LOG_WARNING("SA static %s: no material textures resolved from TXD %s; check the names in DFF/TXD",
 					mi->GetModelName(), CTxdStore::GetTxdName(mi->GetTxdSlot()));
 			std::vector<SAStaticModel::LightEffect> dffLights;

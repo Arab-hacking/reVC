@@ -41,6 +41,8 @@ public:
 	// archives. -1 means use the ordinary IDE TXD. Metadata only, no decoding.
 	static int PairedImageTxd(const char *modelName);
 	static bool HasImageTxd(const char *txdName);
+	static bool HasNativeImgDff(const char *modelName);
+	static bool HasNativeImgTxd(const char *txdName);
 	static void EnsureVehicleTxdLoaded(void);
 	// Independent GPU resources: caller owns one ref, release with RwTextureDestroy.
 	// Palette is an explicit row-major 16x16 RGBA table, not a guessed four-colour layout.
@@ -71,6 +73,11 @@ public:
 	static void ApplyVehicleUpgradesToModels(void);
 	static void SetSourceModelResolver(int32 (*resolver)(int32));
 	static int32 ResolveSourceModelId(int32 sourceId);
+	static void SetWeaponSourceModelResolver(int32 (*resolver)(int32));
+	static int32 ResolveSourceWeaponModelId(int32 sourceId);
+	// Reports whether the archive model currently entering CFileLoader::LoadAtomicFile
+	// declared any textured material names in its DFF/MOD payload.
+	static bool GetCurrentModelHasDeclaredTextures(bool &outHasTextures);
 	static bool GetVehicleUpgradeSpec(int32 vehicleModel, int32 upgradeModel, brvehicle::Upgrade &out);
 	static void GetVehicleUpgrades(int32 vehicle, std::vector<brvehicle::Upgrade> &out);
 	static bool RequestVehicleUpgrade(int32 vehicle, int32 uniqueId);

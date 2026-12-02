@@ -75,6 +75,7 @@ void RpAnimBlendClumpUpdateAnimations(RpClump *, float, bool) {}
 #ifdef CUSTOM_MODELS
 bool CCustomModels::ReadCommonDataFile(const char *, std::vector<uint8> &) { return false; }
 int32 CCustomModels::ResolveSourceModelId(int32) { return -1; }
+int32 CCustomModels::ResolveSourceWeaponModelId(int32) { return -1; }
 #endif
 
 static void Check(bool cond, const char *msg)
@@ -256,12 +257,34 @@ static void TestWeaponCatalogAndStreamingPlan(void)
 	CWeaponInfo::Shutdown();
 }
 
+#include "CustomWorldFormat.h"
+
+static void TestParseWeaponIdeFormats(void)
+{
+	const char *ide =
+		"weap\n"
+		"331, brassknuckle, 50.0\n"
+		"346, colt45, colt45_txd, colt45, 1, 60.0\n"
+		"end\n";
+	std::vector<customworld::Model> models;
+	customworld::Stats stats = customworld::ParseIde(
+		(const unsigned char *)ide, std::strlen(ide),
+		[&](const customworld::Model &m) { models.push_back(m); });
+	Check(stats.rejected == 0 && models.size() == 2, "both 3-col and 6-col weapon IDE lines parsed");
+	Check(models[0].id == 331 && models[0].name == "brassknuckle" && models[0].txd == "brassknuckle",
+		"3-col BR weapon IDE parsed");
+	Check(models[1].id == 346 && models[1].name == "colt45" && models[1].txd == "colt45_txd" &&
+	      models[1].anim == "colt45" && std::fabs(models[1].distance - 60.0f) < 1e-3f,
+		"6-col SA weapon IDE parsed");
+}
+
 int main(void)
 {
 	TestNitroPhysicsAndGasFallback();
 	TestHydraulicsFlagsAndTiltInput();
 	TestTuningCatalogBuilder();
 	TestWeaponCatalogAndStreamingPlan();
+	TestParseWeaponIdeFormats();
 	std::printf("VehicleTuningAndWeaponsTests: ALL PASSED\n");
 	return 0;
 }

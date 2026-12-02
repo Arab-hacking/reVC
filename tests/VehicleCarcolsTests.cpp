@@ -74,6 +74,7 @@ void CBaseModelInfo::RemoveTexDictionaryRef(void) {}
 void CBaseModelInfo::Init2dEffects(void) {}
 void CBaseModelInfo::Add2dEffect(C2dEffect *) {}
 C2dEffect *CBaseModelInfo::Get2dEffect(int) { return nil; }
+void CBaseModelInfo::SetupVehicleUpgradeFlags(const char *) {}
 
 void CClumpModelInfo::DeleteRwObject(void) {}
 RwObject *CClumpModelInfo::CreateInstance(void) { return nil; }
@@ -93,7 +94,17 @@ int16 CWeather::NewWeatherType = 0;
 int myrand(void) { return 0; }
 int32 CAnimManager::GetAnimationBlockIndex(const char *) { return -1; }
 CVehicle *FindPlayerVehicle(void) { return nil; }
-CBaseModelInfo *CModelInfo::GetModelInfo(const char *, int *) { return nil; }
+CBaseModelInfo *CModelInfo::GetModelInfo(const char *name, int *idOut)
+{
+	if(!name) return nil;
+	for(int i = 0; i < MODELINFOSIZE; i++){
+		if(ms_modelInfoPtrs[i] && std::strcmp(ms_modelInfoPtrs[i]->GetModelName(), name) == 0){
+			if(idOut) *idOut = i;
+			return ms_modelInfoPtrs[i];
+		}
+	}
+	return nil;
+}
 cHandlingDataMgr mod_HandlingManager;
 cHandlingDataMgr::cHandlingDataMgr() {}
 tHandlingData *cHandlingDataMgr::GetVehiclePointer(uint32) { static tHandlingData dummy = {}; return &dummy; }
@@ -105,14 +116,42 @@ namespace CustomPipes {
 	void AttachVehiclePipe(rw::Clump *) {}
 }
 
-int CFileMgr::OpenFile(const char *, const char *) { return -1; }
+static std::string gTestCarmodsLegacy;
+static std::string gTestLooseCarmods;
+static size_t gTestLooseReadPos = 0;
+
+int CFileMgr::OpenFile(const char *path, const char *)
+{
+	if(path && std::strcmp(path, "CARMODS.DAT") == 0 && !gTestLooseCarmods.empty()){
+		gTestLooseReadPos = 0;
+		return 1;
+	}
+	return -1;
+}
+size_t CFileMgr::Read(int fd, char *buf, ssize_t maxLen)
+{
+	if(fd != 1 || gTestLooseReadPos >= gTestLooseCarmods.size() || maxLen <= 0)
+		return 0;
+	size_t avail = gTestLooseCarmods.size() - gTestLooseReadPos;
+	size_t take = avail < (size_t)maxLen ? avail : (size_t)maxLen;
+	std::memcpy(buf, gTestLooseCarmods.data() + gTestLooseReadPos, take);
+	gTestLooseReadPos += take;
+	return take;
+}
 bool CFileMgr::ReadLine(int, char *, int) { return false; }
 int CFileMgr::CloseFile(int) { return 0; }
 void CFileMgr::ChangeDir(const char *) {}
 
 #ifdef CUSTOM_MODELS
 bool CCustomModels::ReadDataFile(const char *, std::vector<uint8> &, bool *) { return false; }
-bool CCustomModels::ReadCommonDataFile(const char *, std::vector<uint8> &) { return false; }
+bool CCustomModels::ReadCommonDataFile(const char *path, std::vector<uint8> &out)
+{
+	if(path && std::strcmp(path, "data/carmods-legacy.dat") == 0 && !gTestCarmodsLegacy.empty()){
+		out.assign(gTestCarmodsLegacy.begin(), gTestCarmodsLegacy.end());
+		return true;
+	}
+	return false;
+}
 #endif
 
 // RW material colour tracking stubs.
@@ -339,6 +378,65 @@ int main(void)
 	Check(fourColCar.m_currentColour1 == (uint8)-1 && fourColCar.m_currentColour2 == (uint8)-1 &&
 	      fourColCar.m_currentColour3 == (uint8)-1 && fourColCar.m_currentColour4 == (uint8)-1,
 		"FindEditableMaterialList resets all 4 current colour slots");
+
+	// Regression: NUM_WHEELS >= 10 supports all BR wheel sets 0..9 and merges
+	// data/carmods-legacy.dat + DATA/CARMODS.DAT without dropping or clobbering.
+	Check(NUM_WHEELS >= 10, "NUM_WHEELS must accommodate SA/BR wheel sets 0..9");
+	struct TestModelInfo : public CBaseModelInfo {
+		TestModelInfo(ModelInfoType t) : CBaseModelInfo(t) {}
+		void DeleteRwObject(void) override {}
+		RwObject *CreateInstance(void) override { return nil; }
+		RwObject *CreateInstance(RwMatrix *) override { return nil; }
+		RwObject *GetRwObject(void) override { return nil; }
+	};
+	TestModelInfo partHyd(MITYPE_SIMPLE); partHyd.SetModelName("hydralics");
+	TestModelInfo partStereo(MITYPE_SIMPLE); partStereo.SetModelName("stereo");
+	TestModelInfo partSpoilerA(MITYPE_SIMPLE); partSpoilerA.SetModelName("spl_a_b_b");
+	TestModelInfo partNitro(MITYPE_SIMPLE); partNitro.SetModelName("nto_b_l");
+	TestModelInfo wheelSet4(MITYPE_SIMPLE); wheelSet4.SetModelName("wheel_sr1");
+	TestModelInfo wheelSet9(MITYPE_SIMPLE); wheelSet9.SetModelName("wheel_gn5");
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&partHyd); CModelInfo::AddVehicleModel(6000);
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&partStereo); CModelInfo::AddVehicleModel(6001);
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&partSpoilerA); CModelInfo::AddVehicleModel(6002);
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&partNitro); CModelInfo::AddVehicleModel(6003);
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&wheelSet4); CModelInfo::AddVehicleModel(6611);
+	gPendingVehSlot = reinterpret_cast<CVehicleModelInfo *>(&wheelSet9); CModelInfo::AddVehicleModel(7844);
+
+	for(int k = 0; k < NUM_MODEL_UPGRADES; k++){
+		twoColCar.m_anUpgrades[k] = -1;
+		fourColCar.m_anUpgrades[k] = -1;
+	}
+	gTestCarmodsLegacy =
+		"mods\n"
+		"BR_Sedan, spl_a_b_b\n"
+		"end\n"
+		"wheel\n"
+		"4, wheel_sr1\n"
+		"9, wheel_gn5\n"
+		"end\n";
+	gTestLooseCarmods =
+		"mods\n"
+		"BR_Sedan, nto_b_l\n"
+		"Camper_BR, spl_a_b_b, nto_b_l\n"
+		"end\n"
+		"wheel\n"
+		"9, wheel_gn5\n"
+		"end\n";
+
+	CVehicleModelInfo::LoadVehicleUpgrades();
+	Check(CVehicleModelInfo::GetNumWheelUpgrades(4) == 1 &&
+	      CVehicleModelInfo::GetWheelUpgrade(4, 0) == 6611,
+		"wheel set 4 registered");
+	Check(CVehicleModelInfo::GetNumWheelUpgrades(9) == 1 &&
+	      CVehicleModelInfo::GetWheelUpgrade(9, 0) == 7844,
+		"wheel set 9 registered without duplicate from loose carmods.dat");
+	Check(twoColCar.m_anUpgrades[0] == 6002 && twoColCar.m_anUpgrades[1] == 6003,
+		"LoadVehicleUpgrades merges legacy and loose carmods.dat without overwriting");
+	Check(twoColCar.m_anUpgrades[NUM_VEHICLE_UPGRADE_SLOTS] == 6000 &&
+	      twoColCar.m_anUpgrades[NUM_VEHICLE_UPGRADE_SLOTS + 1] == 6001,
+		"hydralics and stereo slots populated");
+	Check(fourColCar.m_anUpgrades[0] == 6002 && fourColCar.m_anUpgrades[1] == 6003,
+		"loose CARMODS.DAT also loaded for vehicles absent from carmods-legacy.dat");
 
 	std::puts("VehicleCarcolsTests: ALL PASSED");
 	return 0;

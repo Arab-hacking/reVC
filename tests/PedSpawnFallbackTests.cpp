@@ -238,6 +238,10 @@ RwUInt8 RwObjectGetType(const RwObject *obj) { return obj ? obj->type : 0; }
 RwBool RpAtomicDestroy(RpAtomic *) { return TRUE; }
 RwFrame *RpAtomicGetFrame(const RpAtomic *) { return nil; }
 RpAtomic *RpAtomicRender(RpAtomic *a) { return a; }
+RpAtomicCallBackRender RpAtomicGetRenderCallBack(const RpAtomic *a) { return a ? (RpAtomicCallBackRender)a->renderCB : nil; }
+void RpAtomicSetRenderCallBack(RpAtomic *a, RpAtomicCallBackRender cb) { if (a) a->renderCB = (rw::Atomic::RenderCB)cb; }
+RpAtomic *AtomicDefaultRenderCallBack(RpAtomic *a) { return a; }
+RwBool RpClumpDestroy(RpClump *) { return TRUE; }
 RtQuat *RtQuatRotate(RtQuat *q, const RwV3d *, RwReal, RwOpCombineType) { return q; }
 void *RwMalloc(size_t sz) { return std::malloc(sz); }
 void RwFree(void *p) { std::free(p); }
@@ -759,6 +763,10 @@ int main(void) {
 	delete pinnedMedic;
 	CEmergencyPed *pinnedFire = new CEmergencyPed(PEDTYPE_FIREMAN);
 	assert(pinnedFire->GetModelIndex() == MI_FIREMAN && pinnedFire->GetClump() != nil);
+	// Regression: passing a ped model slot (e.g. 5155 heck2 from ID 259 collision)
+	// into AddWeaponModel must be rejected and never assign RpClump* into m_pWeaponModel.
+	pinnedFire->AddWeaponModel(MI_COP);
+	assert(pinnedFire->m_pWeaponModel == nil && pinnedFire->m_wepModelID == -1);
 	delete pinnedFire;
 
 	CPools::ShutDown();

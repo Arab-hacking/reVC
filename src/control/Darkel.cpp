@@ -324,8 +324,10 @@ CDarkel::StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill, int32 mode
 		player->RemoveWeaponAnims(InterruptedWeaponSelected, -1000.0f);
 		InterruptedWeaponType = player->GetWeapon(player->GetWeaponSlot(fixedWeapon)).m_eWeaponType;
 		AmmoInterruptedWeapon = player->GetWeapon(player->GetWeaponSlot(fixedWeapon)).m_nAmmoTotal;
-		if (InterruptedWeaponType)
-			CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId)->AddRef();
+		if (InterruptedWeaponType) {
+			if (CBaseModelInfo *wmi = CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId))
+				wmi->AddRef();
+		}
 		player->GiveWeapon(fixedWeapon, 30000);
 		player->SetCurrentWeapon(fixedWeapon);
 		player->MakeChangesForNewWeapon(player->m_nSelectedWepSlot);
@@ -401,8 +403,10 @@ CDarkel::DealWithWeaponChangeAtEndOfFrenzy()
 	else
 		fixedWeapon = (eWeaponType)WeaponType;
 
-	if (fixedWeapon < WEAPONTYPE_TOTALWEAPONS && InterruptedWeaponType)
-		CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId)->RemoveRef();
+	if (fixedWeapon < WEAPONTYPE_TOTALWEAPONS && InterruptedWeaponType) {
+		if (CBaseModelInfo *wmi = CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId))
+			wmi->RemoveRef();
+	}
 
 	if (fixedWeapon < WEAPONTYPE_TOTALWEAPONS) {
 		int slot = CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nWeaponSlot;
@@ -412,7 +416,8 @@ CDarkel::DealWithWeaponChangeAtEndOfFrenzy()
 		FindPlayerPed()->GetWeapon(slot).m_nAmmoInClip = 0;
 		FindPlayerPed()->GetWeapon(slot).m_eWeaponState = WEAPONSTATE_READY;
 		FindPlayerPed()->RemoveWeaponAnims(fixedWeapon, -1000.0f);
-		CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nModelId)->RemoveRef();
+		if (CBaseModelInfo *wmi = CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nModelId))
+			wmi->RemoveRef();
 	}
 
 	CPlayerPed* player = FindPlayerPed();

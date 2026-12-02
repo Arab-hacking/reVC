@@ -79,7 +79,10 @@ bool CCustomModels::ReplacesNativeWorldMap(void) { return gReplacesNativeMap; }
 bool CCustomModels::HasWorldFiles(void) { return true; }
 bool CCustomModels::HasModelFile(const char *) { return false; }
 bool CCustomModels::HasImageTxd(const char *) { return false; }
+bool CCustomModels::HasNativeImgDff(const char *) { return false; }
+bool CCustomModels::HasNativeImgTxd(const char *) { return false; }
 int CCustomModels::PairedImageTxd(const char *) { return -1; }
+void CCustomModels::SetWeaponSourceModelResolver(int (*)(int)) {}
 void CCustomModels::ForEachWorldFile(bool, WorldFileCallback, void *) {}
 void CCustomModels::ForEachBrCollision(CollisionCallback, void *) {}
 void CCustomModels::ForEachGameCollision(CollisionCallback, void *, CollisionFilter) {}
@@ -156,6 +159,7 @@ int32 CTxdStore::FindTxdSlot(const char *) { return -1; }
 int32 CTxdStore::AddTxdSlot(const char *) { return 0; }
 int32 CTxdStore::GetParentTxdSlot(int32) { return -1; }
 bool CTxdStore::HasFreeCustomSlot(void) { return true; }
+bool CTxdStore::HasFreeSlot(void) { return true; }
 void CTxdStore::SetTxdParent(int32, int32) {}
 
 static void TestFreeroamScmAssetHasNoCutscenes(void) {

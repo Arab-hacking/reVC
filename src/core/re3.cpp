@@ -1355,7 +1355,11 @@ static void OnWheelOptionChanged(void)
 
 static const TuningSlotCallbackFn kWheelCallbacks[NUM_WHEELS] = {
 	OnWheelOptionChanged<0>, OnWheelOptionChanged<1>,
-	OnWheelOptionChanged<2>, OnWheelOptionChanged<3>
+	OnWheelOptionChanged<2>, OnWheelOptionChanged<3>,
+	OnWheelOptionChanged<4>, OnWheelOptionChanged<5>,
+	OnWheelOptionChanged<6>, OnWheelOptionChanged<7>,
+	OnWheelOptionChanged<8>, OnWheelOptionChanged<9>,
+	OnWheelOptionChanged<10>, OnWheelOptionChanged<11>
 };
 
 static std::vector<VehicleTuningSlotCatalog>
@@ -1451,7 +1455,9 @@ RefreshVehicleTuningCatalog(void)
 	}
 
 	static const char *const kWheelSetNames[NUM_WHEELS] = {
-		"Offroad Wheels", "Tuning Wheels", "Sport Wheels", "Classic Wheels"
+		"Offroad Wheels", "Tuning Wheels", "Sport Wheels", "Classic Wheels",
+		"Wheel Set 5", "Wheel Set 6", "Wheel Set 7", "Wheel Set 8",
+		"Wheel Set 9", "Wheel Set 10", "Wheel Set 11", "Wheel Set 12"
 	};
 	int32 installedWheelId = veh->m_anUpgrades[VEHICLE_MOD_REPLACEMENT_WHEEL];
 	bool anyWheels = false;
@@ -1557,7 +1563,10 @@ GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
 #endif
 		for(size_t i = 0; i < modelIds.size(); i++){
 			int32 id = modelIds[i];
-			if(id < 0 || id >= MODELINFOSIZE || CModelInfo::GetModelInfo(id) == nil)
+			if(id < 0 || id >= MODELINFOSIZE)
+				continue;
+			CBaseModelInfo *wmi = CModelInfo::GetModelInfo(id);
+			if(wmi == nil || wmi->GetModelType() != MITYPE_WEAPON)
 				continue;
 			prevFlags[i] = CStreaming::ms_aInfoForModel[id].m_flags;
 			CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);

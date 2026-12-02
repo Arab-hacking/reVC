@@ -792,16 +792,21 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 						return;
 
 				} else if (modelToAdd == COP_FBI) {
-					if (!CStreaming::HasModelLoaded(MI_COP) || !CStreaming::HasModelLoaded(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MP5)->m_nModelId))
+					int32 mp5ModelId = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MP5)->m_nModelId;
+					if (!CStreaming::HasModelLoaded(MI_COP) || (mp5ModelId >= 0 && !CStreaming::HasModelLoaded(mp5ModelId)))
 						return;
 
 				} else if (modelToAdd == COP_SWAT) {
-					if (!CStreaming::HasModelLoaded(MI_SWAT) || !CStreaming::HasModelLoaded(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_UZI)->m_nModelId))
+					int32 uziModelId = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_UZI)->m_nModelId;
+					if (!CStreaming::HasModelLoaded(MI_SWAT) || (uziModelId >= 0 && !CStreaming::HasModelLoaded(uziModelId)))
 						return;
 
 				} else if (modelToAdd == COP_ARMY) {
+					int32 mp5ModelId = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MP5)->m_nModelId;
+					int32 grenModelId = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_GRENADE)->m_nModelId;
 					if (!CStreaming::HasModelLoaded(MI_ARMY) ||
-						!CStreaming::HasModelLoaded(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MP5)->m_nModelId) || !CStreaming::HasModelLoaded(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_GRENADE)->m_nModelId))
+						(mp5ModelId >= 0 && !CStreaming::HasModelLoaded(mp5ModelId)) ||
+						(grenModelId >= 0 && !CStreaming::HasModelLoaded(grenModelId)))
 						return;
 				}
 			} else if (!CStreaming::HasModelLoaded(modelToAdd)) {

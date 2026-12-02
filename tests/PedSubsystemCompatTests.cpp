@@ -135,6 +135,8 @@ bool CCustomModels::ReadDataFile(const char *, std::vector<uint8> &, bool *) { r
 bool CCustomModels::HasWorldFiles(void) { return !gWorldIdeFiles.empty(); }
 bool CCustomModels::HasModelFile(const char *) { return true; }
 bool CCustomModels::HasImageTxd(const char *) { return false; }
+bool CCustomModels::HasNativeImgDff(const char *) { return false; }
+bool CCustomModels::HasNativeImgTxd(const char *) { return false; }
 int CCustomModels::PairedImageTxd(const char *) { return -1; }
 void CCustomModels::ForEachWorldFile(bool ide, WorldFileCallback cb, void *ctx) {
 	if (!ide || !cb) return;
@@ -148,6 +150,10 @@ void CCustomModels::ForEachBrCollision(CollisionCallback, void *) {}
 void CCustomModels::ForEachGameCollision(CollisionCallback, void *, CollisionFilter) {}
 bool CCustomModels::ReplacesNativeWorldMap(void) { return false; }
 void CCustomModels::SetSourceModelResolver(int (*)(int)) {}
+void CCustomModels::SetWeaponSourceModelResolver(int (*)(int)) {}
+bool CCustomModels::CanServe(int32) { return false; }
+bool CCustomModels::IsAutoMountedImage(int) { return false; }
+bool CCustomModels::GetCurrentModelHasDeclaredTextures(bool &out) { out = true; return false; }
 
 // ModelInfo / Streaming / Animation / Audio stubs
 CBaseModelInfo *CModelInfo::ms_modelInfoPtrs[MODELINFOSIZE];
@@ -178,7 +184,15 @@ CPedModelInfo *CModelInfo::AddPedModel(int id) {
 CSimpleModelInfo *CModelInfo::AddSimpleModel(int) { return nil; }
 CTimeModelInfo *CModelInfo::AddTimeModel(int) { return nil; }
 CVehicleModelInfo *CModelInfo::AddVehicleModel(int) { return nil; }
-CWeaponModelInfo *CModelInfo::AddWeaponModel(int) { return nil; }
+static CWeaponModelInfo gTestWeaponSlots[16];
+static int gNextTestWeaponSlot = 0;
+CWeaponModelInfo *CModelInfo::AddWeaponModel(int id) {
+	assert(id >= 0 && id < MODELINFOSIZE && gNextTestWeaponSlot < 16);
+	CWeaponModelInfo *mi = &gTestWeaponSlots[gNextTestWeaponSlot++];
+	mi->Init();
+	ms_modelInfoPtrs[id] = mi;
+	return mi;
+}
 CBaseModelInfo *CModelInfo::GetModelInfo(const char *name, int *idx) {
 	if (!name) return nil;
 	for (int i = 0; i < MODELINFOSIZE; i++) {
@@ -205,7 +219,16 @@ void CBaseModelInfo::AddRef(void) { m_refCount++; }
 void CBaseModelInfo::RemoveRef(void) { m_refCount--; }
 void CBaseModelInfo::AddTexDictionaryRef(void) {}
 void CBaseModelInfo::RemoveTexDictionaryRef(void) {}
+void CSimpleModelInfo::Init(void) { m_atomics[0] = m_atomics[1] = m_atomics[2] = nil; m_numAtomics = 0; m_firstDamaged = 0; }
+void CSimpleModelInfo::DeleteRwObject(void) {}
+RwObject *CSimpleModelInfo::CreateInstance(void) { return nil; }
+RwObject *CSimpleModelInfo::CreateInstance(RwMatrix *) { return nil; }
+void CSimpleModelInfo::SetAtomic(int n, RpAtomic *a) { m_atomics[n] = a; }
 void CSimpleModelInfo::SetLodDistances(float *) {}
+void CWeaponModelInfo::Init(void) { CSimpleModelInfo::Init(); m_animFileIndex = -1; }
+void CWeaponModelInfo::SetAnimFile(const char *) {}
+void CWeaponModelInfo::ConvertAnimFileIndex(void) {}
+void CWeaponModelInfo::SetAtomic(int n, RpAtomic *a) { CSimpleModelInfo::SetAtomic(n, a); }
 void CClumpModelInfo::DeleteRwObject(void) { m_clump = nil; }
 RwObject *CClumpModelInfo::CreateInstance(void) { return nil; }
 RwObject *CClumpModelInfo::CreateInstance(RwMatrix *) { return nil; }
@@ -266,6 +289,7 @@ int32 CTxdStore::AddTxdSlot(const char *name) {
 }
 int32 CTxdStore::GetParentTxdSlot(int32) { return -1; }
 bool CTxdStore::HasFreeCustomSlot(void) { return true; }
+bool CTxdStore::HasFreeSlot(void) { return true; }
 void CTxdStore::SetTxdParent(int32, int32) {}
 
 int32 CAnimManager::GetAnimationBlockIndex(const char *) { return -1; }
@@ -516,6 +540,32 @@ static void TestFileLoaderAndCustomWorldPedInstall(void) {
 	assert(std::strcmp(CModelInfo::GetModelInfo(MI_COP)->GetModelName(), "cop") == 0);
 	int lapdIdx = -1;
 	assert(CModelInfo::GetModelInfo("lapd1", &lapdIdx) != nil && lapdIdx != MI_COP);
+
+	// Verify ID collision: peds.ide 259 (HECK2) must NEVER resolve as a weapon model ID!
+	CCustomWorld::Shutdown();
+	CModelInfo::ShutDown();
+	for (int i = 0; i < 16; i++) {
+		gTestWeaponSlots[i].~CWeaponModelInfo();
+		new (&gTestWeaponSlots[i]) CWeaponModelInfo();
+	}
+	gNextTestWeaponSlot = 0;
+	gWorldIdeFiles.clear();
+	gWorldIdeFiles.push_back(std::make_pair(std::string("data/peds.ide"), std::string(
+		"peds\n259, heck2, heck2, CIVMALE, STAT_SENSIBLE_GUY, man, 0, 1, null, 7, 0\nend\n")));
+	gWorldIdeFiles.push_back(std::make_pair(std::string("data/weapons.ide"), std::string(
+		"weap\n346, colt45, colt45, colt45, 1, 50.0\n331, brassknuckle, 50.0\nend\n")));
+	CCustomWorld::LoadIde();
+	int heckSlot = -1, coltSlot = -1, brassSlot = -1;
+	assert(CModelInfo::GetModelInfo("heck2", &heckSlot) != nil &&
+	       CModelInfo::GetModelInfo(heckSlot)->GetModelType() == MITYPE_PED);
+	assert(CModelInfo::GetModelInfo("colt45", &coltSlot) != nil &&
+	       CModelInfo::GetModelInfo(coltSlot)->GetModelType() == MITYPE_WEAPON);
+	assert(CModelInfo::GetModelInfo("brassknuckle", &brassSlot) != nil &&
+	       CModelInfo::GetModelInfo(brassSlot)->GetModelType() == MITYPE_WEAPON);
+	assert(CCustomWorld::ResolveSourceModelId(259) == heckSlot);
+	assert(CCustomWorld::ResolveWeaponSourceModelId(259) == -1);
+	assert(CCustomWorld::ResolveWeaponSourceModelId(346) == coltSlot);
+	assert(CCustomWorld::ResolveWeaponSourceModelId(331) == brassSlot);
 }
 
 int main(void) {

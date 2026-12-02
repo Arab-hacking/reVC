@@ -451,7 +451,7 @@ public:
 	// second rim: the car's own wheel atomics are taken out of the clump (which
 	// stops them being drawn but keeps them alive) and put back when the rims
 	// come off. One entry per wheel node.
-	enum { NUM_WHEEL_SLOTS = 4 };
+	enum { NUM_WHEEL_SLOTS = 6 };
 	RpAtomic *m_apHiddenWheelAtomics[NUM_WHEEL_SLOTS];
 
 	// The atomic of a fitted part for the given eVehicleMod slot, or nil.

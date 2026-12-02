@@ -187,49 +187,112 @@ AssocGroupId ResolveWeaponAnimGroup(const char *name, bool isMeleeCombo)
 	return ANIM_GROUP_NONE;
 }
 
-int ResolveAndBindWeaponModel(int rawModelId, int weaponType, bool bindToModel, int existingValidId, int &missingWeaponModels)
+int FindWeaponModelByTypeName(int weaponType, bool primaryModel)
 {
-	int effectiveId = rawModelId;
+	const char *candidates[4] = { nil, nil, nil, nil };
+	if (primaryModel) {
+		switch (weaponType) {
+		case WEAPONTYPE_BRASSKNUCKLE:    candidates[0] = "brassknuckle"; candidates[1] = "knuckle"; break;
+		case WEAPONTYPE_SCREWDRIVER:     candidates[0] = "screwdriver"; break;
+		case WEAPONTYPE_GOLFCLUB:        candidates[0] = "golfclub"; break;
+		case WEAPONTYPE_NIGHTSTICK:      candidates[0] = "nitestick"; candidates[1] = "nightstick"; break;
+		case WEAPONTYPE_KNIFE:           candidates[0] = "knifecur"; candidates[1] = "knife"; break;
+		case WEAPONTYPE_BASEBALLBAT:     candidates[0] = "bat"; candidates[1] = "baseballbat"; break;
+		case WEAPONTYPE_HAMMER:          candidates[0] = "hammer"; break;
+		case WEAPONTYPE_CLEAVER:         candidates[0] = "cleaver"; break;
+		case WEAPONTYPE_MACHETE:         candidates[0] = "machete"; break;
+		case WEAPONTYPE_KATANA:          candidates[0] = "katana"; break;
+		case WEAPONTYPE_CHAINSAW:        candidates[0] = "chnsaw"; candidates[1] = "chainsaw"; break;
+		case WEAPONTYPE_GRENADE:         candidates[0] = "grenade"; break;
+		case WEAPONTYPE_DETONATOR_GRENADE: candidates[0] = "bomb"; candidates[1] = "satchel"; break;
+		case WEAPONTYPE_TEARGAS:         candidates[0] = "teargas"; break;
+		case WEAPONTYPE_MOLOTOV:         candidates[0] = "molotov"; break;
+		case WEAPONTYPE_ROCKET:          candidates[0] = "missile"; break;
+		case WEAPONTYPE_COLT45:          candidates[0] = "colt45"; candidates[1] = "pistol"; break;
+		case WEAPONTYPE_PYTHON:          candidates[0] = "python"; candidates[1] = "desert_eagle"; break;
+		case WEAPONTYPE_SHOTGUN:         candidates[0] = "chromegun"; candidates[1] = "shotgun"; break;
+		case WEAPONTYPE_SPAS12_SHOTGUN:  candidates[0] = "shotgspa"; candidates[1] = "spas12"; break;
+		case WEAPONTYPE_STUBBY_SHOTGUN:  candidates[0] = "sawnoff"; candidates[1] = "buddyshot"; break;
+		case WEAPONTYPE_M4:              candidates[0] = "m4"; break;
+		case WEAPONTYPE_TEC9:            candidates[0] = "tec9"; break;
+		case WEAPONTYPE_UZI:             candidates[0] = "uzi"; candidates[1] = "micro_uzi"; break;
+		case WEAPONTYPE_SILENCED_INGRAM: candidates[0] = "ingramsl"; candidates[1] = "silenced"; break;
+		case WEAPONTYPE_MP5:             candidates[0] = "mp5lng"; candidates[1] = "mp5"; break;
+		case WEAPONTYPE_RUGER:           candidates[0] = "ak47"; candidates[1] = "ruger"; break;
+		case WEAPONTYPE_SNIPERRIFLE:     candidates[0] = "sniper"; break;
+		case WEAPONTYPE_LASERSCOPE:      candidates[0] = "laser"; candidates[1] = "sniper"; break;
+		case WEAPONTYPE_ROCKETLAUNCHER:  candidates[0] = "rocketla"; break;
+		case WEAPONTYPE_FLAMETHROWER:    candidates[0] = "flame"; break;
+		case WEAPONTYPE_M60:             candidates[0] = "m60"; break;
+		case WEAPONTYPE_MINIGUN:         candidates[0] = "minigun"; break;
+		case WEAPONTYPE_CAMERA:          candidates[0] = "camera"; break;
+		default: break;
+		}
+	} else {
+		if (weaponType == WEAPONTYPE_MINIGUN)
+			candidates[0] = "minigun2";
+	}
+
+	for (int i = 0; i < 4 && candidates[i] != nil; i++) {
+		int foundId = -1;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(candidates[i], &foundId);
+		if (mi && foundId >= 0 && mi->GetModelType() == MITYPE_WEAPON)
+			return foundId;
+	}
+	return -1;
+}
+
+int ResolveAndBindWeaponModel(int rawModelId, int weaponType, bool bindToModel, int existingValidId, int &missingWeaponModels, bool allowSourceRemap)
+{
 	if (bindToModel && (weaponType == WEAPONTYPE_DETONATOR || weaponType == WEAPONTYPE_HELICANNON))
 		return -1;
 
+	auto isWeaponSlot = [](int id) -> CWeaponModelInfo * {
+		if (id < 0 || id >= MODELINFOSIZE)
+			return nil;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+		if (mi && mi->GetModelType() == MITYPE_WEAPON)
+			return (CWeaponModelInfo *)mi;
+		return nil;
+	};
+
+	int effectiveId = -1;
 #ifdef CUSTOM_MODELS
-	if (rawModelId >= 0) {
-		int32 mapped = CCustomModels::ResolveSourceModelId(rawModelId);
-		if (mapped >= 0)
+	if (allowSourceRemap && rawModelId >= 0) {
+		int32 mapped = CCustomModels::ResolveSourceWeaponModelId(rawModelId);
+		if (isWeaponSlot(mapped) != nil)
 			effectiveId = mapped;
 	}
+#else
+	(void)allowSourceRemap;
 #endif
+	if (effectiveId < 0 && rawModelId >= 0 && isWeaponSlot(rawModelId) != nil)
+		effectiveId = rawModelId;
+	if (effectiveId < 0 && rawModelId >= 0)
+		effectiveId = FindWeaponModelByTypeName(weaponType, bindToModel);
 
-	if (effectiveId >= 0) {
-		CBaseModelInfo *wmi = CModelInfo::GetModelInfo(effectiveId);
-		if (wmi && wmi->GetModelType() == MITYPE_WEAPON) {
-			if (bindToModel)
-				((CWeaponModelInfo*)wmi)->SetWeaponInfo((eWeaponType)weaponType);
-			return effectiveId;
-		}
-		if (bindToModel && weaponType == WEAPONTYPE_DETONATOR_GRENADE && MI_BOMB >= 0) {
-			CBaseModelInfo *bombMi = CModelInfo::GetModelInfo(MI_BOMB);
-			if (bombMi && bombMi->GetModelType() == MITYPE_WEAPON) {
-				((CWeaponModelInfo*)bombMi)->SetWeaponInfo((eWeaponType)weaponType);
-				return MI_BOMB;
-			}
-		}
-		if (existingValidId >= 0) {
-			CBaseModelInfo *prevWmi = CModelInfo::GetModelInfo(existingValidId);
-			if (prevWmi && prevWmi->GetModelType() == MITYPE_WEAPON)
-				return existingValidId;
-		}
+	if (CWeaponModelInfo *wmi = isWeaponSlot(effectiveId)) {
 		if (bindToModel)
-			missingWeaponModels++;
-	} else if (bindToModel && weaponType == WEAPONTYPE_DETONATOR_GRENADE && MI_BOMB >= 0) {
-		CBaseModelInfo *bombMi = CModelInfo::GetModelInfo(MI_BOMB);
-		if (bombMi && bombMi->GetModelType() == MITYPE_WEAPON) {
-			((CWeaponModelInfo*)bombMi)->SetWeaponInfo((eWeaponType)weaponType);
+			wmi->SetWeaponInfo((eWeaponType)weaponType);
+		return effectiveId;
+	}
+
+	if (bindToModel && weaponType == WEAPONTYPE_DETONATOR_GRENADE && MI_BOMB >= 0) {
+		if (CWeaponModelInfo *bombMi = isWeaponSlot(MI_BOMB)) {
+			bombMi->SetWeaponInfo((eWeaponType)weaponType);
 			return MI_BOMB;
 		}
 	}
-	return effectiveId;
+
+	if (isWeaponSlot(existingValidId) != nil)
+		return existingValidId;
+
+	if (bindToModel && rawModelId >= 0)
+		missingWeaponModels++;
+
+	// Never store a non-weapon model slot (such as a ped sharing the same raw ID)
+	// or an unregistered model index in m_nModelId / m_nModel2Id.
+	return -1;
 }
 
 void ApplyDefaultMeleeFallbacks(int weaponType, CWeaponInfo &wi)
@@ -604,8 +667,8 @@ CWeaponInfo::ParseWeaponData(const char *data, size_t size)
 				? (uint16)(wi.m_AnimToPlay - ANIM_GROUP_PYTHON)
 				: 0;
 
-			wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels);
-			wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels);
+			wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels, true);
+			wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels, true);
 			continue;
 		}
 
@@ -646,8 +709,8 @@ CWeaponInfo::ParseWeaponData(const char *data, size_t size)
 			wi.m_nAimOffsetIndex = 0;
 			ApplyDefaultMeleeFallbacks(weaponType, wi);
 
-			wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels);
-			wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels);
+			wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels, true);
+			wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels, true);
 			continue;
 		}
 
@@ -726,8 +789,8 @@ CWeaponInfo::ParseWeaponData(const char *data, size_t size)
 		if (animLoopEnd < 98.0f && weaponType != WEAPONTYPE_FLAMETHROWER && !CWeapon::IsShotgun(weaponType))
 			wi.m_nFiringRate = (uint32)((wi.m_fAnimLoopEnd - wi.m_fAnimLoopStart) * 900.0f);
 
-		wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels);
-		wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels);
+		wi.m_nModelId = ResolveAndBindWeaponModel(modelId, weaponType, true, wi.m_nModelId, missingWeaponModels, false);
+		wi.m_nModel2Id = ResolveAndBindWeaponModel(modelId2, weaponType, false, wi.m_nModel2Id, missingWeaponModels, false);
 
 		AssocGroupId grp = ResolveWeaponAnimGroup(animToPlay, false);
 		if (grp != ANIM_GROUP_NONE)

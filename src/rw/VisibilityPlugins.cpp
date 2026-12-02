@@ -840,6 +840,7 @@ void*
 CVisibilityPlugins::AtomicConstructor(void *object, int32, int32)
 {
 	ATOMICEXT(object)->modelInfo = nil;
+	ATOMICEXT(object)->upgradeTag = 0;
 	return object;
 }
 
@@ -892,6 +893,18 @@ int
 CVisibilityPlugins::GetAtomicId(RpAtomic *atomic)
 {
 	return ATOMICEXT(atomic)->flags;
+}
+
+void
+CVisibilityPlugins::SetAtomicUpgradeTag(RpAtomic *atomic, uint32 tag)
+{
+	ATOMICEXT(atomic)->upgradeTag = tag;
+}
+
+uint32
+CVisibilityPlugins::GetAtomicUpgradeTag(RpAtomic *atomic)
+{
+	return ATOMICEXT(atomic)->upgradeTag;
 }
 
 void

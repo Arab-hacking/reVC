@@ -49,6 +49,7 @@ namespace {
 // handed directly to CModelInfo or CStreaming.
 const int FIRST_BR_SLOT = 4900;
 std::map<int, int> modelSlots;
+std::map<int, int> weaponSlots;
 std::map<std::string, int> nameSlots;
 std::vector<bool> brSlots; // allocated after the game's heap is initialized
 struct AutoLodChain {
@@ -651,9 +652,12 @@ void CCustomWorld::LoadIde(void)
     if(ideLoaded) return;
     ideLoaded = true;
     modelSlots.clear();
+    weaponSlots.clear();
     nameSlots.clear();
     CCustomModels::SetSourceModelResolver(&CCustomWorld::ResolveSourceModelId);
+    CCustomModels::SetWeaponSourceModelResolver(&CCustomWorld::ResolveWeaponSourceModelId);
     if(!CCustomModels::HasWorldFiles()) return;
+    std::vector<std::pair<int, std::string> > weaponSources;
     brSlots.assign(MODELINFOSIZE, false);
     IdeContext ctx;
     CCustomModels::ForEachWorldFile(true, ReadIde, &ctx);
@@ -712,6 +716,8 @@ void CCustomWorld::LoadIde(void)
                 nameSlots[key] = old->second;
                 continue;
             }
+            if(type == MITYPE_WEAPON)
+                weaponSources.emplace_back(m.id, key);
             nameSlots[key] = old->second;
             reusedNative++;
             continue; // keep known-safe native collision, scripts, ped/vehicle data
@@ -719,7 +725,9 @@ void CCustomWorld::LoadIde(void)
         // The manifest has more names than the archive has actual assets.
         // An orphan definition would exhaust model/TXD slots without ever
         // appearing. Native models above can still reuse their stock DFFs.
-        if(!CCustomModels::HasModelFile(m.name.c_str())) {
+        bool hasCustomDff = CCustomModels::HasModelFile(m.name.c_str());
+        bool hasNativeWeaponDff = (type == MITYPE_WEAPON && CCustomModels::HasNativeImgDff(m.name.c_str()));
+        if(!hasCustomDff && !hasNativeWeaponDff) {
             noAsset++;
             if(type == MITYPE_PED) {
                 pedsNoAsset++;
@@ -731,7 +739,18 @@ void CCustomWorld::LoadIde(void)
         // A same-name TXD in any user IMG takes precedence over the IDE TXD,
         // even if the DFF lives in another mounted IMG.
         bool hasPair = CCustomModels::PairedImageTxd(m.name.c_str()) >= 0;
-        const char *txdName = hasPair ? m.name.c_str() : m.txd.c_str();
+        std::string chosenTxd = hasPair ? m.name : m.txd;
+        if(!hasPair && hasNativeWeaponDff) {
+            if(CTxdStore::FindTxdSlot(chosenTxd.c_str()) == -1 &&
+               !CCustomModels::HasImageTxd(chosenTxd.c_str()) &&
+               !CCustomModels::HasNativeImgTxd(chosenTxd.c_str())) {
+                if(CCustomModels::HasNativeImgTxd(m.name.c_str()))
+                    chosenTxd = m.name;
+                else if(CTxdStore::FindTxdSlot("generic") >= 0)
+                    chosenTxd = "generic";
+            }
+        }
+        const char *txdName = chosenTxd.c_str();
         // The engine does not look a few models up by name: MI_PLAYER is the
         // literal 0 and MI_COP..MI_MALE01 follow it, so a ped named "player"
         // must occupy slot 0. Those slots used to be filled by the DEFAULT.IDE
@@ -749,8 +768,10 @@ void CCustomWorld::LoadIde(void)
         // pointer ended up (including past the last slot, after taking it)
         // must not reject this row - a pinned model whose own slot is free
         // still has to install when every ordinary slot is gone.
-        if(!CanAddModel(type) ||
-           (CTxdStore::FindTxdSlot(txdName) == -1 && !CTxdStore::HasFreeCustomSlot())) {
+        bool needTxdAlloc = (CTxdStore::FindTxdSlot(txdName) == -1);
+        bool nativeImgTxd = hasNativeWeaponDff && CCustomModels::HasNativeImgTxd(txdName);
+        bool txdSlotOk = !needTxdAlloc || (nativeImgTxd ? CTxdStore::HasFreeSlot() : CTxdStore::HasFreeCustomSlot());
+        if(!CanAddModel(type) || !txdSlotOk) {
             full++;
             continue;
         }
@@ -880,6 +901,8 @@ void CCustomWorld::LoadIde(void)
         MatchModelString(key.c_str(), slot);
         existing.emplace(key, slot);
         nameSlots[key] = slot;
+        if(type == MITYPE_WEAPON)
+            weaponSources.emplace_back(m.id, key);
         brSlots[slot] = true;
         installed++;
     }
@@ -887,6 +910,14 @@ void CCustomWorld::LoadIde(void)
         it != ctx.lastNameForId.end(); ++it) {
         std::map<std::string, int>::const_iterator slot = nameSlots.find(it->second);
         if(slot != nameSlots.end()) modelSlots[it->first] = slot->second;
+    }
+    for(size_t i = 0; i < weaponSources.size(); i++) {
+        std::map<std::string, int>::const_iterator slot = nameSlots.find(weaponSources[i].second);
+        if(slot != nameSlots.end()) {
+            CBaseModelInfo *wmi = CModelInfo::GetModelInfo(slot->second);
+            if(wmi && wmi->GetModelType() == MITYPE_WEAPON)
+                weaponSlots[weaponSources[i].first] = slot->second;
+        }
     }
     // VC tobj pairs refer to their day/night sibling; source numeric IDs
     // have changed, so resolve the companion using our remapped name table.
@@ -1278,11 +1309,30 @@ int CCustomWorld::ResolveSourceModelId(int sourceId)
     return it != modelSlots.end() ? it->second : -1;
 }
 
+int CCustomWorld::ResolveWeaponSourceModelId(int sourceId)
+{
+    std::map<int, int>::const_iterator it = weaponSlots.find(sourceId);
+    if(it != weaponSlots.end()) {
+        CBaseModelInfo *mi = CModelInfo::GetModelInfo(it->second);
+        if(mi && mi->GetModelType() == MITYPE_WEAPON)
+            return it->second;
+    }
+    std::map<int, int>::const_iterator fallback = modelSlots.find(sourceId);
+    if(fallback != modelSlots.end()) {
+        CBaseModelInfo *mi = CModelInfo::GetModelInfo(fallback->second);
+        if(mi && mi->GetModelType() == MITYPE_WEAPON)
+            return fallback->second;
+    }
+    return -1;
+}
+
 void CCustomWorld::Shutdown(void)
 {
     CCustomModels::SetSourceModelResolver(nil);
+    CCustomModels::SetWeaponSourceModelResolver(nil);
     CPedModelInfo::SetFeetOffset(1.04f);
     modelSlots.clear();
+    weaponSlots.clear();
     nameSlots.clear();
     lodChainByNearSlot.clear();
     lodTargetSlots.clear();

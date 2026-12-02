@@ -2629,6 +2629,10 @@ CVehicleModelInfo::AddWheelUpgrade(int32 wheelSetNumber, int32 modelId)
 		return;
 	}
 	int32 count = ms_numWheelUpgrades[wheelSetNumber];
+	for(int32 i = 0; i < count; i++){
+		if(ms_upgradeWheels[wheelSetNumber][i] == (int16)modelId)
+			return;
+	}
 	if(count >= NUM_WHEEL_UPGRADES){
 		REVC_LOG_WARNING("carmods.dat: wheel set %d already has %d models, %d dropped",
 			wheelSetNumber, (int)NUM_WHEEL_UPGRADES, modelId);
@@ -2852,15 +2856,10 @@ ParseVehicleUpgrades(char *data)
 			}
 			CVehicleModelInfo *mi = (CVehicleModelInfo*)base;
 
-			// The first fifteen slots are the buyable ones, in file order.
-			int32 slot = 0;
+			// Fill remaining free slots without overwriting upgrades already
+			// registered by an earlier carmods table (e.g. carmods-legacy.dat).
 			char *partName;
 			while((partName = strtok_r(nil, " \t", &context)) != nil){
-				if(slot >= NUM_VEHICLE_UPGRADE_SLOTS){
-					REVC_LOG_WARNING("carmods.dat mods: %s lists more than %d parts",
-						base->GetModelName(), (int)NUM_VEHICLE_UPGRADE_SLOTS);
-					break;
-				}
 				int partId = -1;
 				CBaseModelInfo *part = CModelInfo::GetModelInfo(partName, &partId);
 				if(part == nil){
@@ -2869,7 +2868,24 @@ ParseVehicleUpgrades(char *data)
 					continue;
 				}
 				part->SetupVehicleUpgradeFlags(partName);
-				mi->m_anUpgrades[slot++] = (int16)partId;
+				bool dup = false;
+				int32 freeSlot = -1;
+				for(int32 k = 0; k < NUM_VEHICLE_UPGRADE_SLOTS; k++){
+					if(mi->m_anUpgrades[k] == (int16)partId){
+						dup = true;
+						break;
+					}
+					if(freeSlot < 0 && mi->m_anUpgrades[k] == -1)
+						freeSlot = k;
+				}
+				if(dup)
+					continue;
+				if(freeSlot < 0){
+					REVC_LOG_WARNING("carmods.dat mods: %s lists more than %d parts",
+						base->GetModelName(), (int)NUM_VEHICLE_UPGRADE_SLOTS);
+					break;
+				}
+				mi->m_anUpgrades[freeSlot] = (int16)partId;
 			}
 
 			// Every car accepts hydraulics and an upgraded stereo. SA resolves
@@ -2926,6 +2942,7 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 		ms_numWheelUpgrades[i] = 0;
 	ms_linkedUpgrades.m_nLinksCount = 0;
 
+	bool loadedAny = false;
 #ifdef CUSTOM_MODELS
 	// The archive also carries this SA-format table as
 	// data/carmods-legacy.dat; its part names are the veh_mods IDE
@@ -2936,7 +2953,7 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 	if(CCustomModels::ReadCommonDataFile("data/carmods-legacy.dat", archived) && !archived.empty()){
 		archived.push_back('\0');
 		ParseVehicleUpgrades((char*)archived.data());
-		return;
+		loadedAny = true;
 	}
 #endif
 
@@ -2944,7 +2961,8 @@ CVehicleModelInfo::LoadVehicleUpgrades(void)
 	int fd = CFileMgr::OpenFile("CARMODS.DAT", "r");
 	CFileMgr::ChangeDir("\\");
 	if(fd <= 0){
-		REVC_LOG_WARNING("LoadVehicleUpgrades: DATA\\CARMODS.DAT not found, no tuning available");
+		if(!loadedAny)
+			REVC_LOG_WARNING("LoadVehicleUpgrades: DATA\\CARMODS.DAT not found, no tuning available");
 		return;
 	}
 	std::vector<uint8> bytes;

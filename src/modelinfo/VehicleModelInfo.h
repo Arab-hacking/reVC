@@ -193,7 +193,7 @@ enum {
 	NUM_MODEL_REMAPS   = 4,  // a model wears at most four paintjobs
 	NUM_CURRENT_COLORS = 4,  // SA renders cars with four colour slots
 	NUM_LIGHTS         = 4,  // SA ms_lightsOn: LF, RF, LR, RR
-	NUM_WHEELS         = 4,  // SA numbers wheel sets, not individual wheels
+	NUM_WHEELS         = 12, // SA/BR wheel sets 0..9 + headroom (one set per rim group)
 	NUM_WHEEL_UPGRADES = 32  // wheel models per set (one per rim design)
 };
 

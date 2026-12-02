@@ -4536,6 +4536,13 @@ CPed::AddWeaponModel(int id)
 			m_wepModelID = -1;
 			return;
 		}
+		if (weaponModel->GetModelType() != MITYPE_WEAPON &&
+		    !(id == MI_MOBILE && weaponModel->IsSimple())){
+			REVC_LOG_WARNING("ped: model %d (%s, type %d) is not a weapon atomic; refusing to attach to hand",
+				id, weaponModel->GetModelName(), (int)weaponModel->GetModelType());
+			m_wepModelID = -1;
+			return;
+		}
 
 		// CreateInstance answers nil when the model has no atomics loaded yet.
 		// A weapon chosen while its DFF is still streaming was dropped here and
@@ -4543,8 +4550,8 @@ CPed::AddWeaponModel(int id)
 		// model finished loading a moment later - only weapons already resident
 		// (the ones the game had warmed up) ever appeared. Ask for the model and
 		// remember it, so the attachment happens once it is there.
-		m_pWeaponModel = (RpAtomic*)weaponModel->CreateInstance();
-		if (m_pWeaponModel == nil){
+		RwObject *created = weaponModel->CreateInstance();
+		if (created == nil){
 			if (!CStreaming::HasModelLoaded(id)){
 				CStreaming::RequestModel(id, STREAMFLAGS_DEPENDENCY);
 				m_wepModelID = id; // retried by RequestDelayedWeapon
@@ -4554,13 +4561,38 @@ CPed::AddWeaponModel(int id)
 			m_wepModelID = -1;
 			return;
 		}
+		if (RwObjectGetType(created) != rpATOMIC){
+			REVC_LOG_WARNING("ped: weapon model %d (%s) instantiated non-atomic RW type %d; discarding",
+				id, weaponModel->GetModelName(), (int)RwObjectGetType(created));
+			if (RwObjectGetType(created) == rpCLUMP)
+				RpClumpDestroy((RpClump*)created);
+			m_wepModelID = -1;
+			return;
+		}
+		m_pWeaponModel = (RpAtomic*)created;
+		if (RpAtomicGetRenderCallBack(m_pWeaponModel) == nil)
+			RpAtomicSetRenderCallBack(m_pWeaponModel, AtomicDefaultRenderCallBack);
 		weaponModel->AddRef();
 		m_wepModelID = id;
 
-		if (IsPlayer() && id == MI_MINIGUN){
-			CBaseModelInfo *minigunTop = CModelInfo::GetModelInfo(MI_MINIGUN2);
-			if (minigunTop)
-				((CPlayerPed*)this)->m_pMinigunTopAtomic = (RpAtomic*)minigunTop->CreateInstance();
+		if (IsPlayer()){
+			CWeaponInfo *mgInfo = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MINIGUN);
+			bool isMinigun = (id == MI_MINIGUN) || (mgInfo && mgInfo->m_nModelId == id);
+			int32 topId = (mgInfo && mgInfo->m_nModel2Id >= 0) ? mgInfo->m_nModel2Id : MI_MINIGUN2;
+			if (isMinigun && topId >= 0 && topId < MODELINFOSIZE){
+				CBaseModelInfo *minigunTop = CModelInfo::GetModelInfo(topId);
+				if (minigunTop && (minigunTop->GetModelType() == MITYPE_WEAPON || minigunTop->IsSimple())){
+					RwObject *topObj = minigunTop->CreateInstance();
+					if (topObj && RwObjectGetType(topObj) == rpATOMIC){
+						RpAtomic *topAtm = (RpAtomic*)topObj;
+						if (RpAtomicGetRenderCallBack(topAtm) == nil)
+							RpAtomicSetRenderCallBack(topAtm, AtomicDefaultRenderCallBack);
+						((CPlayerPed*)this)->m_pMinigunTopAtomic = topAtm;
+					} else if (topObj && RwObjectGetType(topObj) == rpCLUMP) {
+						RpClumpDestroy((RpClump*)topObj);
+					}
+				}
+			}
 		}
 	}
 }
@@ -4581,22 +4613,34 @@ CPed::RemoveWeaponModel(int modelId)
 {
 	// modelId is not used!! This function just removes the current weapon.
 	if(m_pWeaponModel){
-		if (modelId == -1
+		if (RwObjectGetType((RwObject*)m_pWeaponModel) != rpATOMIC){
+			if (RwObjectGetType((RwObject*)m_pWeaponModel) == rpCLUMP)
+				RpClumpDestroy((RpClump*)m_pWeaponModel);
+			m_pWeaponModel = nil;
+		}else if (modelId == -1
 			|| CVisibilityPlugins::GetAtomicModelInfo(m_pWeaponModel) == CModelInfo::GetModelInfo(modelId)) {
-			CVisibilityPlugins::GetAtomicModelInfo(m_pWeaponModel)->RemoveRef();
+			if (CBaseModelInfo *mi = CVisibilityPlugins::GetAtomicModelInfo(m_pWeaponModel))
+				mi->RemoveRef();
 			RwFrame* frm = RpAtomicGetFrame(m_pWeaponModel);
 			RpAtomicDestroy(m_pWeaponModel);
-			RwFrameDestroy(frm);
+			if (frm)
+				RwFrameDestroy(frm);
 			m_pWeaponModel = nil;
 		}
 	}
 
-	if (IsPlayer() && (modelId == -1 || modelId == MI_MINIGUN)) {
+	CWeaponInfo *mgInfo = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_MINIGUN);
+	if (IsPlayer() && (modelId == -1 || modelId == MI_MINIGUN || (mgInfo && mgInfo->m_nModelId == modelId))) {
 		RpAtomic* &atm = ((CPlayerPed*)this)->m_pMinigunTopAtomic;
 		if (atm) {
-			RwFrame *frm = RpAtomicGetFrame(atm);
-			RpAtomicDestroy(atm);
-			RwFrameDestroy(frm);
+			if (RwObjectGetType((RwObject*)atm) == rpATOMIC){
+				RwFrame *frm = RpAtomicGetFrame(atm);
+				RpAtomicDestroy(atm);
+				if (frm)
+					RwFrameDestroy(frm);
+			} else if (RwObjectGetType((RwObject*)atm) == rpCLUMP) {
+				RpClumpDestroy((RpClump*)atm);
+			}
 			atm = nil;
 		}
 	}
@@ -5103,7 +5147,7 @@ CPed::Render(void)
 
 	CEntity::Render();
 
-	if(m_pWeaponModel){
+	if(m_pWeaponModel && RwObjectGetType((RwObject*)m_pWeaponModel) == rpATOMIC){
 		// The weapon hangs off the right hand bone; a skeleton without it, or a
 		// clump that is not skinned, leaves no matrix to hang it from.
 		if(m_pFrames[PED_NODE_RIGHT_HAND] == nil)
@@ -5118,29 +5162,35 @@ CPed::Render(void)
 		RwFrame *frame = RpAtomicGetFrame(m_pWeaponModel);
 		if(frame == nil)
 			return;
+		if(RpAtomicGetRenderCallBack(m_pWeaponModel) == nil)
+			return;
 		*RwFrameGetMatrix(frame) = *mat;
 		RwFrameUpdateObjects(frame);
 		RpAtomicRender(m_pWeaponModel);
 		if (IsPlayer()) {
 			CPlayerPed *player = (CPlayerPed*)this;
-			if (player->m_pMinigunTopAtomic) {
+			if (player->m_pMinigunTopAtomic &&
+			    RwObjectGetType((RwObject*)player->m_pMinigunTopAtomic) == rpATOMIC &&
+			    RpAtomicGetRenderCallBack(player->m_pMinigunTopAtomic) != nil) {
 				frame = RpAtomicGetFrame(player->m_pMinigunTopAtomic);
-				*RwFrameGetMatrix(frame) = *mat;
+				if (frame) {
+					*RwFrameGetMatrix(frame) = *mat;
 
-				player->GunSpinAngle() = player->GunSpinSpeed() * CTimer::GetTimeStep() + player->GunSpinAngle();
-				if (player->GunSpinAngle() > TWOPI)
-					player->GunSpinAngle() -= TWOPI;
+					player->GunSpinAngle() = player->GunSpinSpeed() * CTimer::GetTimeStep() + player->GunSpinAngle();
+					if (player->GunSpinAngle() > TWOPI)
+						player->GunSpinAngle() -= TWOPI;
 
-				CMatrix mgTopMat, localAdjMat;
-				mgTopMat.Attach(RwFrameGetMatrix(frame));
-				localAdjMat.SetRotateX(player->GunSpinAngle());
-				localAdjMat.Rotate(DEGTORAD(-4.477f)* vecTestTemp.x, DEGTORAD(29.731f) * vecTestTemp.y, DEGTORAD(1.064f) * vecTestTemp.z);
-				localAdjMat.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
-				mgTopMat = mgTopMat * localAdjMat;
-				mgTopMat.UpdateRW();
+					CMatrix mgTopMat, localAdjMat;
+					mgTopMat.Attach(RwFrameGetMatrix(frame));
+					localAdjMat.SetRotateX(player->GunSpinAngle());
+					localAdjMat.Rotate(DEGTORAD(-4.477f)* vecTestTemp.x, DEGTORAD(29.731f) * vecTestTemp.y, DEGTORAD(1.064f) * vecTestTemp.z);
+					localAdjMat.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
+					mgTopMat = mgTopMat * localAdjMat;
+					mgTopMat.UpdateRW();
 
-				RwFrameUpdateObjects(frame);
-				RpAtomicRender(player->m_pMinigunTopAtomic);
+					RwFrameUpdateObjects(frame);
+					RpAtomicRender(player->m_pMinigunTopAtomic);
+				}
 			}
 		}
 	}
@@ -7506,9 +7556,18 @@ CPed::AnswerMobile(void)
 		if (phoneInAssoc) {
 			if (phoneInAssoc->m_CurrentTime >= 0.85f && !m_pWeaponModel) {
 				CBaseModelInfo *phoneModel = CModelInfo::GetModelInfo(MI_MOBILE);
-				m_pWeaponModel = (RpAtomic*)phoneModel->CreateInstance();
-				phoneModel->AddRef();
-				m_wepModelID = MI_MOBILE;
+				if (phoneModel && phoneModel->IsSimple()) {
+					RwObject *phoneObj = phoneModel->CreateInstance();
+					if (phoneObj && RwObjectGetType(phoneObj) == rpATOMIC) {
+						m_pWeaponModel = (RpAtomic*)phoneObj;
+						if (RpAtomicGetRenderCallBack(m_pWeaponModel) == nil)
+							RpAtomicSetRenderCallBack(m_pWeaponModel, AtomicDefaultRenderCallBack);
+						phoneModel->AddRef();
+						m_wepModelID = MI_MOBILE;
+					} else if (phoneObj && RwObjectGetType(phoneObj) == rpCLUMP) {
+						RpClumpDestroy((RpClump*)phoneObj);
+					}
+				}
 
 				// They copied AddWeaponModel and forgot that here
 				// bool unused = IsPlayer();

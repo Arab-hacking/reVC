@@ -166,134 +166,136 @@ void PickUpChicksCheat()
 	}
 }
 
-void WeaponCheat1()
+struct CheatWeaponSpec {
+	eWeaponType weapon;
+	uint32 ammo;
+	int32 fallbackModel1;
+	int32 fallbackModel2;
+};
+
+static bool
+IsValidWeaponSlot(int32 id)
+{
+	if (id < 0 || id >= MODELINFOSIZE)
+		return false;
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+	return mi != nil && mi->GetModelType() == MITYPE_WEAPON;
+}
+
+static void
+ApplyWeaponCheatSet(const CheatWeaponSpec *specs, size_t count)
 {
 	CHud::SetHelpMessage(TheText.Get("CHEAT2"), true);
 
-	CStreaming::RequestModel(MI_BRASS_KNUCKLES, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_BASEBALL_BAT, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_MOLOTOV, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_COLT45, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_TEC9, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_RUGER, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_SNIPERRIFLE, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_FLAMETHROWER, STREAMFLAGS_DONT_REMOVE);
+	int32 requestedIds[32];
+	uint8 prevFlags[32];
+	size_t requestedCount = 0;
+
+	auto queueWeaponModel = [&](int32 id) {
+		if (!IsValidWeaponSlot(id))
+			return;
+		for (size_t k = 0; k < requestedCount; k++) {
+			if (requestedIds[k] == id)
+				return;
+		}
+		if (requestedCount < ARRAY_SIZE(requestedIds)) {
+			prevFlags[requestedCount] = CStreaming::ms_aInfoForModel[id].m_flags;
+			requestedIds[requestedCount++] = id;
+			CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);
+		}
+	};
+
+	for (size_t i = 0; i < count; i++) {
+		CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(specs[i].weapon);
+		bool queuedPrimary = false;
+		bool queuedSecondary = false;
+		if (wi) {
+			if (IsValidWeaponSlot(wi->m_nModelId)) {
+				queueWeaponModel(wi->m_nModelId);
+				queuedPrimary = true;
+			}
+			if (IsValidWeaponSlot(wi->m_nModel2Id)) {
+				queueWeaponModel(wi->m_nModel2Id);
+				queuedSecondary = true;
+			}
+		}
+		if (!queuedPrimary && specs[i].fallbackModel1 >= 0)
+			queueWeaponModel(specs[i].fallbackModel1);
+		if (!queuedSecondary && specs[i].fallbackModel2 >= 0)
+			queueWeaponModel(specs[i].fallbackModel2);
+		if (specs[i].weapon == WEAPONTYPE_DETONATOR_GRENADE && IsValidWeaponSlot(MI_BOMB))
+			queueWeaponModel(MI_BOMB);
+	}
+
 	CStreaming::LoadAllRequestedModels(false);
 
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_BRASSKNUCKLE, 1);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_BASEBALLBAT, 1);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_MOLOTOV, 10);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_COLT45, 100);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_SHOTGUN, 50);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_TEC9, 150);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_RUGER, 120);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_SNIPERRIFLE, 25);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_FLAMETHROWER, 200);
+	for (size_t i = 0; i < count; i++)
+		FindPlayerPed()->GiveWeapon(specs[i].weapon, specs[i].ammo);
 
-	CStreaming::SetModelIsDeletable(MI_BRASS_KNUCKLES);
-	CStreaming::SetModelIsDeletable(MI_BASEBALL_BAT);
-	CStreaming::SetModelIsDeletable(MI_MOLOTOV);
-	CStreaming::SetModelIsDeletable(MI_COLT45);
-	CStreaming::SetModelIsDeletable(MI_SHOTGUN);
-	CStreaming::SetModelIsDeletable(MI_TEC9);
-	CStreaming::SetModelIsDeletable(MI_RUGER);
-	CStreaming::SetModelIsDeletable(MI_SNIPERRIFLE);
-	CStreaming::SetModelIsDeletable(MI_FLAMETHROWER);
+	for (size_t i = 0; i < requestedCount; i++) {
+		if (!(prevFlags[i] & STREAMFLAGS_DONT_REMOVE))
+			CStreaming::SetModelIsDeletable(requestedIds[i]);
+	}
+
 #ifdef MOBILE_IMPROVEMENTS
 	if (FindPlayerVehicle()) {
 		FindPlayerPed()->RemoveWeaponWhenEnteringVehicle();
 	}
 #endif
+}
+
+void WeaponCheat1()
+{
+	static const CheatWeaponSpec specs[] = {
+		{ WEAPONTYPE_BRASSKNUCKLE, 1,   MI_BRASS_KNUCKLES, -1 },
+		{ WEAPONTYPE_BASEBALLBAT,  1,   MI_BASEBALL_BAT,   -1 },
+		{ WEAPONTYPE_MOLOTOV,      10,  MI_MOLOTOV,        -1 },
+		{ WEAPONTYPE_COLT45,       100, MI_COLT45,         -1 },
+		{ WEAPONTYPE_SHOTGUN,      50,  MI_SHOTGUN,        -1 },
+		{ WEAPONTYPE_TEC9,         150, MI_TEC9,           -1 },
+		{ WEAPONTYPE_RUGER,        120, MI_RUGER,          -1 },
+		{ WEAPONTYPE_SNIPERRIFLE,  25,  MI_SNIPERRIFLE,    -1 },
+		{ WEAPONTYPE_FLAMETHROWER, 200, MI_FLAMETHROWER,   -1 },
+	};
+	ApplyWeaponCheatSet(specs, ARRAY_SIZE(specs));
 }
 
 void WeaponCheat2()
 {
-	CHud::SetHelpMessage(TheText.Get("CHEAT2"), true);
-
-	CStreaming::RequestModel(MI_KATANA, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_GRENADE, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_BOMB, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_PYTHON, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_STUBBY_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_SILENCEDINGRAM, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_M4, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_LASERSCOPE, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_ROCKETLAUNCHER, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::LoadAllRequestedModels(false);
-
+	static const CheatWeaponSpec specs[] = {
 #ifdef FIX_BUGS
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_KATANA, 1);
+		{ WEAPONTYPE_KATANA,            1,   MI_KATANA,          -1 },
 #else
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_KATANA, 0);
+		{ WEAPONTYPE_KATANA,            0,   MI_KATANA,          -1 },
 #endif
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_DETONATOR_GRENADE, 10);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_PYTHON, 40);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_STUBBY_SHOTGUN, 25);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_SILENCED_INGRAM, 100);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_M4, 150);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_LASERSCOPE, 21);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_ROCKETLAUNCHER, 5);
-
-	CStreaming::SetModelIsDeletable(MI_KATANA);
-	CStreaming::SetModelIsDeletable(MI_GRENADE);
-	CStreaming::SetModelIsDeletable(MI_BOMB);
-	CStreaming::SetModelIsDeletable(MI_PYTHON);
-	CStreaming::SetModelIsDeletable(MI_STUBBY_SHOTGUN);
-	CStreaming::SetModelIsDeletable(MI_SILENCEDINGRAM);
-	CStreaming::SetModelIsDeletable(MI_M4);
-	CStreaming::SetModelIsDeletable(MI_LASERSCOPE);
-	CStreaming::SetModelIsDeletable(MI_ROCKETLAUNCHER);
-#ifdef MOBILE_IMPROVEMENTS
-	if (FindPlayerVehicle()) {
-		FindPlayerPed()->RemoveWeaponWhenEnteringVehicle();
-	}
-#endif
+		{ WEAPONTYPE_DETONATOR_GRENADE, 10,  MI_GRENADE,         MI_BOMB },
+		{ WEAPONTYPE_PYTHON,            40,  MI_PYTHON,          -1 },
+		{ WEAPONTYPE_STUBBY_SHOTGUN,    25,  MI_STUBBY_SHOTGUN,  -1 },
+		{ WEAPONTYPE_SILENCED_INGRAM,   100, MI_SILENCEDINGRAM,  -1 },
+		{ WEAPONTYPE_M4,                150, MI_M4,              -1 },
+		{ WEAPONTYPE_LASERSCOPE,        21,  MI_LASERSCOPE,      -1 },
+		{ WEAPONTYPE_ROCKETLAUNCHER,    5,   MI_ROCKETLAUNCHER,  -1 },
+	};
+	ApplyWeaponCheatSet(specs, ARRAY_SIZE(specs));
 }
 
 void WeaponCheat3()
 {
-	CHud::SetHelpMessage(TheText.Get("CHEAT2"), true);
-
-	CStreaming::RequestModel(MI_CHAINSAW, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_GRENADE, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_PYTHON, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_SPAS12_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_MP5, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_M4, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_LASERSCOPE, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_MINIGUN, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_MINIGUN2, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::LoadAllRequestedModels(false);
-
+	static const CheatWeaponSpec specs[] = {
 #ifdef FIX_BUGS
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_CHAINSAW, 1);
+		{ WEAPONTYPE_CHAINSAW,       1,   MI_CHAINSAW,       -1 },
 #else
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_CHAINSAW, 0);
+		{ WEAPONTYPE_CHAINSAW,       0,   MI_CHAINSAW,       -1 },
 #endif
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_GRENADE, 10);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_PYTHON, 40);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_SPAS12_SHOTGUN, 30);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_MP5, 100);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_M4, 150);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_LASERSCOPE, 21);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_MINIGUN, 500);
-
-	CStreaming::SetModelIsDeletable(MI_CHAINSAW);
-	CStreaming::SetModelIsDeletable(MI_GRENADE);
-	CStreaming::SetModelIsDeletable(MI_PYTHON);
-	CStreaming::SetModelIsDeletable(MI_SPAS12_SHOTGUN);
-	CStreaming::SetModelIsDeletable(MI_MP5);
-	CStreaming::SetModelIsDeletable(MI_M4);
-	CStreaming::SetModelIsDeletable(MI_LASERSCOPE);
-	CStreaming::SetModelIsDeletable(MI_MINIGUN);
-	CStreaming::SetModelIsDeletable(MI_MINIGUN2);
-
-#ifdef MOBILE_IMPROVEMENTS
-	if (FindPlayerVehicle()) {
-		FindPlayerPed()->RemoveWeaponWhenEnteringVehicle();
-	}
-#endif
+		{ WEAPONTYPE_GRENADE,        10,  MI_GRENADE,        -1 },
+		{ WEAPONTYPE_PYTHON,         40,  MI_PYTHON,         -1 },
+		{ WEAPONTYPE_SPAS12_SHOTGUN, 30,  MI_SPAS12_SHOTGUN, -1 },
+		{ WEAPONTYPE_MP5,            100, MI_MP5,            -1 },
+		{ WEAPONTYPE_M4,             150, MI_M4,             -1 },
+		{ WEAPONTYPE_LASERSCOPE,     21,  MI_LASERSCOPE,     -1 },
+		{ WEAPONTYPE_MINIGUN,        500, MI_MINIGUN,        MI_MINIGUN2 },
+	};
+	ApplyWeaponCheatSet(specs, ARRAY_SIZE(specs));
 }
 
 void HealthCheat()

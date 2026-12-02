@@ -30,6 +30,7 @@
 #include "CdStream.h"
 #include "Streaming.h"
 #include "VehicleRecording.h"
+#include "WeaponInfo.h"
 #ifdef CUSTOM_MODELS
 #include "CustomModels.h"
 #include "CustomWorld.h"
@@ -2232,11 +2233,44 @@ CStreaming::LoadInitialPeds(void)
 	RequestModel(MI_TAXI_D, STREAMFLAGS_DONT_REMOVE);
 }
 
+static int32
+ResolveInitialWeaponModelId(eWeaponType wt, int32 fallbackMi, const char *nameA, const char *nameB)
+{
+	auto isWeaponModel = [](int32 modelId) {
+		if(modelId < 0 || modelId >= MODELINFOSIZE)
+			return false;
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(modelId);
+		return mi != nil && mi->GetModelType() == MITYPE_WEAPON;
+	};
+
+	CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(wt);
+	if(wi && isWeaponModel(wi->m_nModelId))
+		return wi->m_nModelId;
+	if(isWeaponModel(fallbackMi))
+		return fallbackMi;
+
+	const char *names[2] = { nameA, nameB };
+	for(int i = 0; i < 2; i++){
+		if(!names[i])
+			continue;
+		int found = -1;
+		CModelInfo::GetModelInfo(names[i], &found);
+		if(isWeaponModel(found))
+			return found;
+	}
+	return -1;
+}
+
 void
 CStreaming::LoadInitialWeapons(void)
 {
-	CStreaming::RequestModel(MI_NIGHTSTICK, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::RequestModel(MI_MISSILE, STREAMFLAGS_DONT_REMOVE);
+	int32 nightstickId = ResolveInitialWeaponModelId(WEAPONTYPE_NIGHTSTICK, MI_NIGHTSTICK, "nitestick", "nightstick");
+	if(nightstickId >= 0)
+		CStreaming::RequestModel(nightstickId, STREAMFLAGS_DONT_REMOVE);
+
+	int32 missileId = ResolveInitialWeaponModelId(WEAPONTYPE_ROCKET, MI_MISSILE, "missile", nil);
+	if(missileId >= 0)
+		CStreaming::RequestModel(missileId, STREAMFLAGS_DONT_REMOVE);
 }
 
 void

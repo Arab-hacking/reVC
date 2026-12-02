@@ -629,6 +629,33 @@ if(TARGET custom_archive_integration_tests)
     set_target_properties(upgrade_frame_hierarchy_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME upgrade_frame_hierarchy_tests COMMAND upgrade_frame_hierarchy_tests)
 
+    add_executable(weapon_atomic_and_upgrade_tag_tests
+        WeaponAtomicAndUpgradeTagTests.cpp
+        ../src/rw/VisibilityPlugins.cpp
+        ../src/peds/Ped.cpp
+        ../src/modelinfo/PedModelInfo.cpp
+        ../src/modelinfo/WeaponModelInfo.cpp
+        ../src/modelinfo/SimpleModelInfo.cpp
+        ../src/modelinfo/ModelIndices.cpp
+        ../src/fakerw/fake.cpp
+        ../src/core/KeyGen.cpp
+        ../src/math/Matrix.cpp
+        ../src/math/Vector.cpp
+        ../src/math/Rect.cpp
+        ../src/core/Placeable.cpp
+        ../src/animation/AnimBlendClumpData.cpp)
+    target_include_directories(weapon_atomic_and_upgrade_tag_tests PRIVATE
+        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+        ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
+    target_compile_definitions(weapon_atomic_and_upgrade_tag_tests PRIVATE
+        SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(weapon_atomic_and_upgrade_tag_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+    target_link_options(weapon_atomic_and_upgrade_tag_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(weapon_atomic_and_upgrade_tag_tests PRIVATE librw::librw)
+    set_target_properties(weapon_atomic_and_upgrade_tag_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME weapon_atomic_and_upgrade_tag_tests COMMAND weapon_atomic_and_upgrade_tag_tests)
+
     foreach(compat_target ped_subsystem_compat_tests android_ped_subsystem_compat_tests)
         add_executable(${compat_target}
             PedSubsystemCompatTests.cpp

@@ -109,7 +109,18 @@ CAnimBlendHierarchy::CAnimBlendHierarchy()
 CAnimBlendHierarchy::~CAnimBlendHierarchy() {}
 
 // Stubs referenced by unreached AnimManager.cpp translation unit functions.
-CBaseModelInfo *CModelInfo::GetModelInfo(const char *, int *) { return nil; }
+CBaseModelInfo *CModelInfo::GetModelInfo(const char *name, int *idOut)
+{
+	if (!name) return nil;
+	for (int i = 0; i < MODELINFOSIZE; i++) {
+		if (ms_modelInfoPtrs[i] &&
+		    std::strcmp(ms_modelInfoPtrs[i]->GetModelName(), name) == 0) {
+			if (idOut) *idOut = i;
+			return ms_modelInfoPtrs[i];
+		}
+	}
+	return nil;
+}
 void CAnimBlendAssocGroup::DestroyAssociations(void) {}
 CAnimBlendAssociation *CAnimBlendAssocGroup::CopyAnimation(const char *) { return nil; }
 void CAnimBlendAssocGroup::CreateAssociations(const char *, const char *, const char *, uint32) {}
@@ -129,6 +140,13 @@ bool CCustomModels::ReadCommonDataFile(const char *path, std::vector<uint8> &out
 }
 int32 CCustomModels::ResolveSourceModelId(int32 sourceId)
 {
+	if (sourceId == 259) return 5155; // colliding ped slot (HECK2)
+	if (sourceId == 346) return 4950;
+	if (sourceId == 355) return 4951;
+	return -1;
+}
+int32 CCustomModels::ResolveSourceWeaponModelId(int32 sourceId)
+{
 	if (sourceId == 346) return 4950;
 	if (sourceId == 355) return 4951;
 	return -1;
@@ -137,16 +155,37 @@ int32 CCustomModels::ResolveSourceModelId(int32 sourceId)
 
 int main(void)
 {
-	// Register custom BR weapon model slots for resolved source IDs 346 -> 4950 and 355 -> 4951.
+	// Register custom BR weapon model slots for resolved source IDs 346 -> 4950 and 355 -> 4951,
+	// plus a colliding ped slot 5155 at raw source ID 259 (HECK2 vs VC BrassKnuckle).
 	CWeaponModelInfo pistolModel;
 	pistolModel.Init();
+	pistolModel.SetModelName("colt45");
 	CWeaponModelInfo akModel;
 	akModel.Init();
+	akModel.SetModelName("ak47");
+	CWeaponModelInfo nightstickModel;
+	nightstickModel.Init();
+	nightstickModel.SetModelName("nitestick");
+	struct TestModelInfo : public CBaseModelInfo {
+		TestModelInfo(ModelInfoType t) : CBaseModelInfo(t) {}
+		void DeleteRwObject(void) override {}
+		RwObject *CreateInstance(void) override { return nil; }
+		RwObject *CreateInstance(RwMatrix *) override { return nil; }
+		RwObject *GetRwObject(void) override { return nil; }
+	};
+	TestModelInfo collidingPedModel(MITYPE_PED);
+	collidingPedModel.SetModelName("heck2");
+	gPendingWeaponSlot = reinterpret_cast<CWeaponModelInfo *>(&collidingPedModel);
+	CModelInfo::AddWeaponModel(5155);
 	gPendingWeaponSlot = &pistolModel; CModelInfo::AddWeaponModel(4950);
 	gPendingWeaponSlot = &akModel; CModelInfo::AddWeaponModel(4951);
+	gPendingWeaponSlot = &nightstickModel; CModelInfo::AddWeaponModel(4952);
 
-	// VC baseline table provides VC-only weapons (M60) and VC reload defaults.
+	// VC baseline table provides VC-only weapons (M60), BrassKnuckle (259 -> collides with ped 5155),
+	// and NightStick (262 -> resolved by name to nitestick at 4952).
 	gVcWeaponDat =
+		"BrassKnuckle MELEE 1.6 100 100 1 12 0.0 0.5 0.0 0.0 0.0 0.0 0.0 unarmed 0 16 6 0 16 6 99 259 -1 100 1\n"
+		"NightStick MELEE 1.6 100 100 1 20 0.0 0.7 0.0 0.0 0.0 0.0 0.0 baseballbat 0 16 6 0 16 6 99 262 -1 100 1\n"
 		"Colt45 INSTANT_HIT 30.0 200 1000 17 25 0.0 0.0 0.0 0.0 0.2 0.0 0.1 colt45 6 17 7 6 17 7 99 274 -1 1c0c0 3\n"
 		"M60 INSTANT_HIT 80.0 130 1200 100 130 0.0 0.0 0.0 0.0 0.5 0.1 0.2 rifle 11 19 12 11 19 12 99 290 -1 40 7\n"
 		"ENDWEAPONDATA\n";
@@ -266,10 +305,17 @@ int main(void)
 	      Approx(extraGoggles.GetAimingOffset().AimZ, 0.40f),
 		"extra '%' group outside PYTHON..SPRAYCAN resolved via GetAimingOffset()");
 
-	// 7. Check VC-only weapon from DATA/WEAPON.DAT preserved.
+	// 7. Check VC-only weapon from DATA/WEAPON.DAT preserved, non-weapon slot 259 rejected (-1),
+	//    and VC ID 262 resolved by model name ("nitestick" -> 4952).
 	const CWeaponInfo *m60 = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_M60);
-	Check(m60->m_nDamage == 130 && m60->m_nWeaponSlot == WEAPONSLOT_HEAVY,
-		"VC-only M60 baseline retained alongside archive data/weapon.dat");
+	Check(m60->m_nDamage == 130 && m60->m_nWeaponSlot == WEAPONSLOT_HEAVY && m60->m_nModelId == -1,
+		"VC-only M60 baseline retained and missing model resolves to -1");
+	const CWeaponInfo *brass = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_BRASSKNUCKLE);
+	Check(brass->m_nModelId == -1,
+		"BrassKnuckle raw ID 259 must NEVER resolve to colliding ped slot 5155");
+	const CWeaponInfo *stick = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_NIGHTSTICK);
+	Check(stick->m_nModelId == 4952 && nightstickModel.GetWeaponInfo() == WEAPONTYPE_NIGHTSTICK,
+		"NightStick VC ID 262 matched registered nitestick weapon model slot 4952 by name");
 
 	// 8. Check non-asserting lookup on unknown anim group.
 	Check(CAnimManager::FindAnimationGroupIdByName("nonexistent_group") == ANIM_GROUP_NONE,

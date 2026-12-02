@@ -415,11 +415,26 @@ inline bool ParseVehicle(const std::vector<std::string> &t, Model &m)
 
 inline bool ParseWeapon(const std::vector<std::string> &t, Model &m)
 {
-    if(t.size() != 3 || !Int(t[0], m.id) || m.id < 0) return false;
-    m.name = ModelName(t[1]);
-    m.txd = m.name; // SA WEAP supplies no TXD; use same-named IMG pair if present
-    return Name(m.name, MAX_IDE_MODEL_NAME_LEN) && Name(m.txd, MAX_IDE_TXD_NAME_LEN) &&
-           Float(t[2], m.distance) && m.distance > 0.0f && m.distance < 100000.0f;
+    if(!Int(t[0], m.id) || m.id < 0) return false;
+    if(t.size() == 3) {
+        m.name = ModelName(t[1]);
+        m.txd = m.name; // BR WEAP supplies no TXD; use same-named IMG pair if present
+        return Name(m.name, MAX_IDE_MODEL_NAME_LEN) && Name(m.txd, MAX_IDE_TXD_NAME_LEN) &&
+               Float(t[2], m.distance) && m.distance > 0.0f && m.distance < 100000.0f;
+    }
+    if(t.size() == 6) {
+        // SA / VC weapon IDE: id, model, txd, anim, objCount, drawDistance
+        m.name = ModelName(t[1]);
+        m.txd = ModelName(t[2]);
+        if(Lower(m.txd) == "null" || m.txd.empty())
+            m.txd = m.name;
+        m.anim = ModelName(t[3]);
+        unsigned objCount = 0;
+        return Name(m.name, MAX_IDE_MODEL_NAME_LEN) && Name(m.txd, MAX_IDE_TXD_NAME_LEN) &&
+               Name(m.anim, 63) && UInt(t[4], objCount) &&
+               Float(t[5], m.distance) && m.distance > 0.0f && m.distance < 100000.0f;
+    }
+    return false;
 }
 
 inline bool ParseInstance(const std::vector<std::string> &t, Instance &i)
