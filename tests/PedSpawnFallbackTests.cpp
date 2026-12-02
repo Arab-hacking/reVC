@@ -265,6 +265,7 @@ void CStreaming::RequestModel(int32 id, int32) {
 	}
 }
 void CStreaming::LoadAllRequestedModels(bool) {}
+bool CStreaming::EnsureAnimGroupLoaded(AssocGroupId, bool) { return false; }
 
 // ---- CEntity / CPhysical / CColModel / CEntryInfoNode ----
 CEntity::CEntity(void) {

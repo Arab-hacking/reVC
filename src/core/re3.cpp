@@ -1572,6 +1572,7 @@ GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
 			CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);
 			requested[i] = true;
 		}
+		CStreaming::EnsureAnimGroupLoaded(wi->m_AnimToPlay, false);
 		CStreaming::LoadAllRequestedModels(false);
 #if defined(CUSTOM_MODELS) && defined(CUSTOM_BPC_TEXDB)
 		for(size_t i = 0; i < modelIds.size(); i++){

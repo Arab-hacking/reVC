@@ -1250,12 +1250,48 @@ CStreaming::RequestAnim(int32 animId, int32 flags)
 	// the block). Load it synchronously, like the ped bank at startup,
 	// instead of queuing a stream item that can never be read.
 	if (animId >= 0 &&
+	    animId < (int32)CAnimManager::GetNumAnimBlocks() &&
 	    !CAnimManager::GetAnimBlocks()[animId].IsLoaded &&
 	    ms_aInfoForModel[animId + STREAM_OFFSET_ANIM].GetCdSize() == 0 &&
-	    CAnimManager::TryLoadAnimBlockFromCustom(animId))
+	    CAnimManager::TryLoadAnimBlockFromCustom(animId)) {
+		CStreamingInfo &si = ms_aInfoForModel[animId + STREAM_OFFSET_ANIM];
+		if(si.m_loadState == STREAMSTATE_INQUEUE)
+			si.RemoveFromList();
+		si.m_loadState = STREAMSTATE_LOADED;
+		si.m_flags |= (uint8)(flags | STREAMFLAGS_KEEP_IN_MEMORY);
 		return;
+	}
 #endif
 	RequestModel(animId + STREAM_OFFSET_ANIM, flags);
+}
+
+bool
+CStreaming::EnsureAnimGroupLoaded(AssocGroupId groupId, bool blockUntilLoaded)
+{
+	if(groupId < 0 || (uint32)groupId >= CAnimManager::GetNumAssocGroupDefs())
+		return false;
+	const AnimAssocDefinition &def = CAnimManager::GetAssocGroupDefs()[groupId];
+	CAnimBlock *block = CAnimManager::GetAnimationBlock(def.BlockName);
+	if(block == nil)
+		return false;
+	if(!block->IsLoaded){
+		int32 blockIdx = CAnimManager::GetAnimationBlockIndex(block);
+		if(blockIdx < 0 || blockIdx >= (int32)CAnimManager::GetNumAnimBlocks())
+			return false;
+		RequestAnim(blockIdx, STREAMFLAGS_KEEP_IN_MEMORY | STREAMFLAGS_PRIORITY);
+		if(!block->IsLoaded && blockUntilLoaded &&
+		   IsObjectInCdImage(blockIdx + STREAM_OFFSET_ANIM)){
+			LoadAllRequestedModels(true);
+		}
+	}
+	if(!block->IsLoaded)
+		return false;
+	CAnimBlendAssocGroup *groups = CAnimManager::GetAssocGroups();
+	if(groups == nil)
+		return false;
+	if(groups[groupId].m_Anims == nil)
+		CAnimManager::CreateAnimAssocGroups();
+	return groups[groupId].m_Anims != nil;
 }
 
 void

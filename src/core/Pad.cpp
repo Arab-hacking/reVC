@@ -225,6 +225,8 @@ ApplyWeaponCheatSet(const CheatWeaponSpec *specs, size_t count)
 			queueWeaponModel(specs[i].fallbackModel2);
 		if (specs[i].weapon == WEAPONTYPE_DETONATOR_GRENADE && IsValidWeaponSlot(MI_BOMB))
 			queueWeaponModel(MI_BOMB);
+		if (wi)
+			CStreaming::EnsureAnimGroupLoaded(wi->m_AnimToPlay, false);
 	}
 
 	CStreaming::LoadAllRequestedModels(false);

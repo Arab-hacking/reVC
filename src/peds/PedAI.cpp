@@ -1557,7 +1557,9 @@ CPed::ProcessObjective(void)
 							if (reloadAssoc || !m_pedInObjective->IsPedShootable()) {
 								if (reloadAssoc &&
 									(!reloadAssoc->IsPlaying() || reloadAssoc->GetTimeProgress() > 0.8f)) {
-									CAnimBlendAssociation *punchAssoc = CAnimManager::BlendAnimation(GetClump(), CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_AnimToPlay, ANIM_ID_FIGHT_1, 8.0f);
+									AssocGroupId mugAnimGroup = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_AnimToPlay;
+									CStreaming::EnsureAnimGroupLoaded(mugAnimGroup, false);
+									CAnimBlendAssociation *punchAssoc = CAnimManager::BlendAnimation(GetClump(), mugAnimGroup, ANIM_ID_FIGHT_1, 8.0f);
 									if (punchAssoc)
 										punchAssoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE | ANIMATION_IS_FINISH_AUTO_REMOVE;
 									CVector2D offset(distWithTarget.x, distWithTarget.y);

@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include <string.h>
+
 #include "AnimBlendAssocGroup.h"
 #include "AnimBlendAssociation.h"
 #include "AnimBlendStaticAssociation.h"
@@ -11,6 +13,77 @@
 #include "BaseModelInfo.h"
 #include "RpAnimBlend.h"
 #include "KeyGen.h"
+
+namespace {
+
+#include <ctype.h>
+
+static bool StrEqCI(const char *a, const char *b)
+{
+	if (!a || !b) return false;
+	while (*a && *b) {
+		if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+			return false;
+		a++;
+		b++;
+	}
+	return *a == '\0' && *b == '\0';
+}
+
+// Some BR/SA .ani archives omit poor/pro/variant clip names (for instance
+// colt45.ani carries colt45_fire_2hands rather than colt45_fire, and
+// chainsaw.ani carries WEAPON_csaw/WEAPON_csawlo instead of CSaw_1/CSaw_2).
+// Resolve missing slots strictly inside the already-loaded m_AnimBlock so
+// existing clips always win untouched and groups never leave firing slots empty.
+static CAnimBlendHierarchy *ResolveClipWithFallback(CAnimBlock *block, const char *name)
+{
+	if (CAnimBlendHierarchy *hier = CAnimManager::GetAnimation(name, block))
+		return hier;
+
+	static const struct { const char *wanted; const char *fallback1; const char *fallback2; } kAliases[] = {
+		{ "colt45_fire",       "colt45_fire_2hands", nil },
+		{ "2guns_crouchfire",  "colt45_crouchfire",  nil },
+		{ "sawnoff_reload",    "colt45_reload",      nil },
+		{ "python_fire_poor",  "python_fire",        nil },
+		{ "shotgun_fire_poor", "shotgun_fire",       nil },
+		{ "buddy_fire_poor",   "buddy_fire",         nil },
+		{ "UZI_fire_poor",     "UZI_fire",           nil },
+		{ "RIFLE_fire_poor",   "RIFLE_fire",         nil },
+		{ "CSaw_1",            "WEAPON_csaw",        "WEAPON_csawlo" },
+		{ "CSaw_2",            "WEAPON_csawlo",      "WEAPON_csaw" },
+		{ "CSaw_3",            "WEAPON_csaw",        "WEAPON_csawlo" },
+		{ "CSaw_G",            "WEAPON_csawlo",      "WEAPON_csaw" },
+		{ "CSaw_Part",         "csaw_part",          "WEAPON_csaw" },
+		{ "Idle_CSaw",         "WEAPON_csawlo",      "WEAPON_csaw" },
+		{ "Bat_1",             "WEAPON_bat_h",       nil },
+		{ "Bat_2",             "WEAPON_golfclub",    "WEAPON_bat_v" },
+		{ "Bat_3",             "Bat_1",              "WEAPON_bat_h" },
+		{ "Bat_4",             "Bat_2",              "WEAPON_bat_v" },
+		{ "Bat_Idle",          "Bat_IDLE",           "WEAPON_bat_h" },
+		{ "knife_3",           "knife_1",            nil },
+		{ "knife_G",           "knife_2",            nil },
+		{ "sword_3",           "sword_1",            nil },
+		{ "sword_4",           "sword_2",            nil },
+		{ "Flower_hit",        "Flower_attack_M",    "Flower_attack" },
+	};
+
+	for (size_t i = 0; i < sizeof(kAliases) / sizeof(kAliases[0]); i++) {
+		if (!StrEqCI(name, kAliases[i].wanted))
+			continue;
+		if (kAliases[i].fallback1) {
+			if (CAnimBlendHierarchy *h = CAnimManager::GetAnimation(kAliases[i].fallback1, block))
+				return h;
+		}
+		if (kAliases[i].fallback2) {
+			if (CAnimBlendHierarchy *h = CAnimManager::GetAnimation(kAliases[i].fallback2, block))
+				return h;
+		}
+		break;
+	}
+	return nil;
+}
+
+} // namespace
 
 // 0x4CE0B0
 CAnimBlendAssociation *CAnimBlendAssocGroup::CopyAnimation(const char *name)
@@ -117,7 +190,7 @@ void CAnimBlendAssocGroup::CreateAssociations(const char *blockName, RpClump *cl
 		CAnimBlendStaticAssociation *assoc = &GetAssociations()[i];
 
 		if (name[0]) { // Check is empty string
-			CAnimBlendHierarchy *hier = CAnimManager::GetAnimation(name, m_AnimBlock);
+			CAnimBlendHierarchy *hier = ResolveClipWithFallback(m_AnimBlock, name);
 			if (hier) {
 				assoc->Init(clump, hier);
 				assoc->m_AnimId = (int16)(m_IdOffset + i);

@@ -19,6 +19,7 @@
 #include "PlayerPed.h"
 #include "Stats.h"
 #include "TempColModels.h"
+#include "Streaming.h"
 #include "VisibilityPlugins.h"
 #include "Vehicle.h"
 #include "Automobile.h"
@@ -229,6 +230,8 @@ CPed::SetPointGunAt(CEntity *to)
 	bIsPointingGunAt = true;
 	SetMoveState(PEDMOVE_STILL);
 
+	CStreaming::EnsureAnimGroupLoaded(curWeapon->m_AnimToPlay, IsPlayer());
+
 	CAnimBlendAssociation *aimAssoc;
 
 	if (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(curWeapon)) {
@@ -321,6 +324,8 @@ CPed::SetAttack(CEntity *victim)
 
 	if (m_attackTimer > CTimer::GetTimeInMilliseconds() || m_nWaitState == WAITSTATE_SURPRISE || (bIsDucking && !bCrouchWhenShooting))
 		return;
+
+	CStreaming::EnsureAnimGroupLoaded(curWeapon->m_AnimToPlay, IsPlayer());
 
 	if (curWeapon->IsFlagSet(WEAPONFLAG_RELOAD) &&
 		(RpAnimBlendClumpGetAssociation(GetClump(), GetReloadAnim(curWeapon)) || RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchReloadAnim(curWeapon)))) {
@@ -689,6 +694,7 @@ CPed::FinishedReloadCB(CAnimBlendAssociation *reloadAssoc, void *arg)
 			}
 		}
 	} else if (weapon->IsFlagSet(WEAPONFLAG_RELOAD_LOOP2START) && ped->bIsAttacking) {
+		CStreaming::EnsureAnimGroupLoaded(weapon->m_AnimToPlay, ped->IsPlayer());
 		CAnimBlendAssociation *fireAssoc =
 			CAnimManager::BlendAnimation(ped->GetClump(), weapon->m_AnimToPlay, GetPrimaryFireAnim(weapon), 8.0f);
 		if (!fireAssoc) {
@@ -880,6 +886,7 @@ CPed::Attack(void)
 					} else {
 						nextFireAnim = GetFireAnimGround(ourWeapon, false);
 					}
+					CStreaming::EnsureAnimGroupLoaded(ourWeapon->m_AnimToPlay, IsPlayer());
 					weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, nextFireAnim, 8.0f);
 					if (!weaponAnimAssoc) {
 						ReportUnavailableWeaponAnim(this, nextFireAnim);
@@ -1067,9 +1074,11 @@ CPed::Attack(void)
 	if (weaponAnimTime > animLoopEnd || !weaponAnimAssoc->IsPlaying() && ourWeapon->m_eWeaponFire != WEAPON_FIRE_PROJECTILE) {
 		if (GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING) {
 			if (GetReloadAnim(ourWeapon) && !reloadAnimAssoc) {
-				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload) {
-					AnimationId reloadAnim = bIsDucking && GetCrouchReloadAnim(ourWeapon) ?
-						GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon);
+				CStreaming::EnsureAnimGroupLoaded(ourWeapon->m_AnimToPlay, IsPlayer());
+				AnimationId reloadAnim = bIsDucking && GetCrouchReloadAnim(ourWeapon) ?
+					GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon);
+				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload &&
+					CAnimManager::GetAnimAssociation(ourWeapon->m_AnimToPlay, reloadAnim) != nil) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(
 						GetClump(), ourWeapon->m_AnimToPlay, reloadAnim, 8.0f);
 					if (newReloadAssoc)
@@ -1203,6 +1212,7 @@ CPed::StartFightAttack(uint8 buttonPressure)
 
 	CWeaponInfo* weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED) {
+		CStreaming::EnsureAnimGroupLoaded(weaponInfo->m_AnimToPlay, IsPlayer());
 		if (GetFightIdleWithMeleeAnim(weaponInfo)) {
 			fightIdleAssoc = CAnimManager::BlendAnimation(GetClump(), weaponInfo->m_AnimToPlay, GetFightIdleWithMeleeAnim(weaponInfo), 1000.0f);
 			fightWithWeapon = true;

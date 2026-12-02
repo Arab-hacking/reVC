@@ -657,6 +657,51 @@ if(TARGET custom_archive_integration_tests)
     set_target_properties(weapon_atomic_and_upgrade_tag_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME weapon_atomic_and_upgrade_tag_tests COMMAND weapon_atomic_and_upgrade_tag_tests)
 
+    foreach(weap_vis_target weapon_visibility_and_anim_load_tests android_weapon_visibility_and_anim_load_tests)
+        add_executable(${weap_vis_target}
+            WeaponVisibilityAndAnimLoadTests.cpp
+            ../src/extras/custom/CustomWorld.cpp
+            ../src/weapons/WeaponInfo.cpp
+            ../src/modelinfo/WeaponModelInfo.cpp
+            ../src/modelinfo/ModelIndices.cpp
+            ../src/animation/AnimBlendAssocGroup.cpp
+            ../src/animation/AnimAssocDefinitions.cpp
+            ../src/animation/AnimManager.cpp
+            ../src/animation/AnimBlendHierarchy.cpp
+            ../src/animation/AnimBlendNode.cpp
+            ../src/animation/AnimBlendSequence.cpp
+            ../src/animation/AnimBlendStaticAssociation.cpp
+            ../src/animation/AnimBlendAssociation.cpp
+            ../src/animation/AnimBlendClumpData.cpp
+            ../src/animation/RpAnimBlend.cpp
+            ../src/rw/NodeName.cpp
+            ../src/fakerw/fake.cpp
+            ../src/core/KeyGen.cpp
+            ../src/math/Quaternion.cpp
+            ../src/math/Matrix.cpp
+            ../src/math/Vector.cpp
+            ../src/math/Rect.cpp
+            ../src/core/Placeable.cpp)
+        if(weap_vis_target STREQUAL "android_weapon_visibility_and_anim_load_tests")
+            target_include_directories(${weap_vis_target} PRIVATE
+                android_shim
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${weap_vis_target} PRIVATE
+                ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        else()
+            target_include_directories(${weap_vis_target} PRIVATE
+                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(${weap_vis_target} PRIVATE
+                SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+        endif()
+        target_compile_options(${weap_vis_target} PRIVATE
+            -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
+        target_link_options(${weap_vis_target} PRIVATE -Wl,--gc-sections)
+        target_link_libraries(${weap_vis_target} PRIVATE librw::librw)
+        set_target_properties(${weap_vis_target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${weap_vis_target} COMMAND ${weap_vis_target})
+    endforeach()
+
     foreach(compat_target ped_subsystem_compat_tests android_ped_subsystem_compat_tests)
         add_executable(${compat_target}
             PedSubsystemCompatTests.cpp

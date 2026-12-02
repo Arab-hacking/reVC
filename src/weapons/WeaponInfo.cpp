@@ -204,12 +204,12 @@ int FindWeaponModelByTypeName(int weaponType, bool primaryModel)
 		case WEAPONTYPE_KATANA:          candidates[0] = "katana"; break;
 		case WEAPONTYPE_CHAINSAW:        candidates[0] = "chnsaw"; candidates[1] = "chainsaw"; break;
 		case WEAPONTYPE_GRENADE:         candidates[0] = "grenade"; break;
-		case WEAPONTYPE_DETONATOR_GRENADE: candidates[0] = "bomb"; candidates[1] = "satchel"; break;
+		case WEAPONTYPE_DETONATOR_GRENADE: candidates[0] = "satchel"; candidates[1] = "bomb"; break;
 		case WEAPONTYPE_TEARGAS:         candidates[0] = "teargas"; break;
 		case WEAPONTYPE_MOLOTOV:         candidates[0] = "molotov"; break;
 		case WEAPONTYPE_ROCKET:          candidates[0] = "missile"; break;
 		case WEAPONTYPE_COLT45:          candidates[0] = "colt45"; candidates[1] = "pistol"; break;
-		case WEAPONTYPE_PYTHON:          candidates[0] = "python"; candidates[1] = "desert_eagle"; break;
+		case WEAPONTYPE_PYTHON:          candidates[0] = "desert_eagle"; candidates[1] = "python"; break;
 		case WEAPONTYPE_SHOTGUN:         candidates[0] = "chromegun"; candidates[1] = "shotgun"; break;
 		case WEAPONTYPE_SPAS12_SHOTGUN:  candidates[0] = "shotgspa"; candidates[1] = "spas12"; break;
 		case WEAPONTYPE_STUBBY_SHOTGUN:  candidates[0] = "sawnoff"; candidates[1] = "buddyshot"; break;
@@ -343,16 +343,21 @@ CWeaponInfo::FindWeaponTypeStrict(const char *name)
 			return i;
 	}
 	// Map San Andreas / BR weapon.dat identifiers to their VC eWeaponType slots.
+	if (StrIEquals(name, "BAT")) return WEAPONTYPE_BASEBALLBAT;
+	if (StrIEquals(name, "NITESTICK")) return WEAPONTYPE_NIGHTSTICK;
+	if (StrIEquals(name, "KNIFECUR")) return WEAPONTYPE_KNIFE;
 	if (StrIEquals(name, "PISTOL")) return WEAPONTYPE_COLT45;
-	if (StrIEquals(name, "PISTOL_SILENCED")) return WEAPONTYPE_SILENCED_INGRAM;
+	if (StrIEquals(name, "PISTOL_SILENCED") || StrIEquals(name, "SILENCED")) return WEAPONTYPE_SILENCED_INGRAM;
 	if (StrIEquals(name, "DESERT_EAGLE")) return WEAPONTYPE_PYTHON;
 	if (StrIEquals(name, "SAWNOFF")) return WEAPONTYPE_STUBBY_SHOTGUN;
 	if (StrIEquals(name, "SPAS12")) return WEAPONTYPE_SPAS12_SHOTGUN;
-	if (StrIEquals(name, "MICRO_UZI")) return WEAPONTYPE_UZI;
+	if (StrIEquals(name, "MICRO_UZI") || StrIEquals(name, "MICROUZI")) return WEAPONTYPE_UZI;
 	if (StrIEquals(name, "MP5LNG")) return WEAPONTYPE_MP5;
 	if (StrIEquals(name, "AK47")) return WEAPONTYPE_RUGER;
-	if (StrIEquals(name, "RLAUNCHER")) return WEAPONTYPE_ROCKETLAUNCHER;
-	if (StrIEquals(name, "FLAME")) return WEAPONTYPE_FLAMETHROWER;
+	if (StrIEquals(name, "SNIPER") || StrIEquals(name, "COUNTRYRIFLE") || StrIEquals(name, "RIFLE")) return WEAPONTYPE_SNIPERRIFLE;
+	if (StrIEquals(name, "RLAUNCHER") || StrIEquals(name, "RLAUNCHER_HS") || StrIEquals(name, "HEATSEEK")) return WEAPONTYPE_ROCKETLAUNCHER;
+	if (StrIEquals(name, "ROCKET_HS")) return WEAPONTYPE_ROCKET;
+	if (StrIEquals(name, "FLAME") || StrIEquals(name, "FTHROWER")) return WEAPONTYPE_FLAMETHROWER;
 	if (StrIEquals(name, "SATCHEL")) return WEAPONTYPE_DETONATOR_GRENADE;
 	return -1;
 }

@@ -595,10 +595,57 @@ void LogUnresolved(const char *reason, const std::map<std::string, unsigned> &co
 // rows that used to fill them lived in DEFAULT.IDE, which is no longer read,
 // so the archive rows take those slots over by name. Anything else keeps
 // getting an ordinary free slot above the native range.
+struct StockWeaponSpec {
+    int32 vcSourceId;
+    int32 saSourceId;
+    const char *name;
+    const char *txdName;
+    float lodDistance;
+};
+
+static const StockWeaponSpec kStockWeaponSpecs[] = {
+    { MI_BRASS_KNUCKLES, 331, "brassknuckle", "brassknuckle", 50.0f },
+    { MI_SCREWDRIVER,      0, "screwdriver",  "screwdriver",  50.0f },
+    { MI_GOLFCLUB,       333, "golfclub",     "golfclub",     50.0f },
+    { MI_NIGHTSTICK,     334, "nitestick",    "nitestick",    50.0f },
+    { MI_KNIFE,          335, "knifecur",     "knifecur",     50.0f },
+    { MI_BASEBALL_BAT,   336, "bat",          "bat",          50.0f },
+    { MI_HAMMER,           0, "hammer",       "hammer",       50.0f },
+    { MI_MEAT_CLEAVER,     0, "cleaver",      "cleaver",      50.0f },
+    { MI_MACHETE,          0, "machete",      "machete",      50.0f },
+    { MI_KATANA,         339, "katana",       "katana",       50.0f },
+    { MI_CHAINSAW,       341, "chnsaw",       "chnsaw",       50.0f },
+    { MI_GRENADE,        342, "grenade",      "grenade",      50.0f },
+    { MI_TEARGAS,        343, "teargas",      "teargas",      50.0f },
+    { MI_MOLOTOV,        344, "molotov",      "molotov",      50.0f },
+    { MI_MISSILE,        345, "missile",      "missile",     100.0f },
+    { MI_COLT45,         346, "colt45",       "colt45",       75.0f },
+    { MI_PYTHON,         348, "python",       "python",       75.0f },
+    { MI_RUGER,          355, "ruger",        "ruger",        75.0f },
+    { MI_SHOTGUN,        349, "shotgun",      "shotgun",      75.0f },
+    { MI_SPAS12_SHOTGUN, 351, "spas12",       "spas12",       75.0f },
+    { MI_STUBBY_SHOTGUN, 350, "buddyshot",    "buddyshot",    75.0f },
+    { MI_M4,             356, "m4",           "m4",           75.0f },
+    { MI_TEC9,           357, "tec9",         "tec9",         75.0f },
+    { MI_UZI,            352, "uzi",          "uzi",          75.0f },
+    { MI_SILENCEDINGRAM, 347, "ingramsl",     "ingramsl",     75.0f },
+    { MI_MP5,            353, "mp5lng",       "mp5lng",       75.0f },
+    { MI_SNIPERRIFLE,    358, "sniper",       "sniper",       75.0f },
+    { MI_LASERSCOPE,       0, "laser",        "laser",        75.0f },
+    { MI_ROCKETLAUNCHER, 359, "rocketla",     "rocketla",     75.0f },
+    { MI_FLAMETHROWER,   362, "flame",        "flame",        75.0f },
+    { MI_M60,              0, "m60",          "m60",          75.0f },
+    { MI_MINIGUN,        363, "minigun",      "minigun",      75.0f },
+    { MI_BOMB,           364, "bomb",         "bomb",         50.0f },
+    { MI_CAMERA,         367, "camera",       "camera",       50.0f },
+    { MI_FINGERS,          0, "fingers",      "fingers",      50.0f },
+    { MI_MINIGUN2,         0, "minigun2",     "minigun",      75.0f },
+};
+
 static int
-PinnedSlot(const std::string &key, bool hasCop, bool hasMedic, bool hasFireman)
+PinnedSlot(ModelInfoType type, const std::string &key, bool hasCop, bool hasMedic, bool hasFireman)
 {
-    static const struct { const char *name; int slot; } kPinned[] = {
+    static const struct { const char *name; int slot; } kPinnedPeds[] = {
         { "player",   MI_PLAYER },
         { "cop",      MI_COP },
         { "swat",     MI_SWAT },
@@ -608,17 +655,22 @@ PinnedSlot(const std::string &key, bool hasCop, bool hasMedic, bool hasFireman)
         { "fireman",  MI_FIREMAN },
         { "male01",   MI_MALE01 },
     };
-    for(size_t i = 0; i < sizeof(kPinned)/sizeof(kPinned[0]); i++)
-        if(key == kPinned[i].name) return kPinned[i].slot;
-    // SA/BR peds.ide names emergency services as lapd1/laemt1/lafd1 rather
-    // than VC's cop/medic/fireman. Pin them when the VC names are absent so
-    // CStreaming / CCopPed / CEmergencyPed find valid SA models at MI_COP..MI_FIREMAN.
-    if(!hasCop && (key == "lapd1" || key == "sfpd1" || key == "lvpd1"))
-        return MI_COP;
-    if(!hasMedic && (key == "laemt1" || key == "lvemt1" || key == "sfemt1"))
-        return MI_MEDIC;
-    if(!hasFireman && (key == "lafd1" || key == "lvfd1" || key == "sffd1"))
-        return MI_FIREMAN;
+    if(type == MITYPE_PED) {
+        for(size_t i = 0; i < sizeof(kPinnedPeds)/sizeof(kPinnedPeds[0]); i++)
+            if(key == kPinnedPeds[i].name) return kPinnedPeds[i].slot;
+        // SA/BR peds.ide names emergency services as lapd1/laemt1/lafd1 rather
+        // than VC's cop/medic/fireman. Pin them when the VC names are absent so
+        // CStreaming / CCopPed / CEmergencyPed find valid SA models at MI_COP..MI_FIREMAN.
+        if(!hasCop && (key == "lapd1" || key == "sfpd1" || key == "lvpd1"))
+            return MI_COP;
+        if(!hasMedic && (key == "laemt1" || key == "lvemt1" || key == "sfemt1"))
+            return MI_MEDIC;
+        if(!hasFireman && (key == "lafd1" || key == "lvfd1" || key == "sffd1"))
+            return MI_FIREMAN;
+    } else if(type == MITYPE_WEAPON) {
+        for(size_t i = 0; i < sizeof(kStockWeaponSpecs)/sizeof(kStockWeaponSpecs[0]); i++)
+            if(key == kStockWeaponSpecs[i].name) return kStockWeaponSpecs[i].vcSourceId;
+    }
     return -1;
 }
 
@@ -716,8 +768,12 @@ void CCustomWorld::LoadIde(void)
                 nameSlots[key] = old->second;
                 continue;
             }
-            if(type == MITYPE_WEAPON)
+            if(type == MITYPE_WEAPON) {
+                CSimpleModelInfo *wmi = (CSimpleModelInfo *)mi;
+                if(wmi->m_lodDistances[0] < 50.0f)
+                    wmi->m_lodDistances[0] = 50.0f;
                 weaponSources.emplace_back(m.id, key);
+            }
             nameSlots[key] = old->second;
             reusedNative++;
             continue; // keep known-safe native collision, scripts, ped/vehicle data
@@ -753,11 +809,9 @@ void CCustomWorld::LoadIde(void)
         const char *txdName = chosenTxd.c_str();
         // The engine does not look a few models up by name: MI_PLAYER is the
         // literal 0 and MI_COP..MI_MALE01 follow it, so a ped named "player"
-        // must occupy slot 0. Those slots used to be filled by the DEFAULT.IDE
-        // rows; that IDE is gone, so the archive row is pinned here instead.
-        // Without this CPlayerPed::SetModelIndex(0) finds no model info and
-        // dereferences nil once the first frame is rendered.
-        int slot = PinnedSlot(key, hasExplicitCop, hasExplicitMedic, hasExplicitFireman);
+        // must occupy slot 0. Similarly, VC weapon constants MI_BRASS_KNUCKLES..MI_MINIGUN2
+        // are hardcoded 259..294 enum slots used by pickups, cheats and weapon data.
+        int slot = PinnedSlot(type, key, hasExplicitCop, hasExplicitMedic, hasExplicitFireman);
         if(slot < 0 || CModelInfo::GetModelInfo(slot) != nil){
             while(next < MODELINFOSIZE && CModelInfo::GetModelInfo(next) != nil) next++;
             slot = next;
@@ -851,7 +905,7 @@ void CCustomWorld::LoadIde(void)
             CWeaponModelInfo *weapon = CModelInfo::AddWeaponModel(slot);
             if(weapon == nil) { full++; continue; }
             weapon->SetNumAtomics(1);
-            weapon->m_lodDistances[0] = m.distance;
+            weapon->m_lodDistances[0] = m.distance > 50.0f ? m.distance : 50.0f;
             weapon->SetColModel(&CTempColModels::ms_colModelWeapon);
             // Weapon behavior/animation remains VC weapon.dat, not SA fields.
             mi = weapon;
@@ -903,8 +957,59 @@ void CCustomWorld::LoadIde(void)
         nameSlots[key] = slot;
         if(type == MITYPE_WEAPON)
             weaponSources.emplace_back(m.id, key);
-        brSlots[slot] = true;
+        if(hasCustomDff)
+            brSlots[slot] = true;
         installed++;
+    }
+    unsigned weaponFallback = 0;
+    for(size_t i = 0; i < sizeof(kStockWeaponSpecs)/sizeof(kStockWeaponSpecs[0]); i++) {
+        const StockWeaponSpec &spec = kStockWeaponSpecs[i];
+        if(existing.find(spec.name) != existing.end())
+            continue;
+        const bool hasCustomDff = CCustomModels::HasModelFile(spec.name);
+        const bool hasNativeDff = CCustomModels::HasNativeImgDff(spec.name);
+        if(!hasCustomDff && !hasNativeDff)
+            continue;
+        const bool hasPair = CCustomModels::PairedImageTxd(spec.name) >= 0;
+        std::string chosenTxd = hasPair ? spec.name : spec.txdName;
+        if(!hasPair &&
+           CTxdStore::FindTxdSlot(chosenTxd.c_str()) == -1 &&
+           !CCustomModels::HasImageTxd(chosenTxd.c_str()) &&
+           !CCustomModels::HasNativeImgTxd(chosenTxd.c_str())) {
+            if(CCustomModels::HasNativeImgTxd(spec.name) || CCustomModels::HasImageTxd(spec.name))
+                chosenTxd = spec.name;
+            else if(CTxdStore::FindTxdSlot("generic") >= 0)
+                chosenTxd = "generic";
+        }
+        int slot = spec.vcSourceId;
+        if(slot < 0 || slot >= MODELINFOSIZE || CModelInfo::GetModelInfo(slot) != nil) {
+            while(next < MODELINFOSIZE && CModelInfo::GetModelInfo(next) != nil) next++;
+            slot = next;
+        }
+        if(slot >= MODELINFOSIZE) { full++; continue; }
+        if(slot >= next) next = slot + 1;
+        bool needTxdAlloc = (CTxdStore::FindTxdSlot(chosenTxd.c_str()) == -1);
+        bool nativeImgTxd = !hasCustomDff && CCustomModels::HasNativeImgTxd(chosenTxd.c_str());
+        bool txdSlotOk = !needTxdAlloc || (nativeImgTxd ? CTxdStore::HasFreeSlot() : CTxdStore::HasFreeCustomSlot());
+        if(!CanAddModel(MITYPE_WEAPON) || !txdSlotOk) {
+            full++;
+            continue;
+        }
+        CWeaponModelInfo *weapon = CModelInfo::AddWeaponModel(slot);
+        if(weapon == nil) { full++; continue; }
+        weapon->SetNumAtomics(1);
+        weapon->m_lodDistances[0] = spec.lodDistance > 50.0f ? spec.lodDistance : 50.0f;
+        weapon->SetColModel(&CTempColModels::ms_colModelWeapon);
+        weapon->SetModelName(spec.name);
+        weapon->SetTexDictionary(chosenTxd.c_str());
+        MatchModelString(spec.name, slot);
+        existing.emplace(spec.name, slot);
+        nameSlots[spec.name] = slot;
+        if(hasCustomDff)
+            brSlots[slot] = true;
+        if(spec.saSourceId > 0 && weaponSlots.find(spec.saSourceId) == weaponSlots.end())
+            weaponSlots[spec.saSourceId] = slot;
+        weaponFallback++;
     }
     for(std::map<int, std::string>::const_iterator it = ctx.lastNameForId.begin();
         it != ctx.lastNameForId.end(); ++it) {
@@ -1097,10 +1202,10 @@ void CCustomWorld::LoadIde(void)
 
     CUSTOM_LOG("BR IDE peds: %u record(s), %u installed, %u without DFF; ped slot bound %d\n",
         pedsSeen, pedsInstalled, pedsNoAsset, (int)CPedModelInfo::ms_lastPedSlot);
-    CUSTOM_LOG("BR IDE: %u file(s), %u record(s), %u invalid, %u long, %u source ID conflicts, %u installed, %u native reused, %u incompatible, %u unsupported vehicle types, %u without DFF, %u over capacity, %u handling fallbacks, %u paired IMG TXDs, %u txdp links, %u LOD chains, %u long-range landmarks\n",
+    CUSTOM_LOG("BR IDE: %u file(s), %u record(s), %u invalid, %u long, %u source ID conflicts, %u installed, %u native reused, %u incompatible, %u unsupported vehicle types, %u without DFF, %u over capacity, %u handling fallbacks, %u paired IMG TXDs, %u txdp links, %u LOD chains, %u long-range landmarks, %u fallback weapons\n",
         ctx.files, ctx.parsed, ctx.bad, ctx.overlong, ctx.conflicts, installed,
         reusedNative, incompatible, unsupported, noAsset, full, fallbackHandling, paired, txdParentsLinked,
-        (unsigned)lodChainByNearSlot.size(), (unsigned)selfFarProxySlots.size());
+        (unsigned)lodChainByNearSlot.size(), (unsigned)selfFarProxySlots.size(), weaponFallback);
     if(full) CUSTOM_LOG("BR IDE: free model, TXD or int16 ID slots exhausted; some records were skipped\n");
 }
 

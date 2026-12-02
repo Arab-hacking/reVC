@@ -184,10 +184,11 @@ CPedModelInfo *CModelInfo::AddPedModel(int id) {
 CSimpleModelInfo *CModelInfo::AddSimpleModel(int) { return nil; }
 CTimeModelInfo *CModelInfo::AddTimeModel(int) { return nil; }
 CVehicleModelInfo *CModelInfo::AddVehicleModel(int) { return nil; }
-static CWeaponModelInfo gTestWeaponSlots[16];
+static CWeaponModelInfo gTestWeaponSlots[64];
 static int gNextTestWeaponSlot = 0;
 CWeaponModelInfo *CModelInfo::AddWeaponModel(int id) {
-	assert(id >= 0 && id < MODELINFOSIZE && gNextTestWeaponSlot < 16);
+	assert(id >= 0 && id < MODELINFOSIZE);
+	if (gNextTestWeaponSlot >= 64) return nil;
 	CWeaponModelInfo *mi = &gTestWeaponSlots[gNextTestWeaponSlot++];
 	mi->Init();
 	ms_modelInfoPtrs[id] = mi;
@@ -267,6 +268,7 @@ void CustomPipes::AttachRimPipe(RpClump *) {}
 
 CStreamingInfo CStreaming::ms_aInfoForModel[NUMSTREAMINFO];
 void CStreaming::RequestModel(int32, int32) {}
+bool CStreaming::EnsureAnimGroupLoaded(AssocGroupId, bool) { return false; }
 CColModel CTempColModels::ms_colModelBBox;
 CColModel CTempColModels::ms_colModelPed1;
 CColModel CTempColModels::ms_colModelWeapon;
@@ -544,7 +546,7 @@ static void TestFileLoaderAndCustomWorldPedInstall(void) {
 	// Verify ID collision: peds.ide 259 (HECK2) must NEVER resolve as a weapon model ID!
 	CCustomWorld::Shutdown();
 	CModelInfo::ShutDown();
-	for (int i = 0; i < 16; i++) {
+	for (int i = 0; i < 64; i++) {
 		gTestWeaponSlots[i].~CWeaponModelInfo();
 		new (&gTestWeaponSlots[i]) CWeaponModelInfo();
 	}

@@ -523,6 +523,7 @@ bool CCollision::IsStoredPolyStillValidVerticalLine(const CVector &, float, CCol
 int32 CCollision::ProcessColModels(const CMatrix &, CColModel &, const CMatrix &, CColModel &, CColPoint *, CColPoint *, float *) { return 0; }
 bool CCollision::ProcessVerticalLine(const CColLine &, const CMatrix &, CColModel &, CColPoint &, float &, bool, bool, CStoredCollPoly *) { return false; }
 void CStreaming::RequestModel(int32, int32) {}
+bool CStreaming::EnsureAnimGroupLoaded(AssocGroupId, bool) { return false; }
 
 // Satisfy VisibilityPlugins.cpp references
 float CEntity::GetDistanceFromCentreOfMassToBaseOfModel(void) { return 0.0f; }

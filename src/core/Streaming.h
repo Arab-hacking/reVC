@@ -2,6 +2,7 @@
 #define __GTA_STREAMING_H__
 
 #include "Game.h"
+#include "AnimationEnums.h"
 
 enum {
 	STREAM_OFFSET_TXD = MODELINFOSIZE,
@@ -154,6 +155,7 @@ public:
 	static void ReRequestCol(int32 col) { ReRequestModel(col + STREAM_OFFSET_COL); }
 	static void RequestAnim(int32 col, int32 flags);
 	static void ReRequestAnim(int32 col) { ReRequestModel(col + STREAM_OFFSET_ANIM); }
+	static bool EnsureAnimGroupLoaded(AssocGroupId groupId, bool blockUntilLoaded = false);
 	static void RequestBigBuildings(eLevelName level);
 	static void RequestBigBuildings(eLevelName level, const CVector &pos);
 	static void InstanceBigBuildings(eLevelName level, const CVector &pos);
