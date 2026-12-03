@@ -15,6 +15,7 @@ public:
     static bool OwnsModelSlot(int slot); // for normal RW eviction of BR LODs
     static int ResolveSourceModelId(int sourceId);
     static int ResolveWeaponSourceModelId(int sourceId);
+    static const char *GetWeaponIdeAnimName(int slot);
     static bool ResolveSpawnPosition(CVector &pos, float *outHeading = 0);
     static bool ResolveRestartPosition(const CVector &refPos, CVector &inOutRestartPos, float *inOutHeading = 0);
     static void Shutdown(void);

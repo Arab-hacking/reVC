@@ -1524,10 +1524,16 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 
 	if (!m_pFire) {
 		eWeaponType weapon = GetWeapon()->m_eWeaponType;
-		if (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE ||
-			weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_M4 ||
-			weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
-			weapon == WEAPONTYPE_CAMERA) {
+		const bool use3rdPersonRifleFreeAim =
+#ifdef FREE_CAM
+			CCamera::bFreeCam && TheCamera.Cams[0].Using3rdPersonMouseCam();
+#else
+			false;
+#endif
+		const bool force1stPerson = (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE ||
+			weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_CAMERA) ||
+			(!use3rdPersonRifleFreeAim && (weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60));
+		if (force1stPerson) {
 
 			if (padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget) {
 #ifdef FREE_CAM
@@ -1610,17 +1616,21 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		m_nSelectedWepSlot == m_currentWeapon && m_nMoveState != PEDMOVE_SPRINT) {
 
 #define CAN_AIM_WITH_ARM (weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM) && !bIsDucking && !bCrouchWhenShooting)
+#define CAN_AIM_3RD_PERSON (weaponInfo->m_AnimToPlay != ANIM_GROUP_DEFAULT && \
+	weaponInfo->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT && \
+	GetWeapon()->m_eWeaponType != WEAPONTYPE_SNIPERRIFLE && \
+	GetWeapon()->m_eWeaponType != WEAPONTYPE_LASERSCOPE)
 		// Weapons except throwable and melee ones
 		if (weaponInfo->m_nWeaponSlot > 2) {
-			if ((padUsed->GetTarget() && CAN_AIM_WITH_ARM) || padUsed->GetWeapon()) {
+			if ((padUsed->GetTarget() && CAN_AIM_3RD_PERSON) || padUsed->GetWeapon()) {
 				float limitedCam = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
 
 				m_cachedCamSource = TheCamera.Cams[TheCamera.ActiveCam].Source;
 				m_cachedCamFront = TheCamera.Cams[TheCamera.ActiveCam].Front;
 				m_cachedCamUp = TheCamera.Cams[TheCamera.ActiveCam].Up;
 				
-				// On this one we can rotate arm.
-				if (CAN_AIM_WITH_ARM) {
+				// On this one we can rotate arm (or aim 3rd-person while holding target).
+				if (CAN_AIM_WITH_ARM || (padUsed->GetTarget() && CAN_AIM_3RD_PERSON)) {
 					pointedGun = 2;
 					m_bFreeAimActive = true;
 					SetLookFlag(limitedCam, true, true);
@@ -1630,6 +1640,20 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 					if (m_nPedState != PED_ATTACK && m_nPedState != PED_AIMGUN && m_nPedState != PED_FIGHT) {
 						// This is a seperate ped state just for pointing gun. Used for target button
 						SetPointGunAt(nil);
+					}
+					if (!CAN_AIM_WITH_ARM) {
+						m_fRotationDest = limitedCam;
+						changedHeadingRate = 2;
+						m_headingRate = 12.5f;
+						if (padUsed->TargetJustDown() || padUsed->WeaponJustDown()) {
+							m_fRotationCur = CGeneral::LimitRadianAngle(m_fRotationCur);
+							float limitedRotDest = m_fRotationDest;
+							if (m_fRotationCur - PI > m_fRotationDest)
+								limitedRotDest += 2 * PI;
+							else if (PI + m_fRotationCur < m_fRotationDest)
+								limitedRotDest -= 2 * PI;
+							m_fRotationCur += (limitedRotDest - m_fRotationCur) / 2;
+						}
 					}
 				} else {
 					m_fRotationDest = limitedCam;
@@ -1652,6 +1676,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 				}
 			}
 		}
+#undef CAN_AIM_3RD_PERSON
 #undef CAN_AIM_WITH_ARM
 	}
 	if (changedHeadingRate == 1) {
@@ -1659,17 +1684,17 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		RestoreHeadingRate();
 	}
 	if (pointedGun == 1) {
-		if (m_nPedState == PED_ATTACK || m_nPedState == PED_AIMGUN) {
-			if (!padUsed->GetWeapon() && (m_pedIK.m_flags & CPedIK::GUN_POINTED_SUCCESSFULLY) == 0) {
-				float limitedCam = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
-
-				SetAimFlag(limitedCam);
-				((CPlayerPed*)this)->FPSMoveHeading() = TheCamera.Find3rdPersonQuickAimPitch();
-				m_bFreeAimActive = true;
-			}
+		if (m_nPedState == PED_ATTACK && padUsed->GetWeapon()) {
+			float limitedCam = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
+			SetAimFlag(limitedCam);
+			((CPlayerPed*)this)->FPSMoveHeading() = TheCamera.Find3rdPersonQuickAimPitch();
+			m_bFreeAimActive = true;
 		} else {
 			pointedGun = 0;
-			ClearPointGunAt();
+			if (m_nPedState == PED_AIMGUN)
+				ClearPointGunAt();
+			else
+				m_bFreeAimActive = false;
 		}
 	}
 #endif

@@ -297,16 +297,31 @@ CPed::PointGunAt(void)
 {
 	CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	float animLoopStart = weaponInfo->m_fAnimLoopStart;
+	float frameFire = weaponInfo->m_fAnimFrameFire;
 	CAnimBlendAssociation *weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_ID_FIRE);
 	if (!weaponAssoc || weaponAssoc->m_BlendDelta < 0.0f) {
-		if (weaponInfo->IsFlagSet(WEAPONFLAG_CROUCHFIRE)) {
-			weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(weaponInfo));
-			animLoopStart = weaponInfo->m_fAnim2LoopStart;
+		if (weaponInfo->IsFlagSet(WEAPONFLAG_CROUCHFIRE) || (bCrouchWhenShooting && bIsDucking)) {
+			CAnimBlendAssociation *crouchAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(weaponInfo));
+			if (crouchAssoc && crouchAssoc->m_BlendDelta >= 0.0f) {
+				weaponAssoc = crouchAssoc;
+				animLoopStart = weaponInfo->m_fAnim2LoopStart;
+				frameFire = weaponInfo->m_fAnim2FrameFire;
+			}
 		}
 	}
 
-	if (weaponAssoc && weaponAssoc->m_CurrentTime > animLoopStart * 0.4f) {
-		weaponAssoc->SetCurrentTime(animLoopStart);
+	float effectiveLoopStart = animLoopStart;
+	if (effectiveLoopStart <= 0.01f) {
+		if (frameFire > 0.01f)
+			effectiveLoopStart = frameFire;
+		else if (weaponAssoc && weaponAssoc->m_BlendHier && weaponAssoc->m_BlendHier->m_fTotalTime > 0.0f)
+			effectiveLoopStart = weaponAssoc->m_BlendHier->m_fTotalTime * 0.25f;
+		else
+			effectiveLoopStart = 0.15f;
+	}
+
+	if (weaponAssoc && weaponAssoc->m_CurrentTime > effectiveLoopStart * 0.4f) {
+		weaponAssoc->SetCurrentTime(effectiveLoopStart);
 		weaponAssoc->m_Flags &= ~ANIMATION_IS_PLAYING;
 
 		if (bIsDucking)

@@ -49,6 +49,18 @@ static std::vector<uint8> TexturedMod(const char *name)
 	std::vector<uint8> dff = br::buildDummyDff();
 	return EncryptDffToMod(TexturedTree(dff.data(), dff.size(), name));
 }
+static std::vector<uint8> UvAnimPrefixedTexturedMod(const char *name)
+{
+	std::vector<uint8> dff = br::buildDummyDff();
+	std::vector<uint8> textured = TexturedTree(dff.data(), dff.size(), name);
+	std::vector<uint8> uvStruct;
+	PutU32(uvStruct, 0); // 0 animations in rwUVANIMDICT
+	std::vector<uint8> uvDict = Chunk(0x2Bu, Chunk(0x01u, uvStruct));
+	std::vector<uint8> combined;
+	Append(combined, uvDict);
+	Append(combined, textured);
+	return EncryptDffToMod(combined);
+}
 static std::vector<uint8> MakeAstcBtxSized(uint32 w, uint32 h)
 {
 	static const uint8 kKtxMagic[12] = {
@@ -104,7 +116,8 @@ int main(int argc, char **)
 	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
 		{ "road_br_01.mod", TexturedMod("road_asphalt_br") },
 		{ "road_br_02.mod", TexturedMod("other_btx") },
-		{ "tree_br_01.mod", TexturedMod("tree_leaf_br") }
+		{ "tree_br_01.mod", TexturedMod("tree_leaf_br") },
+		{ "l1_pr_h26_candlea.mod", UvAnimPrefixedTexturedMod("road_asphalt_br") }
 	}, false));
 	WriteFileBytes("custom/zip/textures/roads.astc.bpc", MakeZip({
 		{ "road_asphalt_br.btx", MakeAstcBtx() },
@@ -117,9 +130,9 @@ int main(int argc, char **)
 	CTxdStore::Initialise();
 	int slot = CTxdStore::AddTxdSlot("shared_native");
 	CTxdStore::Create(slot);
-	for(int id = 100; id <= 102; ++id){
+	for(int id = 100; id <= 103; ++id){
 		CBaseModelInfo *mi = CModelInfo::AddSimpleModel(id);
-		const char *mname = id == 100 ? "road_br_01" : (id == 101 ? "road_br_02" : "tree_br_01");
+		const char *mname = id == 100 ? "road_br_01" : (id == 101 ? "road_br_02" : (id == 102 ? "tree_br_01" : "l1_pr_h26_candlea"));
 		mi->SetModelName(mname);
 		mi->SetTexDictionary("shared_native");
 	}
@@ -179,6 +192,25 @@ int main(int argc, char **)
 		"upgraded full .btx clears brFlags preview bit 0x01");
 	RwTextureDestroy(treeTex);
 	Check(g_liveRwTextures == 3, "upgraded preview texture kept in TexDB cache without extra copies");
+
+	// Model 103 starts with rwUVANIMDICT (0x2B) before rwCLUMP (0x10) — previously rejected as "not a clump".
+	g_lastResolvedTex = nullptr;
+	Check(CCustomModels::CanServe(103), "CanServe accepts rwUVANIMDICT-prefixed .mod clump");
+	Check(CCustomModels::Load(103), "Load succeeds for rwUVANIMDICT-prefixed .mod clump");
+	Check(g_lastResolvedTex != nullptr && g_lastResolvedTex->raster != nullptr,
+		"rwUVANIMDICT-prefixed .mod resolved its TexDB texture");
+	RwTextureDestroy(g_lastResolvedTex);
+
+	// Validate br::validateClumpForGame rejects rwUVANIMDICT followed by an empty CLUMP (0 atomics).
+	{
+		std::vector<uint8> uvStruct; PutU32(uvStruct, 0);
+		std::vector<uint8> badStream = Chunk(0x2Bu, Chunk(0x01u, uvStruct));
+		std::vector<uint8> emptyClumpStruct; PutU32(emptyClumpStruct, 0); PutU32(emptyClumpStruct, 0); PutU32(emptyClumpStruct, 0);
+		Append(badStream, Chunk(0x10u, Chunk(0x01u, emptyClumpStruct)));
+		std::string why;
+		Check(!br::validateClumpForGame(badStream.data(), badStream.size(), why),
+			"validateClumpForGame still rejects rwUVANIMDICT followed by empty clump");
+	}
 #endif
 	int absent = CTxdStore::AddTxdSlot("no_custom_model");
 	for(int i = 0; i < 8; ++i)

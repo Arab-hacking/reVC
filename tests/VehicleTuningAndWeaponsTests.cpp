@@ -278,6 +278,49 @@ static void TestParseWeaponIdeFormats(void)
 		"6-col SA weapon IDE parsed");
 }
 
+static void TestExtraBpcWeaponCatalogInference(void)
+{
+	std::set<int32> boundModelIds;
+	boundModelIds.insert(274); // colt45 already bound
+	boundModelIds.insert(280); // m4 already bound
+
+	std::set<std::string> existingNames;
+	existingNames.insert("colt45");
+	existingNames.insert("m4");
+
+	std::vector<ExtraWeaponModelDesc> extras;
+	extras.push_back({ 274, "colt45", "colt45" });          // duplicate bound modelId -> skipped
+	extras.push_back({ 273, "missile", "rocketla" });       // internal helper -> skipped
+	extras.push_back({ 294, "minigun2", "minigun" });       // internal helper -> skipped
+	extras.push_back({ 291, "bomb", "bomb" });              // internal helper -> skipped
+	extras.push_back({ 4901, "shovel", "ped" });
+	extras.push_back({ 4902, "poolcue", "ped" });
+	extras.push_back({ 4903, "cuntgun", "rifle" });
+	extras.push_back({ 4904, "spraycan", "spraycan" });
+	extras.push_back({ 4905, "fire_ex", "flame" });
+	extras.push_back({ 4906, "heatseek", "rocket" });
+	extras.push_back({ 4907, "ak74", "rifle" });
+	extras.push_back({ 4908, "glock17", "colt45" });
+
+	std::vector<WeaponCatalogEntry> catalog;
+	AppendExtraWeaponCatalogEntries(boundModelIds, existingNames, extras, catalog);
+	Check(catalog.size() == 8, "all 8 extra common.bpc weap models appended without duplicates or helpers");
+
+	auto findByName = [&](const char *nm) -> const WeaponCatalogEntry* {
+		for(size_t i = 0; i < catalog.size(); i++)
+			if(catalog[i].name == nm) return &catalog[i];
+		return nil;
+	};
+	Check(findByName("ak74") && findByName("ak74")->weaponType == WEAPONTYPE_RUGER, "ak74 inferred as rifle");
+	Check(findByName("cuntgun") && findByName("cuntgun")->weaponType == WEAPONTYPE_RUGER, "cuntgun inferred as rifle");
+	Check(findByName("glock17") && findByName("glock17")->weaponType == WEAPONTYPE_COLT45, "glock17 inferred as handgun");
+	Check(findByName("heatseek") && findByName("heatseek")->weaponType == WEAPONTYPE_ROCKETLAUNCHER, "heatseek inferred as rocketlauncher");
+	Check(findByName("spraycan") && findByName("spraycan")->weaponType == WEAPONTYPE_FLAMETHROWER, "spraycan inferred as area effect");
+	Check(findByName("fire_ex") && findByName("fire_ex")->weaponType == WEAPONTYPE_FLAMETHROWER, "fire_ex inferred as area effect");
+	Check(findByName("shovel") && findByName("shovel")->weaponType == WEAPONTYPE_BASEBALLBAT, "shovel inferred as melee");
+	Check(findByName("poolcue") && findByName("poolcue")->weaponType == WEAPONTYPE_BASEBALLBAT, "poolcue inferred as melee");
+}
+
 int main(void)
 {
 	TestNitroPhysicsAndGasFallback();
@@ -285,6 +328,7 @@ int main(void)
 	TestTuningCatalogBuilder();
 	TestWeaponCatalogAndStreamingPlan();
 	TestParseWeaponIdeFormats();
+	TestExtraBpcWeaponCatalogInference();
 	std::printf("VehicleTuningAndWeaponsTests: ALL PASSED\n");
 	return 0;
 }

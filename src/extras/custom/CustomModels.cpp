@@ -1951,14 +1951,23 @@ struct ModPlan
 
 static std::map<std::string, ModPlan> customModPlans;
 
-// root chunk of the converted model has to be a clump
+// root chunk of the converted model has to be a clump (optionally preceded by rwID_UVANIMDICT)
 static bool
 IsClumpStream(const std::vector<uint8> &dff)
 {
-	if(dff.size() < 12)
-		return false;
-	uint32 id = (uint32)dff[0] | ((uint32)dff[1] << 8) | ((uint32)dff[2] << 16) | ((uint32)dff[3] << 24);
-	return id == 0x10;	// rwID_CLUMP
+	size_t off = 0;
+	for(int step = 0; step < 4 && off + 12 <= dff.size(); step++){
+		uint32 id = (uint32)dff[off+0] | ((uint32)dff[off+1] << 8) | ((uint32)dff[off+2] << 16) | ((uint32)dff[off+3] << 24);
+		if(id == 0x10) // rwID_CLUMP
+			return true;
+		if(id != 0x2B) // rwID_UVANIMDICT
+			return false;
+		uint32 sz = (uint32)dff[off+4] | ((uint32)dff[off+5] << 8) | ((uint32)dff[off+6] << 16) | ((uint32)dff[off+7] << 24);
+		if((uint64)off + 12u + (uint64)sz > dff.size())
+			return false;
+		off += 12u + (size_t)sz;
+	}
+	return false;
 }
 
 // A ped model is always read through the clump loader. Unlike ordinary model
@@ -3418,6 +3427,7 @@ static const PreparedModel *s_activeBpcModel = nil;
 static std::string s_activeBpcModelKey;
 static int32 s_activeBpcTxdSlot = -1;
 static bool s_resolvingTerrainMask = false;
+static bool s_resolvingReplacemeFallback = false;
 #ifdef LIBRW
 static rw::Texture *(*s_origBpcFindCB)(const char *name) = nil;
 #endif
@@ -3433,6 +3443,13 @@ ResolveBpcTexDbOnly(const char *name)
 	const CustomSource *tmbSrc  = FindTexDbTmbSource(name);
 	if(fullSrc == nil && tmbSrc == nil)
 		return nil;
+#ifdef CUSTOM_BPC_ARCHIVES
+	if(!s_resolvingReplacemeFallback){
+		std::string reqKey = ToLower(name);
+		customBtxRequested.insert(reqKey);
+		customBtxMissing.erase(reqKey);
+	}
+#endif
 
 	const std::string texDbKey = fullSrc ? BtxCacheKey(*fullSrc) : BtxCacheKey(*tmbSrc);
 	std::map<std::string, BpcTexDbLiveEntry>::iterator liveIt = s_bpcTexDbMap.find(texDbKey);
@@ -3668,7 +3685,14 @@ BpcDirectTexFindCB(const char *name)
 	// 4. Original TextureDatabase::GetTexture fallback ("replaceme") only when
 	// neither TexDB nor native/parent dictionaries contain the texture.
 	if(!s_resolvingTerrainMask && ToLower(name) != "replaceme"){
-		if(RwTexture *fallback = ResolveBpcTexDbOnly("replaceme"))
+#ifdef CUSTOM_BPC_ARCHIVES
+		if(!s_resolvingReplacemeFallback)
+			customBtxMissing.insert(ToLower(name));
+#endif
+		s_resolvingReplacemeFallback = true;
+		RwTexture *fallback = ResolveBpcTexDbOnly("replaceme");
+		s_resolvingReplacemeFallback = false;
+		if(fallback)
 			return fallback;
 	}
 	return nil;
@@ -3695,6 +3719,7 @@ EndBpcModelTexScope(void)
 #ifdef LIBRW
 	if(--s_bpcTexScopeDepth <= 0){
 		s_bpcTexScopeDepth = 0;
+		s_resolvingReplacemeFallback = false;
 		if(rw::Texture::findCB == BpcDirectTexFindCB)
 			rw::Texture::findCB = s_origBpcFindCB;
 		s_origBpcFindCB = nil;
@@ -4299,6 +4324,8 @@ CCustomModels::Shutdown(void)
 	customMods.clear();
 	customBtx.clear();
 	customBtxByPath.clear();
+	customBtxRequested.clear();
+	customBtxMissing.clear();
 	customCls.clear();
 	customAnims.clear();
 	customDff.clear();
@@ -5177,6 +5204,12 @@ LoadAndroidBpcTxdSlot(int32 slot, const std::string &key)
 		const char *slotName = CTxdStore::GetTxdName(slot);
 		const CustomSource *src = FindTexDbFullSource(slotName ? slotName : key.c_str());
 		const CustomSource *tmbSrc = FindTexDbTmbSource(slotName ? slotName : key.c_str());
+		if(src || tmbSrc){
+#ifdef CUSTOM_BPC_ARCHIVES
+			customBtxRequested.insert(key);
+			customBtxMissing.erase(key);
+#endif
+		}
 		if(src){
 			std::string ckey = BtxCacheKey(*src);
 			if(s_bpcImmediateTexDepth > 0 || HasPreparedRawBtx(ckey) || tmbSrc == nil){

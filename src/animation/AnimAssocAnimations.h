@@ -435,7 +435,7 @@ static const char* aPythonbadAnimations[] = { // 0x8A8058
 };
 
 static const char* aColt45Animations[] = { // 0x8A8068
-    "colt45_fire",
+    "colt45_fire_2hands",
     "colt45_crouchfire",
     "colt45_reload",
     "colt45_crouchreload",

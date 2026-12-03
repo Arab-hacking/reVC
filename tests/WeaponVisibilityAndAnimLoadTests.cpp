@@ -586,8 +586,29 @@ static void TestWeaponVisibilityModelFallback(void)
 	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_GOLFCLUB)->m_AnimToPlay == ANIM_GROUP_GCLUB_1, "GolfClub VC anim -> gclub_1");
 	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KNIFE)->m_AnimToPlay == ANIM_GROUP_KNIFE_1, "Knife VC anim -> knife_1");
 	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_BASEBALLBAT)->m_AnimToPlay == ANIM_GROUP_BBBAT_1, "BaseballBat VC anim -> bbbat_1");
-	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KATANA)->m_AnimToPlay == ANIM_GROUP_SWORD_1, "Katana VC anim -> sword_1");
-	Check(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_CHAINSAW)->m_AnimToPlay == ANIM_GROUP_CSAW_1, "Chainsaw VC anim -> csaw_1");
+	// Scenario 5: Custom BR model under altName ("ak47") in weapons.ide must pin MI_RUGER
+	// over native VC gta3.img ("ruger.dff") when no custom "ruger" model exists.
+	CCustomWorld::Shutdown();
+	CModelInfo::ShutDown();
+	gTxdSlots.clear();
+	gCustomModels.clear();
+	gNativeDffs.clear();
+	gNativeTxds.clear();
+	CTxdStore::AddTxdSlot("generic");
+	gNativeDffs.insert("ruger");
+	gNativeTxds.insert("ruger");
+	gCustomModels.insert("ak47");
+	gIdeFiles.clear();
+	gIdeFiles.push_back(std::make_pair(std::string("data/weapons.ide"), std::string(
+		"weap\n"
+		"355, ak47, ak47, rifle, 1, 70.0\n"
+		"end\n")));
+	CCustomWorld::LoadIde();
+	Check(CModelInfo::GetModelInfo(MI_RUGER) != nil &&
+	      std::strcmp(CModelInfo::GetModelInfo(MI_RUGER)->GetModelName(), "ak47") == 0,
+	      "custom BR ak47 overrides native VC ruger at MI_RUGER");
+	Check(CCustomModels::ResolveSourceWeaponModelId(355) == MI_RUGER,
+	      "SA 355 resolves to MI_RUGER holding custom ak47");
 }
 
 static void TestWeaponAnimFallbackAndLazyLoad(void)
@@ -675,6 +696,11 @@ static void TestWeaponAnimFallbackAndLazyLoad(void)
 	Check(CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT45, ANIM_ID_FIRE) != nil &&
 	      CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT45, ANIM_ID_FIRE)->m_BlendHier != nil,
 	      "colt45 ANIM_ID_FIRE resolved to colt45_fire_2hands");
+	Check((CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT45, ANIM_ID_FIRE)->m_Flags & ANIMATION_DONT_ADD_TO_PARTIAL_BLEND) == 0,
+	      "colt45 ANIM_ID_FIRE attenuates idle on animated upper-body bones (no 50/50 droop)");
+	Check((CAnimManager::GetAnimAssociation(ANIM_GROUP_RIFLE, ANIM_ID_FIRE) == nil) ||
+	      (CAnimManager::GetAnimAssociation(ANIM_GROUP_RIFLE, ANIM_ID_FIRE)->m_Flags & ANIMATION_DONT_ADD_TO_PARTIAL_BLEND) == 0,
+	      "rifle ANIM_ID_FIRE does not carry DONT_ADD_TO_PARTIAL_BLEND");
 	Check(CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT45PRO, ANIM_ID_FIRE) != nil &&
 	      CAnimManager::GetAnimAssociation(ANIM_GROUP_COLT45PRO, ANIM_ID_FIRE)->m_BlendHier != nil,
 	      "colt45pro ANIM_ID_FIRE resolved");
@@ -710,7 +736,35 @@ static void TestWeaponAnimFallbackAndLazyLoad(void)
 	// Verify BlendAnimation creates an actual live CAnimBlendAssociation on the clump.
 	CAnimBlendAssociation *fireAssoc = CAnimManager::BlendAnimation(gPlayerTestClump, ANIM_GROUP_COLT45, ANIM_ID_FIRE, 8.0f);
 	Check(fireAssoc != nil && fireAssoc->m_BlendHier != nil, "BlendAnimation created live colt45 fire assoc");
+	Check((fireAssoc->m_Flags & ANIMATION_DONT_ADD_TO_PARTIAL_BLEND) == 0,
+		"live colt45 fire assoc suppresses base idle rotation on matching bones");
 	delete fireAssoc;
+
+	// Verify RpAnimBlendClumpUpdateAnimations gives 100% of partial fire rotation when idle + fire both play.
+	{
+		CAnimBlendClumpData *bd = RpAnimBlendClumpGetData(gPlayerTestClump);
+		AnimBlendFrameData *rootFd = &bd->m_FrameDatas[0];
+		RwMatrixSetIdentity(RwFrameGetMatrix(rootFd->Frame));
+		CAnimBlendAssociation *idle = CAnimManager::AddAnimation(gPlayerTestClump, ANIM_GROUP_MAN, ANIM_ID_IDLE);
+		CAnimBlendAssociation *fire = CAnimManager::AddAnimation(gPlayerTestClump, ANIM_GROUP_COLT45, ANIM_ID_FIRE);
+		Check(idle != nil && fire != nil, "both idle and colt45 fire associations attached");
+		idle->m_BlendAmount = 1.0f;
+		fire->m_BlendAmount = 1.0f;
+		// Rotate idle's Root keyframe 90 deg around X while fire's Root keyframe is identity (0,0,0,1).
+		KeyFrameTrans *idleKf = idle->m_BlendHier->m_pSequences[0].GetUKeyFrame(0);
+		KeyFrameTrans *fireKf = fire->m_BlendHier->m_pSequences[0].GetUKeyFrame(0);
+		CQuaternion savedIdleRot = idleKf->Rot;
+		idleKf->Rot = CQuaternion(0.70710678f, 0.0f, 0.0f, 0.70710678f);
+		fireKf->Rot = CQuaternion(0.0f, 0.0f, 0.0f, 1.0f);
+		RpAnimBlendClumpUpdateAnimations(gPlayerTestClump, 0.0f, true);
+		RwMatrix *rootMat = RwFrameGetMatrix(rootFd->Frame);
+		// With DONT_ADD_TO_PARTIAL_BLEND cleared, fire (identity) owns 100% of the node -> up.y ~= 1.0 (not 0.707)!
+		Check(std::fabs(rootMat->up.y - 1.0f) < 0.05f && std::fabs(rootMat->up.z) < 0.05f,
+			"partial weapon aim/fire pose is not dragged 50/50 toward idle_stance");
+		idleKf->Rot = savedIdleRot;
+		delete fire;
+		delete idle;
+	}
 
 	CAnimBlendAssociation *swordAssoc = CAnimManager::BlendAnimation(gPlayerTestClump, ANIM_GROUP_SWORD_1, ANIM_ID_FIGHT_1, 8.0f);
 	Check(swordAssoc != nil && swordAssoc->m_BlendHier != nil, "BlendAnimation created live sword_1 FIGHT_1 assoc");

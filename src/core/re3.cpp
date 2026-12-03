@@ -59,6 +59,9 @@
 #include "VehicleTuningHelpers.h"
 #include "WeaponCatalogHelpers.h"
 #ifdef CUSTOM_MODELS
+#include "CustomWorld.h"
+#endif
+#ifdef CUSTOM_MODELS
 #include "CustomModels.h"
 #endif
 
@@ -1006,9 +1009,11 @@ static std::vector<int32> s_wheelPartIds[NUM_WHEELS];
 static std::vector<std::string> s_wheelOptionNames[NUM_WHEELS];
 static std::vector<const char *> s_wheelOptionPtrs[NUM_WHEELS];
 
-static std::vector<eWeaponType> s_weaponCatalogTypes;
+static std::vector<WeaponCatalogEntry> s_weaponCatalogEntries;
 static std::vector<std::string> s_weaponCatalogNames;
 static std::vector<const char *> s_weaponCatalogPtrs;
+static size_t s_weaponCatalogModelCount = 0;
+static size_t s_weaponCatalogBoundCount = 0;
 static int32 s_selectedWeaponIndex = 0;
 static int32 s_selectedWeaponAmmo = 500;
 
@@ -1542,8 +1547,9 @@ RemoveAllTuningCmd(void)
 }
 
 static void
-GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
+GivePlayerWeaponWithStreaming(const WeaponCatalogEntry &entry, int32 requestedAmmo, bool showHud)
 {
+	eWeaponType wt = entry.weaponType;
 	CPlayerPed *ped = FindPlayerPed();
 	if(ped == nil || !IsSelectablePlayerWeapon(wt))
 		return;
@@ -1551,8 +1557,9 @@ GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
 	if(wi == nil)
 		return;
 
+	const int32 primaryModelId = (entry.modelId >= 0) ? entry.modelId : wi->m_nModelId;
 	std::vector<int32> modelIds;
-	CollectWeaponModelsToPreload(wi->m_nModelId, wi->m_nModel2Id, wt, MI_BOMB, modelIds);
+	CollectWeaponModelsToPreload(primaryModelId, wi->m_nModel2Id, wt, MI_BOMB, modelIds);
 
 	std::vector<uint8> prevFlags(modelIds.size(), 0);
 	std::vector<bool> requested(modelIds.size(), false);
@@ -1584,6 +1591,7 @@ GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
 
 	int32 finalAmmo = ResolveRequestedWeaponAmmo(wi->m_nWeaponSlot, requestedAmmo);
 	ped->GiveWeapon(wt, (uint32)finalAmmo, true);
+	ped->SetSlotWeaponModelOverride((int32)wi->m_nWeaponSlot, entry.modelId);
 
 	for(size_t i = 0; i < modelIds.size(); i++){
 		if(requested[i] && !(prevFlags[i] & STREAMFLAGS_DONT_REMOVE))
@@ -1594,18 +1602,29 @@ GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
 		ped->SetCurrentWeapon(wt);
 
 	if(showHud){
+		const char *label = !entry.name.empty() ? entry.name.c_str() : CWeaponInfo::GetWeaponName(wt);
 		char msg[96];
-		snprintf(msg, sizeof(msg), "Weapon given: %s (%d)", CWeaponInfo::GetWeaponName(wt), finalAmmo);
+		snprintf(msg, sizeof(msg), "Weapon given: %s (%d)", label, finalAmmo);
 		SetTuningHelpMessage(msg);
 	}
 }
 
 static void
+GivePlayerWeaponWithStreaming(eWeaponType wt, int32 requestedAmmo, bool showHud)
+{
+	WeaponCatalogEntry entry;
+	entry.weaponType = wt;
+	entry.modelId = -1;
+	entry.name = CWeaponInfo::GetWeaponName(wt);
+	GivePlayerWeaponWithStreaming(entry, requestedAmmo, showHud);
+}
+
+static void
 GiveSelectedWeaponCmd(void)
 {
-	if(s_selectedWeaponIndex < 0 || s_selectedWeaponIndex >= (int32)s_weaponCatalogTypes.size())
+	if(s_selectedWeaponIndex < 0 || s_selectedWeaponIndex >= (int32)s_weaponCatalogEntries.size())
 		return;
-	GivePlayerWeaponWithStreaming(s_weaponCatalogTypes[(size_t)s_selectedWeaponIndex], s_selectedWeaponAmmo, true);
+	GivePlayerWeaponWithStreaming(s_weaponCatalogEntries[(size_t)s_selectedWeaponIndex], s_selectedWeaponAmmo, true);
 }
 
 static void
@@ -1627,30 +1646,111 @@ ClearAllWeaponsCmd(void)
 	}
 }
 
+enum { MAX_QUICK_GIVE_WEAPON_CALLBACKS = 128 };
+
 template<int Idx>
 static void OnQuickGiveWeapon(void)
 {
-	if(Idx >= 0 && Idx < (int)s_weaponCatalogTypes.size())
-		GivePlayerWeaponWithStreaming(s_weaponCatalogTypes[(size_t)Idx], s_selectedWeaponAmmo, true);
+	if(Idx >= 0 && Idx < (int)s_weaponCatalogEntries.size())
+		GivePlayerWeaponWithStreaming(s_weaponCatalogEntries[(size_t)Idx], s_selectedWeaponAmmo, true);
 }
 
-static const TriggerFunc kQuickGiveWeaponCallbacks[WEAPONTYPE_TOTALWEAPONS] = {
-	OnQuickGiveWeapon<0>,  OnQuickGiveWeapon<1>,  OnQuickGiveWeapon<2>,  OnQuickGiveWeapon<3>,
-	OnQuickGiveWeapon<4>,  OnQuickGiveWeapon<5>,  OnQuickGiveWeapon<6>,  OnQuickGiveWeapon<7>,
-	OnQuickGiveWeapon<8>,  OnQuickGiveWeapon<9>,  OnQuickGiveWeapon<10>, OnQuickGiveWeapon<11>,
-	OnQuickGiveWeapon<12>, OnQuickGiveWeapon<13>, OnQuickGiveWeapon<14>, OnQuickGiveWeapon<15>,
-	OnQuickGiveWeapon<16>, OnQuickGiveWeapon<17>, OnQuickGiveWeapon<18>, OnQuickGiveWeapon<19>,
-	OnQuickGiveWeapon<20>, OnQuickGiveWeapon<21>, OnQuickGiveWeapon<22>, OnQuickGiveWeapon<23>,
-	OnQuickGiveWeapon<24>, OnQuickGiveWeapon<25>, OnQuickGiveWeapon<26>, OnQuickGiveWeapon<27>,
-	OnQuickGiveWeapon<28>, OnQuickGiveWeapon<29>, OnQuickGiveWeapon<30>, OnQuickGiveWeapon<31>,
-	OnQuickGiveWeapon<32>, OnQuickGiveWeapon<33>, OnQuickGiveWeapon<34>, OnQuickGiveWeapon<35>,
-	OnQuickGiveWeapon<36>
+#define QUICK_WEAP_CB_8(base) \
+	OnQuickGiveWeapon<(base)+0>, OnQuickGiveWeapon<(base)+1>, OnQuickGiveWeapon<(base)+2>, OnQuickGiveWeapon<(base)+3>, \
+	OnQuickGiveWeapon<(base)+4>, OnQuickGiveWeapon<(base)+5>, OnQuickGiveWeapon<(base)+6>, OnQuickGiveWeapon<(base)+7>
+
+static const TriggerFunc kQuickGiveWeaponCallbacks[MAX_QUICK_GIVE_WEAPON_CALLBACKS] = {
+	QUICK_WEAP_CB_8(0),   QUICK_WEAP_CB_8(8),   QUICK_WEAP_CB_8(16),  QUICK_WEAP_CB_8(24),
+	QUICK_WEAP_CB_8(32),  QUICK_WEAP_CB_8(40),  QUICK_WEAP_CB_8(48),  QUICK_WEAP_CB_8(56),
+	QUICK_WEAP_CB_8(64),  QUICK_WEAP_CB_8(72),  QUICK_WEAP_CB_8(80),  QUICK_WEAP_CB_8(88),
+	QUICK_WEAP_CB_8(96),  QUICK_WEAP_CB_8(104), QUICK_WEAP_CB_8(112), QUICK_WEAP_CB_8(120)
 };
+#undef QUICK_WEAP_CB_8
+
+static void
+RebuildWeaponCatalogMenu(bool force)
+{
+	size_t weaponModelCount = 0;
+	std::vector<ExtraWeaponModelDesc> extraModels;
+	for(int32 id = 0; id < MODELINFOSIZE; id++){
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+		if(mi && mi->GetModelType() == MITYPE_WEAPON){
+			weaponModelCount++;
+			ExtraWeaponModelDesc desc;
+			desc.modelId = id;
+			desc.name = mi->GetModelName();
+#ifdef CUSTOM_MODELS
+			desc.animHint = CCustomWorld::GetWeaponIdeAnimName(id);
+#endif
+			extraModels.push_back(desc);
+		}
+	}
+	std::vector<eWeaponType> baseTypes = GetSelectablePlayerWeaponTypes();
+	std::set<int32> boundModelIds;
+	for(size_t i = 0; i < baseTypes.size(); i++){
+		CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(baseTypes[i]);
+		if(wi){
+			if(wi->m_nModelId >= 0)
+				boundModelIds.insert(wi->m_nModelId);
+			if(wi->m_nModel2Id >= 0)
+				boundModelIds.insert(wi->m_nModel2Id);
+		}
+	}
+	if(!force && weaponModelCount == s_weaponCatalogModelCount &&
+	   boundModelIds.size() == s_weaponCatalogBoundCount &&
+	   !s_weaponCatalogEntries.empty())
+		return;
+	s_weaponCatalogModelCount = weaponModelCount;
+	s_weaponCatalogBoundCount = boundModelIds.size();
+
+	std::set<std::string> existingNamesLower;
+	s_weaponCatalogEntries.clear();
+	for(size_t i = 0; i < baseTypes.size(); i++){
+		eWeaponType wt = baseTypes[i];
+		WeaponCatalogEntry entry;
+		entry.weaponType = wt;
+		entry.modelId = -1;
+		entry.name = CWeaponInfo::GetWeaponName(wt);
+		existingNamesLower.insert(LowerWeaponCatalogStr(entry.name.c_str()));
+		s_weaponCatalogEntries.push_back(entry);
+	}
+	AppendExtraWeaponCatalogEntries(boundModelIds, existingNamesLower, extraModels, s_weaponCatalogEntries);
+
+	s_weaponCatalogNames.clear();
+	s_weaponCatalogPtrs.clear();
+	for(size_t i = 0; i < s_weaponCatalogEntries.size(); i++)
+		s_weaponCatalogNames.push_back(s_weaponCatalogEntries[i].name);
+	for(size_t i = 0; i < s_weaponCatalogNames.size(); i++)
+		s_weaponCatalogPtrs.push_back(s_weaponCatalogNames[i].c_str());
+
+	if(s_selectedWeaponIndex < 0 || s_selectedWeaponIndex >= (int32)s_weaponCatalogEntries.size())
+		s_selectedWeaponIndex = 0;
+
+	DebugMenuClearMenu("Weapons");
+	if(!s_weaponCatalogPtrs.empty()){
+		DebugMenuEntry *e = DebugMenuAddVar("Weapons", "Selected Weapon", &s_selectedWeaponIndex, nil,
+			1, 0, (int32)s_weaponCatalogPtrs.size() - 1, s_weaponCatalogPtrs.data());
+		DebugMenuEntrySetWrap(e, true);
+	}
+	DebugMenuAddVar("Weapons", "Ammo", &s_selectedWeaponAmmo, nil, 50, 1, 9999, nil);
+	DebugMenuAddCmd("Weapons", "Give & Equip Selected", GiveSelectedWeaponCmd);
+	DebugMenuAddCmd("Weapons", "Weapon Set 1 (Thug)", WeaponCheat1);
+	DebugMenuAddCmd("Weapons", "Weapon Set 2 (Pro)", WeaponCheat2);
+	DebugMenuAddCmd("Weapons", "Weapon Set 3 (Nutter)", WeaponCheat3);
+	DebugMenuAddCmd("Weapons", "Give All (Best per Slot)", GiveBestArsenalCmd);
+	DebugMenuAddCmd("Weapons", "Clear All Weapons", ClearAllWeaponsCmd);
+
+	for(size_t i = 0; i < s_weaponCatalogEntries.size() && i < MAX_QUICK_GIVE_WEAPON_CALLBACKS; i++){
+		DebugMenuAddCmd("Weapons|Quick Give Single Weapon",
+			s_weaponCatalogNames[i].c_str(), kQuickGiveWeaponCallbacks[i]);
+	}
+}
 
 static void
 OnDebugMenuOpened(void)
 {
 	RefreshVehicleTuningCatalog();
+	RebuildWeaponCatalogMenu(false);
 }
 
 void
@@ -1908,32 +2008,8 @@ extern bool gbRenderWorld2;
 		DebugMenuEntrySetWrap(e, true);
 		DebugMenuAddCmd("Vehicle Tuning", "Refresh Catalog for Current Car", RefreshVehicleTuningCatalog);
 
-		// Weapons (individual weapon picker + quick sets 1/2/3)
-		s_weaponCatalogTypes = GetSelectablePlayerWeaponTypes();
-		s_weaponCatalogNames.clear();
-		s_weaponCatalogPtrs.clear();
-		for(size_t i = 0; i < s_weaponCatalogTypes.size(); i++)
-			s_weaponCatalogNames.push_back(CWeaponInfo::GetWeaponName(s_weaponCatalogTypes[i]));
-		for(size_t i = 0; i < s_weaponCatalogNames.size(); i++)
-			s_weaponCatalogPtrs.push_back(s_weaponCatalogNames[i].c_str());
-
-		if(!s_weaponCatalogPtrs.empty()){
-			e = DebugMenuAddVar("Weapons", "Selected Weapon", &s_selectedWeaponIndex, nil,
-				1, 0, (int32)s_weaponCatalogPtrs.size() - 1, s_weaponCatalogPtrs.data());
-			DebugMenuEntrySetWrap(e, true);
-		}
-		DebugMenuAddVar("Weapons", "Ammo", &s_selectedWeaponAmmo, nil, 50, 1, 9999, nil);
-		DebugMenuAddCmd("Weapons", "Give & Equip Selected", GiveSelectedWeaponCmd);
-		DebugMenuAddCmd("Weapons", "Weapon Set 1 (Thug)", WeaponCheat1);
-		DebugMenuAddCmd("Weapons", "Weapon Set 2 (Pro)", WeaponCheat2);
-		DebugMenuAddCmd("Weapons", "Weapon Set 3 (Nutter)", WeaponCheat3);
-		DebugMenuAddCmd("Weapons", "Give All (Best per Slot)", GiveBestArsenalCmd);
-		DebugMenuAddCmd("Weapons", "Clear All Weapons", ClearAllWeaponsCmd);
-
-		for(size_t i = 0; i < s_weaponCatalogTypes.size() && i < WEAPONTYPE_TOTALWEAPONS; i++){
-			DebugMenuAddCmd("Weapons|Quick Give Single Weapon",
-				s_weaponCatalogNames[i].c_str(), kQuickGiveWeaponCallbacks[i]);
-		}
+		// Weapons (individual weapon picker + quick sets 1/2/3 + extra common.bpc weap models)
+		RebuildWeaponCatalogMenu(true);
 
 		DebugMenuSetOnOpenCallback(OnDebugMenuOpened);
 		RefreshVehicleTuningCatalog();

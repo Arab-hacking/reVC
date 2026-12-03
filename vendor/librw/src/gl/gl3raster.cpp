@@ -507,13 +507,26 @@ uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
 		}
 	}
 
+	int32 uploadLevels = numLevels;
+	if(gl3Caps.gles && gl3Caps.glversion < 30){
+		// Without GL_TEXTURE_MAX_LEVEL on ES 2.0, upload mip0 only unless a full chain to 1x1 is present.
+		const KtxMipUploadSlice &last = levels[numLevels - 1];
+		if(numLevels > 1 && (last.width != 1 || last.height != 1))
+			uploadLevels = 1;
+	}
+
 	if(natras->texid != 0){
 		// Drop any stale rwStateCache binding for this raster before mutating
 		// its GL texture levels, hasAlpha, filterMode, or unflippedKtx flags.
 		evictRaster(raster);
-		if(natras->isCompressed != (isCompressed ? 1 : 0)){
-			// Changing between compressed and uncompressed storage on the same texture id
-			// can trigger driver glitches; recreate the GL texture object cleanly.
+		// Recreate the GL texture object whenever storage geometry or format changes
+		// (e.g. live .tmb 8x8 -> full .btx upgrade) so desktop GL drivers never stall
+		// waiting on in-flight draw calls bound to the old texture handle.
+		if(natras->isCompressed != (isCompressed ? 1 : 0) ||
+		   natras->internalFormat != uploadInternal ||
+		   raster->width != levels[0].width ||
+		   raster->height != levels[0].height ||
+		   natras->numLevels != (int8)uploadLevels){
 			glDeleteTextures(1, &natras->texid);
 			natras->texid = 0;
 		}
@@ -542,13 +555,6 @@ uploadKtxDirect(Raster *raster, int32 internalFormat, int32 format, int32 type,
 	}
 	raster->originalStride = raster->stride;
 
-	int32 uploadLevels = numLevels;
-	if(gl3Caps.gles && gl3Caps.glversion < 30){
-		// Without GL_TEXTURE_MAX_LEVEL on ES 2.0, upload mip0 only unless a full chain to 1x1 is present.
-		const KtxMipUploadSlice &last = levels[numLevels - 1];
-		if(numLevels > 1 && (last.width != 1 || last.height != 1))
-			uploadLevels = 1;
-	}
 	if(uploadLevels > 1)
 		raster->format |= Raster::MIPMAP;
 	else

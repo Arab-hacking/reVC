@@ -792,7 +792,7 @@ static CVector lerpVec(const CVector &a, const CVector &b, float t)
 template<bool IsCompressed, bool IsSkinned, bool ExtractVelocity, bool Extract3DVelocity>
 static void FrameUpdateCallBackT(AnimBlendFrameData *fd, AnimBlendUpdateData *c)
 {
-	const float partialScale = 1.0f - CalculateTotalBlendOfPartial(c, fd, true);
+	const float partialScale = Max(0.0f, 1.0f - CalculateTotalBlendOfPartial(c, fd, true));
 
 	const bool IsFixBugs = true;
 

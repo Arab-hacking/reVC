@@ -50,6 +50,7 @@ namespace {
 const int FIRST_BR_SLOT = 4900;
 std::map<int, int> modelSlots;
 std::map<int, int> weaponSlots;
+std::map<int, std::string> weaponIdeAnims;
 std::map<std::string, int> nameSlots;
 std::vector<bool> brSlots; // allocated after the game's heap is initialized
 struct AutoLodChain {
@@ -676,8 +677,7 @@ PinnedSlot(ModelInfoType type, const std::string &key, bool hasCop, bool hasMedi
             const StockWeaponSpec &spec = kStockWeaponSpecs[i];
             if(spec.altName && key == spec.altName &&
                defs.find(spec.name) == defs.end() &&
-               !CCustomModels::HasModelFile(spec.name) &&
-               !CCustomModels::HasNativeImgDff(spec.name))
+               !CCustomModels::HasModelFile(spec.name))
                 return spec.vcSourceId;
         }
     }
@@ -715,6 +715,7 @@ void CCustomWorld::LoadIde(void)
     ideLoaded = true;
     modelSlots.clear();
     weaponSlots.clear();
+    weaponIdeAnims.clear();
     nameSlots.clear();
     CCustomModels::SetSourceModelResolver(&CCustomWorld::ResolveSourceModelId);
     CCustomModels::SetWeaponSourceModelResolver(&CCustomWorld::ResolveWeaponSourceModelId);
@@ -783,6 +784,8 @@ void CCustomWorld::LoadIde(void)
                 if(wmi->m_lodDistances[0] < 50.0f)
                     wmi->m_lodDistances[0] = 50.0f;
                 weaponSources.emplace_back(m.id, key);
+                if(!m.anim.empty())
+                    weaponIdeAnims[old->second] = m.anim;
             }
             nameSlots[key] = old->second;
             reusedNative++;
@@ -965,8 +968,11 @@ void CCustomWorld::LoadIde(void)
         MatchModelString(key.c_str(), slot);
         existing.emplace(key, slot);
         nameSlots[key] = slot;
-        if(type == MITYPE_WEAPON)
+        if(type == MITYPE_WEAPON) {
             weaponSources.emplace_back(m.id, key);
+            if(!m.anim.empty())
+                weaponIdeAnims[slot] = m.anim;
+        }
         if(hasCustomDff)
             brSlots[slot] = true;
         installed++;
@@ -1471,6 +1477,12 @@ int CCustomWorld::ResolveWeaponSourceModelId(int sourceId)
     return -1;
 }
 
+const char *CCustomWorld::GetWeaponIdeAnimName(int slot)
+{
+    std::map<int, std::string>::const_iterator it = weaponIdeAnims.find(slot);
+    return it != weaponIdeAnims.end() ? it->second.c_str() : "";
+}
+
 void CCustomWorld::Shutdown(void)
 {
     CCustomModels::SetSourceModelResolver(nil);
@@ -1478,6 +1490,7 @@ void CCustomWorld::Shutdown(void)
     CPedModelInfo::SetFeetOffset(1.04f);
     modelSlots.clear();
     weaponSlots.clear();
+    weaponIdeAnims.clear();
     nameSlots.clear();
     lodChainByNearSlot.clear();
     lodTargetSlots.clear();

@@ -48,6 +48,18 @@
 #include "CutsceneShadow.h"
 #include "Clock.h"
 #include "Wanted.h"
+#include <array>
+#include <unordered_map>
+
+namespace {
+std::unordered_map<const CPed*, std::array<int32, TOTAL_WEAPON_SLOTS> > s_weaponModelOverrides;
+
+static void
+ClearPedWeaponModelOverrides(const CPed *ped)
+{
+	s_weaponModelOverrides.erase(ped);
+}
+} // namespace
 
 CPed *gapTempPedList[50];
 uint16 gnNumTempPedList;
@@ -444,6 +456,7 @@ CPed::~CPed(void)
 		m_pFire->Extinguish();
 
 	ClearWeapons();
+	ClearPedWeaponModelOverrides(this);
 	if (bCarPassenger)
 		CPopulation::ms_nTotalCarPassengerPeds--;
 	if (bMiamiViceCop)
@@ -854,17 +867,27 @@ CPed::SetMoveAnim(void)
 	if (!animAssoc) {
 		m_nStoredMoveState = m_nMoveState;
 		if (m_nMoveState == PEDMOVE_WALK || m_nMoveState == PEDMOVE_RUN || m_nMoveState == PEDMOVE_SPRINT) {
+			bool keepPlayerAim = IsPlayer() && m_nMoveState != PEDMOVE_SPRINT &&
+				(bIsAimingGun || m_nPedState == PED_AIMGUN);
+#ifdef FREE_CAM
+			if (IsPlayer() && m_nMoveState != PEDMOVE_SPRINT && ((CPlayerPed*)this)->m_bFreeAimActive)
+				keepPlayerAim = true;
+#endif
 			for (CAnimBlendAssociation *assoc = RpAnimBlendClumpGetFirstAssociation(GetClump(), ANIMATION_IS_PARTIAL);
 				assoc; assoc = RpAnimBlendGetNextAssociation(assoc, ANIMATION_IS_PARTIAL)) {
 
 				if (!(assoc->m_Flags & ANIMATION_IS_FINISH_AUTO_REMOVE)) {
+					if (keepPlayerAim && (assoc->m_AnimId == ANIM_ID_FIRE || assoc->m_AnimId == ANIM_ID_CROUCHFIRE))
+						continue;
 					assoc->m_BlendDelta = -2.0f;
 					assoc->m_Flags |= ANIMATION_IS_BLEND_AUTO_REMOVE;
 				}
 			}
 
-			ClearAimFlag();
-			ClearLookFlag();
+			if (!keepPlayerAim) {
+				ClearAimFlag();
+				ClearLookFlag();
+			}
 		}
 
 		switch (m_nMoveState) {
@@ -1299,7 +1322,7 @@ CPed::MoveHeadToLook(void)
 	} 
 
 	if (bIsLooking || bIsRestoringLook)
-		if (!CanUseTorsoWhenLooking())
+		if (!CanUseTorsoWhenLooking() || bIsAimingGun)
 			m_pedIK.m_flags |= CPedIK::LOOKAROUND_HEAD_ONLY;
 
 	if (m_pLookTarget) {
@@ -1422,6 +1445,8 @@ CPed::ClearAimFlag(void)
 		bIsAimingGun = false;
 		bIsRestoringGun = true;
 		m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
+		if (CanUseTorsoWhenLooking())
+			m_pedIK.m_flags &= ~CPedIK::LOOKAROUND_HEAD_ONLY;
 		m_lookTimer = 0;
 	}
 
@@ -4721,6 +4746,49 @@ CPed::GiveDelayedWeapon(eWeaponType weapon, uint32 ammo)
 	}
 }
 
+void
+CPed::SetSlotWeaponModelOverride(int32 slot, int32 modelId)
+{
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
+		return;
+	if (modelId < 0) {
+		auto it = s_weaponModelOverrides.find(this);
+		if (it != s_weaponModelOverrides.end()) {
+			it->second[(size_t)slot] = -1;
+			bool anySet = false;
+			for (size_t i = 0; i < TOTAL_WEAPON_SLOTS; i++) {
+				if (it->second[i] >= 0) {
+					anySet = true;
+					break;
+				}
+			}
+			if (!anySet)
+				s_weaponModelOverrides.erase(it);
+		}
+	} else {
+		auto it = s_weaponModelOverrides.find(this);
+		if (it == s_weaponModelOverrides.end()) {
+			std::array<int32, TOTAL_WEAPON_SLOTS> arr;
+			arr.fill(-1);
+			it = s_weaponModelOverrides.emplace(this, arr).first;
+		}
+		it->second[(size_t)slot] = modelId;
+	}
+	if (slot == m_currentWeapon && !bInVehicle && HasWeaponSlot(slot))
+		AddWeaponModel(GetEffectiveWeaponModelId(slot));
+}
+
+int32
+CPed::GetEffectiveWeaponModelId(int32 slot) const
+{
+	if (slot < 0 || slot >= TOTAL_WEAPON_SLOTS)
+		return -1;
+	auto it = s_weaponModelOverrides.find(this);
+	if (it != s_weaponModelOverrides.end() && it->second[(size_t)slot] >= 0)
+		return it->second[(size_t)slot];
+	return CWeaponInfo::GetWeaponInfo(m_weapons[slot].m_eWeaponType)->m_nModelId;
+}
+
 int32
 CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 {
@@ -4747,12 +4815,13 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 			if (CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))
 				ammo += GetWeapon(slot).m_nAmmoTotal;
 
-			RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon(slot).m_eWeaponType)->m_nModelId);
+			RemoveWeaponModel(GetEffectiveWeaponModelId(slot));
 			GetWeapon(slot).Shutdown();
 		}
+		SetSlotWeaponModelOverride(slot, -1);
 		GetWeapon(slot).Initialise(weaponType, ammo);
 		if (slot == m_currentWeapon && !bInVehicle) {
-			AddWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
+			AddWeaponModel(GetEffectiveWeaponModelId(slot));
 		}
 	}
 	CStreaming::EnsureAnimGroupLoaded(CWeaponInfo::GetWeaponInfo(weaponType)->m_AnimToPlay, false);
@@ -4778,8 +4847,7 @@ CPed::SetCurrentWeapon(int slot)
 
 	CWeaponInfo* weaponInfo;
 	if (m_currentWeapon < TOTAL_WEAPON_SLOTS && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED) {
-		weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
-		RemoveWeaponModel(weaponInfo->m_nModelId);
+		RemoveWeaponModel(GetEffectiveWeaponModelId(m_currentWeapon));
 	}
 	m_currentWeapon = slot;
 
@@ -4789,7 +4857,7 @@ CPed::SetCurrentWeapon(int slot)
 	if (HasWeaponSlot(slot)) {
 		weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 		CStreaming::EnsureAnimGroupLoaded(weaponInfo->m_AnimToPlay, IsPlayer());
-		AddWeaponModel(weaponInfo->m_nModelId);
+		AddWeaponModel(GetEffectiveWeaponModelId(slot));
 	}
 }
 
@@ -4853,6 +4921,7 @@ void
 CPed::ClearWeapons(void)
 {
 	RemoveWeaponModel(-1);
+	ClearPedWeaponModelOverrides(this);
 	for (int i = 0; i < ARRAY_SIZE(m_weapons); i++) {
 		GetWeapon(i).Shutdown();
 	}
@@ -4867,8 +4936,7 @@ CPed::RemoveWeaponWhenEnteringVehicle(void)
 			m_storedWeapon = GetWeapon()->m_eWeaponType;
 		SetCurrentWeapon(GetWeapon(5).m_eWeaponType);
 	} else {
-		CWeaponInfo *ourWeapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
-		RemoveWeaponModel(ourWeapon->m_nModelId);
+		RemoveWeaponModel(GetEffectiveWeaponModelId(m_currentWeapon));
 	}
 }
 void
@@ -4883,7 +4951,7 @@ CPed::ReplaceWeaponWhenExitingVehicle(void)
 			m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
 		}
 	} else {
-		AddWeaponModel(CWeaponInfo::GetWeaponInfo(weaponType)->m_nModelId);
+		AddWeaponModel(GetEffectiveWeaponModelId(m_currentWeapon));
 	}
 }
 
@@ -4920,7 +4988,9 @@ CPed::PreRender(void)
 	// then vetoes the hierarchy update for the frame, so the half-rotation it
 	// just wrote into the breast bones survives. Without this the player's chest
 	// tears away from the shoulder whenever the arm goes past horizontal.
-	if (GetModelIndex() == MI_PLAYER) {
+	if (GetModelIndex() == MI_PLAYER || (IsPlayer() && PedModelInfo() && PedModelInfo()->UsesSAAnimations())) {
+		if (!bCalledPreRender)
+			UpdateRpHAnim();
 		ShoulderBoneRotation(GetClump());
 		bDontUpdateHierarchy = true;
 	}

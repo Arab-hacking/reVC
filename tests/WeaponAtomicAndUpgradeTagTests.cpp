@@ -712,9 +712,59 @@ int main(void)
 		TEST_CHECK(CPed::GetFireAnimGround(&gunWi, false) == ANIM_ID_CROUCHFIRE);
 		TEST_CHECK(CPed::Get3rdFireAnim(&gunWi) == ANIM_ID_FIRE);
 
+		// G: CPed::SetSlotWeaponModelOverride equips extra common.bpc weapon models
+		//    into a slot and clears cleanly on replacement or ClearWeapons().
+		CWeaponModelInfo extraWeapon;
+		extraWeapon.Init();
+		extraWeapon.SetModelName("ak74");
+		extraWeapon.SetNumAtomics(1);
+		extraWeapon.SetLodDistances(lodDists);
+		RpAtomic *extraProtoAtomic = RpAtomicCreate();
+		RpAtomicSetGeometry(extraProtoAtomic, protoGeom, 0);
+		RwFrame *extraProtoFrame = RwFrameCreate();
+		RpAtomicSetFrame(extraProtoAtomic, extraProtoFrame);
+		extraWeapon.SetAtomic(0, extraProtoAtomic);
+		CVisibilityPlugins::SetAtomicModelInfo(extraProtoAtomic, &extraWeapon);
+		gPendingWeapon = &extraWeapon;
+		CModelInfo::AddWeaponModel(4952);
+
+		gDummyWeaponInfo.m_nWeaponSlot = WEAPONSLOT_HANDGUN;
+		gDummyWeaponInfo.m_nModelId = 4950;
+		ped->GiveWeapon(WEAPONTYPE_COLT45, 50, true);
+		ped->SetCurrentWeapon(WEAPONTYPE_COLT45);
+		TEST_CHECK(ped->GetEffectiveWeaponModelId(WEAPONSLOT_HANDGUN) == 4950);
+		TEST_CHECK(ped->m_wepModelID == 4950);
+		ped->SetSlotWeaponModelOverride(WEAPONSLOT_HANDGUN, 4950);
+		TEST_CHECK(ped->GetEffectiveWeaponModelId(WEAPONSLOT_HANDGUN) == 4950);
+		ped->SetSlotWeaponModelOverride(WEAPONSLOT_HANDGUN, 4952);
+		TEST_CHECK(ped->GetEffectiveWeaponModelId(WEAPONSLOT_HANDGUN) == 4952);
+		ped->SetCurrentWeapon(WEAPONTYPE_COLT45);
+		TEST_CHECK(ped->m_wepModelID == 4952 && ped->m_pWeaponModel != nil);
+		// Switching weapon type in that slot clears override back to stock model
+		ped->GiveWeapon(WEAPONTYPE_PYTHON, 40, true);
+		TEST_CHECK(ped->GetEffectiveWeaponModelId(WEAPONSLOT_HANDGUN) == 4950);
+		ped->SetSlotWeaponModelOverride(WEAPONSLOT_HANDGUN, 4952);
+		ped->ClearWeapons();
+		TEST_CHECK(ped->GetEffectiveWeaponModelId(WEAPONSLOT_HANDGUN) == 4950); // override removed, returns gDummyWeaponInfo.m_nModelId
+		gDummyWeaponInfo.m_nModelId = -1;
+		gDummyWeaponInfo.m_nWeaponSlot = 0;
+
+		// H: Aiming suppresses torso-look fight (LOOKAROUND_HEAD_ONLY) in MoveHeadToLook(),
+		//    and ClearAimFlag() restores torso look capability when standing.
+		ped->SetLookFlag(0.5f, true, true);
+		TEST_CHECK((ped->m_pedIK.m_flags & CPedIK::LOOKAROUND_HEAD_ONLY) == 0);
+		ped->SetAimFlag(0.5f);
+		TEST_CHECK(ped->bIsAimingGun);
+		ped->MoveHeadToLook();
+		TEST_CHECK((ped->m_pedIK.m_flags & CPedIK::LOOKAROUND_HEAD_ONLY) != 0);
+		ped->ClearAimFlag();
+		TEST_CHECK(!ped->bIsAimingGun);
+		TEST_CHECK((ped->m_pedIK.m_flags & CPedIK::LOOKAROUND_HEAD_ONLY) == 0);
+
 		gActiveSkinHier = nil;
 		skinHier->destroy();
 		RpGeometryDestroy(protoGeom);
+		extraWeapon.DeleteRwObject();
 		goodWeapon.DeleteRwObject();
 		delete ped;
 		CPools::ShutDown();

@@ -518,6 +518,9 @@ static inline bool validateClumpForGame(const uint8_t* p, size_t n, std::string&
     const uint8_t* end = p + n;
     BrChunk root; const uint8_t* after;
     if (!brChunkAt(p, end, root, after)) return true;      // не разобрались — не бракуем
+    for (int step = 0; step < 4 && root.id == rwUVANIMDICT; step++) {
+        if (!brChunkAt(after, end, root, after)) return true;
+    }
     if (root.id != rwCLUMP) return true;                   // не clump — пусть решает игра
 
     int atomics = 0, atomicsWithGeom = 0, geomsChecked = 0, nonEmptyGeoms = 0;

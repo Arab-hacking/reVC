@@ -748,6 +748,8 @@ public:
 	void ClearAttack(void);
 	bool IsPedHeadAbovePos(float zOffset);
 	void RemoveWeaponModel(int modelId);
+	void SetSlotWeaponModelOverride(int32 slot, int32 modelId);
+	int32 GetEffectiveWeaponModelId(int32 slot) const;
 	void SetCurrentWeapon(eWeaponType weaponType);
 	void SetCurrentWeapon(int weapon);
 	void Duck(void);
