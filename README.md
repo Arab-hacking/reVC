@@ -251,4 +251,4 @@ All effects are opt-in unless noted. Edit the indicated INI files or use the BM-
 
 ### Windows build package
 
-The Windows CI artifact includes the executable, required runtime DLLs, build metadata, and the complete `config/` directory. Download the ZIP artifact named `reVC-v2v-windows-<commit>` from the **V2V Windows artifacts** workflow, then keep `config/` beside `reVC.exe` when extracting it.
+The Windows CI artifact is a single ZIP containing the executable, required runtime DLLs, build metadata, and the complete `config/` directory at its root. Download the artifact named `reVC-v2v-windows-<commit>` from the **V2V Windows artifacts** workflow; extract it once and keep `config/` beside `reVC.exe`.
