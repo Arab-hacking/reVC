@@ -1,0 +1,108 @@
+name: V2V Windows artifacts
+
+on:
+  push:
+    branches:
+      - arena/20e51ae2-revc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.label }} · Windows x64 · Release
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline-ea8d135
+            ref: ea8d135c2293259488bd96e59f29cb064ec7dbdf
+          - label: toggles-1e605a9
+            ref: 1e605a9
+    steps:
+      - name: Checkout requested revision and submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          submodules: recursive
+
+      - name: Checkout current config package
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: current-config
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build GLFW with the hosted VS2022 toolchain
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 3.3.2 https://github.com/glfw/glfw.git glfw-src
+          cmake -S glfw-src -B glfw-build -A x64 `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            -DGLFW_BUILD_EXAMPLES=OFF `
+            -DGLFW_BUILD_TESTS=OFF `
+            -DGLFW_BUILD_DOCS=OFF `
+            -DUSE_MSVC_RUNTIME_LIBRARY_DLL=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build glfw-build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force glfw-sdk/include, glfw-sdk/lib-vc2022 | Out-Null
+          Copy-Item glfw-src/include/GLFW glfw-sdk/include/ -Recurse -Force
+          Copy-Item glfw-build/src/Release/glfw3.lib glfw-sdk/lib-vc2022/ -Force
+
+      - name: Generate VS2022 solution with Premake
+        shell: pwsh
+        run: |
+          ./premake5.exe vs2022 --with-librw --no-full-paths --glfwdir64=glfw-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build reVC Release x64 GL3/GLFW/OAL
+        shell: pwsh
+        run: |
+          & msbuild build/reVC.sln /m `
+            /p:Configuration=Release `
+            /p:Platform=win-amd64-librw_gl3_glfw-oal `
+            /fl "/flp:logfile=msbuild.log;verbosity=normal"
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            $errors = Select-String -Path msbuild.log -Pattern '(: error [A-Z]+[0-9]+:|error MSB[0-9]+:)' | Select-Object -First 30
+            if ($errors) {
+              $errors | ForEach-Object { Write-Host "::error::$($_.Line)" }
+            } else {
+              Get-Content msbuild.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            exit $buildExit
+          }
+
+      - name: Stage executable, symbols, runtime DLLs, and build metadata
+        shell: pwsh
+        run: |
+          $output = "bin/win-amd64-librw_gl3_glfw-oal/Release"
+          if (!(Test-Path "$output/reVC.exe")) { throw "Missing $output/reVC.exe" }
+          if (!(Test-Path "$output/reVC.pdb")) { throw "Missing $output/reVC.pdb" }
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item "$output/reVC.exe", "$output/reVC.pdb" artifact/ -Force
+          Copy-Item vendor/mpg123/dist/Win64/libmpg123-0.dll, vendor/openal-soft/dist/Win64/OpenAL32.dll artifact/ -Force
+          Copy-Item current-config/config artifact/config -Recurse -Force
+          @(
+            "label=${{ matrix.label }}",
+            "build_commit=$(git rev-parse HEAD)",
+            "config_commit=$(git -C current-config rev-parse HEAD)",
+            "configuration=Release",
+            "platform=win-amd64-librw_gl3_glfw-oal",
+            "executable_sha256=$((Get-FileHash artifact/reVC.exe -Algorithm SHA256).Hash.ToLower())"
+          ) | Set-Content artifact/build-info.txt
+          $archive = "reVC-${{ matrix.label }}-${{ github.sha }}.zip"
+          Compress-Archive -Path artifact/* -DestinationPath $archive -CompressionLevel Optimal -Force
+
+      - name: Upload build archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: reVC-${{ matrix.label }}-${{ github.sha }}
+          path: reVC-${{ matrix.label }}-${{ github.sha }}.zip
+          if-no-files-found: error
+          retention-days: 30
