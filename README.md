@@ -248,3 +248,7 @@ All effects are opt-in unless noted. Edit the indicated INI files or use the BM-
 6. **ACES HDR highlight rolloff:** `hdr_target.enabled=on` and `tonemap_aces.enabled=on`; use a controlled bright source and capture a matched off reference. This is the intended path for the outstanding >4.0 HDR runtime proof.
 7. **LUT + final grade:** `lut_grade.enabled=on` and `postfx_final.enabled=on`, then compare each independently before combining to identify which layer changes the image.
 8. **BM-006 isolation:** launch with `--v2v-test-profile=all-off`, then use `--v2v-sky=on`, `--v2v-sun-shadows=on`, `--v2v-water-reflections=on`, or `--v2v-color-grade=on` one at a time. These are test controls, not persistent feature configs.
+
+### Windows build package
+
+The Windows CI artifact includes the executable, required runtime DLLs, build metadata, and the complete `config/` directory. Download the ZIP artifact named `reVC-v2v-windows-<commit>` from the **V2V Windows artifacts** workflow, then keep `config/` beside `reVC.exe` when extracting it.
