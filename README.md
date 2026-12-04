@@ -97,6 +97,10 @@ others can easily be achieved (increasing limis, see `config.h`),
 others will simply have to be rewritten and integrated into the code directly.
 Sorry for the inconvenience.
 
+## Ariane map editor
+
+Press **F6** in-game to launch the [Ariane](https://github.com/Dryxio/ariane) map editor. Install Ariane beside reVC or set `ARIANE_PATH` to its executable. Ariane runs as a separate application and still requires compatible GTA Vice City data files. See [the integration guide](docs/ARIANE_INTEGRATION.md) for setup details.
+
 ## Building from Source  
 
 When using premake, you may want to point GTA_VC_RE_DIR environment variable to GTA Vice City root folder if you want the executable to be moved there via post-build script.

@@ -3,6 +3,10 @@
 #include "ControllerConfig.h"
 #include "Frontend.h"
 #include "Camera.h"
+#include "main.h"
+#include "Messages.h"
+#include "Font.h"
+#include "ArianeLauncher.h"
 
 #include "rwcore.h"
 #include "skeleton.h"
@@ -22,6 +26,16 @@ HandleKeyDown(RsKeyStatus *keyStatus)
 	
 	if ( c != rsNULL )
 	{
+		// Ariane is a standalone map editor. Launch it with the game's working
+		// directory so it can discover the Vice City data files.
+		if (c == rsF6) {
+			const char *message = LaunchArianeEditor()
+				? "Ariane editor launched"
+				: "Ariane not found - set ARIANE_PATH to its executable";
+			AsciiToUnicode(message, gUString);
+			CMessages::AddMessage(gUString, 3000, 0);
+		}
+
 		switch (c)
 		{
 			case rsESC:
