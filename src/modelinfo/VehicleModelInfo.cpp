@@ -2380,6 +2380,7 @@ ConfigureVehicleMaterialReflectionCB(RpMaterial *material, void *data)
 			in.saShininess = ext->saShininess;
 			in.hasSaSpec = ext->hasSaSpec;
 			in.saSpecularity = ext->saSpecularity;
+			ext->matRole = customveh::ClassifyVehicleMaterial(in);
 		}
 	}
 #endif
@@ -2478,18 +2479,44 @@ CVehicleModelInfo::SetEnvironmentMap(void)
 				ConfigureAtomicReflectionCB(wheelmi->m_atomics[i], nil);
 				SetEnvironmentMapCB(wheelmi->m_atomics[i], nil);
 #ifdef EXTENDED_PIPELINES
-				if(wheelmi->m_atomics[i])
+				if(wheelmi->m_atomics[i]){
+					CustomPipes::SmoothVehicleAtomicNormals((rw::Atomic*)wheelmi->m_atomics[i]);
 					CustomPipes::AttachVehiclePipe((rw::Atomic*)wheelmi->m_atomics[i]);
+				}
 #endif
 			}
 		}
 	}
 
 #ifdef EXTENDED_PIPELINES
+	CustomPipes::SmoothVehicleClumpNormals(m_clump);
 	CustomPipes::AttachVehiclePipe(m_clump);
-	for(i = 0; i < m_numComps; i++)
-		if(m_comps[i])
+	for(i = 0; i < m_numComps; i++){
+		if(m_comps[i]){
+			CustomPipes::SmoothVehicleAtomicNormals((rw::Atomic*)m_comps[i]);
 			CustomPipes::AttachVehiclePipe((rw::Atomic*)m_comps[i]);
+		}
+	}
+#endif
+}
+
+void
+CVehicleModelInfo::ConfigureUpgradeAtomic(RpAtomic *atomic)
+{
+	if(atomic == nil)
+		return;
+	if(pMatFxIdentityFrame == nil){
+		RwV3d axis = { 1.0f, 0.0f, 0.0f };
+		pMatFxIdentityFrame = RwFrameCreate();
+		RwMatrixRotate(RwFrameGetMatrix(pMatFxIdentityFrame), &axis, 60.0f, rwCOMBINEREPLACE);
+		RwFrameUpdateObjects(pMatFxIdentityFrame);
+		RwFrameGetLTM(pMatFxIdentityFrame);
+	}
+	ConfigureAtomicReflectionCB(atomic, this);
+	SetEnvironmentMapCB(atomic, nil);
+#ifdef EXTENDED_PIPELINES
+	CustomPipes::SmoothVehicleAtomicNormals((rw::Atomic*)atomic);
+	CustomPipes::AttachVehiclePipe((rw::Atomic*)atomic);
 #endif
 }
 
@@ -2507,24 +2534,31 @@ CVehicleModelInfo::LoadEnvironmentMaps(void)
 		RwTextureSetFilterMode(gpWhiteTexture, rwFILTERLINEAR);
 	}
 	if(gpFallbackEnvTexture == nil){
-		RwImage *img = RwImageCreate(16, 16, 32);
-		RwUInt8 *pixels = (RwUInt8*)RwMalloc(16 * 16 * 4);
-		for(int y = 0; y < 16; y++){
-			float t = (float)y / 15.0f;
-			// Smooth sky-to-horizon reflection fallback for MatFX
-			RwUInt8 r = (RwUInt8)(155.0f + 75.0f * t);
-			RwUInt8 g = (RwUInt8)(190.0f + 45.0f * t);
-			RwUInt8 b = (RwUInt8)(235.0f + 15.0f * t);
-			for(int x = 0; x < 16; x++){
-				int idx = (y * 16 + x) * 4;
-				pixels[idx + 0] = r;
-				pixels[idx + 1] = g;
-				pixels[idx + 2] = b;
+		const int sz = 64;
+		RwImage *img = RwImageCreate(sz, sz, 32);
+		RwUInt8 *pixels = (RwUInt8*)RwMalloc(sz * sz * 4);
+		for(int y = 0; y < sz; y++){
+			float v = (float)y / (float)(sz - 1);
+			for(int x = 0; x < sz; x++){
+				float u = (float)x / (float)(sz - 1);
+				// Rich sky-to-horizon-to-ground gradient with subtle sun lobe for MatFX fallback
+				float horizon = expf(-powf((v - 0.48f) * 5.0f, 2.0f));
+				float skyMix = 1.0f - Clamp(v * 1.15f, 0.0f, 1.0f);
+				float sunDx = u - 0.35f;
+				float sunDy = v - 0.25f;
+				float sunGlow = expf(-(sunDx * sunDx + sunDy * sunDy) * 18.0f);
+				float rf = 62.0f + 130.0f * skyMix + 58.0f * horizon + 55.0f * sunGlow;
+				float gf = 72.0f + 148.0f * skyMix + 55.0f * horizon + 48.0f * sunGlow;
+				float bf = 84.0f + 165.0f * skyMix + 42.0f * horizon + 28.0f * sunGlow;
+				int idx = (y * sz + x) * 4;
+				pixels[idx + 0] = (RwUInt8)Min(rf, 255.0f);
+				pixels[idx + 1] = (RwUInt8)Min(gf, 255.0f);
+				pixels[idx + 2] = (RwUInt8)Min(bf, 255.0f);
 				pixels[idx + 3] = 255;
 			}
 		}
 		RwImageSetPixels(img, pixels);
-		RwImageSetStride(img, 16 * 4);
+		RwImageSetStride(img, sz * 4);
 		RwImageSetPalette(img, nil);
 		RwInt32 w, h, d, fmt;
 		RwImageFindRasterFormat(img, rwRASTERTYPETEXTURE, &w, &h, &d, &fmt);

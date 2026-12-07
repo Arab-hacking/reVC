@@ -122,8 +122,9 @@ const char *matfx_env_frag_src =
 "	float ggxAlpha = max(1.0e-4, linRough * linRough);\n"
 
 "	vec3 roughR = BR_GetRoughReflectionVec(reflect(-V, N), N, ggxAlpha);\n"
-"	vec2 envUV = (u_texMatrix * vec4(roughR, 1.0)).xy;\n"
-"	vec3 envLin = BR_SRGBtoLINEAR(texture(tex1, envUV)).rgb * v_envColor.rgb;\n"
+"	vec2 envUV = clamp((u_texMatrix * vec4(roughR, 1.0)).xy, vec2(0.01), vec2(0.99));\n"
+"	vec3 matfxEnvTint = mix(vec3(0.92), v_envColor.rgb, 0.25);\n"
+"	vec3 envLin = BR_SRGBtoLINEAR(texture(tex1, envUV)).rgb * matfxEnvTint;\n"
 "	vec3 snowColSrgb = BR_ApplySnow(texCol.rgb, v_worldPos, N, u_emissiveStrength.z);\n"
 "	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowColSrgb, 1.0)).rgb * max(v_color.rgb, vec3(0.0));\n"
 "	float whitePoint = max(u_skyAmbient.a, 2.5);\n"

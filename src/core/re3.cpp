@@ -598,6 +598,12 @@ bool LoadINISettings()
 #ifdef EXTENDED_PIPELINES
 	ReadIniIfExists("CustomPipesValues", "NeoVehicleShininess", &CustomPipes::VehicleShininess);
 	ReadIniIfExists("CustomPipesValues", "NeoVehicleSpecularity", &CustomPipes::VehicleSpecularity);
+	ReadIniIfExists("CustomPipesValues", "PaintClearcoat", &CustomPipes::PaintClearcoat);
+	ReadIniIfExists("CustomPipesValues", "PaintRoughness", &CustomPipes::PaintRoughness);
+	ReadIniIfExists("CustomPipesValues", "PaintMetallic", &CustomPipes::PaintMetallic);
+	ReadIniIfExists("CustomPipesValues", "PaintPearl", &CustomPipes::PaintPearl);
+	ReadIniIfExists("CustomPipesValues", "PaintFlakes", &CustomPipes::PaintFlakes);
+	ReadIniIfExists("CustomPipesValues", "EnvReflectionMult", &CustomPipes::EnvReflectionMult);
 	ReadIniIfExists("CustomPipesValues", "RimlightMult", &CustomPipes::RimlightMult);
 	ReadIniIfExists("CustomPipesValues", "LightmapMult", &CustomPipes::LightmapMult);
 	ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
@@ -732,6 +738,12 @@ void SaveINISettings()
 #ifdef EXTENDED_PIPELINES
 	StoreIni("CustomPipesValues", "NeoVehicleShininess", CustomPipes::VehicleShininess);
 	StoreIni("CustomPipesValues", "NeoVehicleSpecularity", CustomPipes::VehicleSpecularity);
+	StoreIni("CustomPipesValues", "PaintClearcoat", CustomPipes::PaintClearcoat);
+	StoreIni("CustomPipesValues", "PaintRoughness", CustomPipes::PaintRoughness);
+	StoreIni("CustomPipesValues", "PaintMetallic", CustomPipes::PaintMetallic);
+	StoreIni("CustomPipesValues", "PaintPearl", CustomPipes::PaintPearl);
+	StoreIni("CustomPipesValues", "PaintFlakes", CustomPipes::PaintFlakes);
+	StoreIni("CustomPipesValues", "EnvReflectionMult", CustomPipes::EnvReflectionMult);
 	StoreIni("CustomPipesValues", "RimlightMult", CustomPipes::RimlightMult);
 	StoreIni("CustomPipesValues", "LightmapMult", CustomPipes::LightmapMult);
 	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
@@ -1925,6 +1937,12 @@ extern bool gbRenderWorld2;
 		DebugMenuEntrySetWrap(e, true);
 		DebugMenuAddVar("Render", "Neo Vehicle Shininess", &CustomPipes::VehicleShininess, nil, 0.1f, 0, 1.0f);
 		DebugMenuAddVar("Render", "Neo Vehicle Specularity", &CustomPipes::VehicleSpecularity, nil, 0.1f, 0, 1.0f);
+		DebugMenuAddVar("Render", "Car Paint Clearcoat", &CustomPipes::PaintClearcoat, nil, 0.05f, 0.0f, 2.0f);
+		DebugMenuAddVar("Render", "Car Paint Roughness", &CustomPipes::PaintRoughness, nil, 0.01f, 0.02f, 0.45f);
+		DebugMenuAddVar("Render", "Car Paint Metallic", &CustomPipes::PaintMetallic, nil, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Render", "Car Paint Pearl", &CustomPipes::PaintPearl, nil, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Render", "Car Paint Flakes", &CustomPipes::PaintFlakes, nil, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Render", "Env Reflection Mult", &CustomPipes::EnvReflectionMult, nil, 0.05f, 0.0f, 3.0f);
 		DebugMenuAddVarBool8("Render", "Neo Ped Rim light enable", &CustomPipes::RimlightEnable, nil);
 		DebugMenuAddVar("Render", "Mult", &CustomPipes::RimlightMult, nil, 0.1f, 0, 1.0f);
 		DebugMenuAddVarBool8("Render", "Neo World Lightmaps enable", &CustomPipes::LightmapEnable, nil);

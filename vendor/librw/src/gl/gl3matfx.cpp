@@ -153,6 +153,7 @@ matfxEnvRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits, uin
 
 	drawBrInstWithSmoothAlpha(header, inst, m);
 	finishBrMaterialForMesh(prevCull, restoreCull);
+	setTexture(1, nil);
 
 	rw::SetRenderState(SRCBLEND, BLENDSRCALPHA);
 }

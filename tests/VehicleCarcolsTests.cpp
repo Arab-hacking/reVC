@@ -114,6 +114,8 @@ namespace CustomPipes {
 	rw::int32 CustomMatOffset = 0;
 	void AttachVehiclePipe(rw::Atomic *) {}
 	void AttachVehiclePipe(rw::Clump *) {}
+	void SmoothVehicleAtomicNormals(rw::Atomic *, float) {}
+	void SmoothVehicleClumpNormals(rw::Clump *, float) {}
 }
 
 static std::string gTestCarmodsLegacy;

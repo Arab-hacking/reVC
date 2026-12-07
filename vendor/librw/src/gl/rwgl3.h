@@ -219,6 +219,13 @@ bool32 getAlphaTest(void);
 void bindFramebuffer(uint32 fbo);
 uint32 bindTexture(uint32 texid);
 
+uint32 createEnvCubemap(int32 size);
+void destroyEnvCubemap(uint32 texid);
+bool32 attachEnvCubemapFace(Raster *camColorRaster, uint32 cubemapTexId, int32 face);
+void restoreCameraColorAttachment(Raster *camColorRaster);
+void generateEnvCubemapMips(uint32 cubemapTexId);
+void bindEnvCubemapStage(int32 stage, uint32 cubemapTexId);
+
 void flushCache(void);
 
 #ifdef ANDROID

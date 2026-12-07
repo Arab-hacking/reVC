@@ -3532,6 +3532,7 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 			// The rim is a wheel mesh, so it is drawn through the SA wheel
 			// callback that applies the model's wheel scale and spin.
 			CVisibilityPlugins::SetAtomicRenderCallback(wheelAtomic, CVisibilityPlugins::RenderSAWheelAtomicCB);
+			((CVehicleModelInfo*)GetModelInfo())->ConfigureUpgradeAtomic(wheelAtomic);
 		}
 		RwFrame *unusedFrame = RpAtomicGetFrame(atomic);
 		RpAtomicSetFrame(atomic, nil);
@@ -3585,6 +3586,7 @@ CVehicle::AddUpgrade(int32 modelIndex, int32 upgradeIndex)
 	}else{
 		CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailCB);
 	}
+	((CVehicleModelInfo*)GetModelInfo())->ConfigureUpgradeAtomic(atomic);
 }
 
 // Resolve which m_anUpgrades slot a part model fits on this vehicle and whether
@@ -3875,6 +3877,7 @@ CVehicle::AddReplacementUpgrade(int32 modelIndex, int32 nodeId)
 	CVisibilityPlugins::SetAtomicId(atomic, ATOMIC_FLAG_UPGRADE);
 	CVisibilityPlugins::SetAtomicUpgradeTag(atomic, UpgradeAtomicTag(modelIndex, mi->m_nVehicleMod));
 	CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailCB);
+	((CVehicleModelInfo*)GetModelInfo())->ConfigureUpgradeAtomic(atomic);
 }
 
 // SA CVehicle::RemoveReplacementUpgrade (0x6D39E0). The car's own part is not

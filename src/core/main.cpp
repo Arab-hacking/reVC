@@ -1550,6 +1550,10 @@ Idle(void *arg)
 
 		CWaterLevel::RenderReflection();
 
+#ifdef EXTENDED_PIPELINES
+		CustomPipes::EnvMapRender();
+#endif
+
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			if(!DoRWStuffStartOfFrame_Horizon(255, 255, 255, 255, 255, 255, 255))
 				goto popret;
@@ -1570,10 +1574,6 @@ Idle(void *arg)
 		tbStartTimer(0, "RenderScene");
 		RenderScene();
 		tbEndTimer("RenderScene");
-
-#ifdef EXTENDED_PIPELINES
-		CustomPipes::EnvMapRender();
-#endif
 
 		RenderDebugShit();
 		RenderEffects();

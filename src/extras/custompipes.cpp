@@ -3,6 +3,8 @@
 
 #ifdef EXTENDED_PIPELINES
 
+#include <vector>
+#include <math.h>
 #include "main.h"
 #include "RwHelper.h"
 #include "Lights.h"
@@ -17,12 +19,18 @@
 #include "Vehicle.h"
 #include "Clouds.h"
 #include "CustomSky.h"
-#ifdef ANDROID
-#include "Frontend.h"
+#include "ModelInfo.h"
+#include "SimpleModelInfo.h"
+#include "TimeModelInfo.h"
 #include "Timer.h"
-#endif
+#include "VisibilityPlugins.h"
+#include "ZoneCull.h"
+#include "Game.h"
+#include "Frontend.h"
+#include "custom/VehicleNormalSmooth.h"
 #ifdef CUSTOM_MODELS
 #include "SAStaticModel.h"
+#include "CustomModels.h"
 #endif
 #include "custompipes.h"
 
@@ -45,6 +53,7 @@ CustomMatCtor(void *object, int32, int32)
 	ext->hasSaSpec = false;
 	ext->saSpecularity = 0.0f;
 	memset(ext->saSpecTex, 0, sizeof(ext->saSpecTex));
+	ext->matRole = 0;
 	return object;
 }
 
@@ -60,6 +69,7 @@ CustomMatCopy(void *dst, void *src, int32, int32)
 	dstext->hasSaSpec = srcext->hasSaSpec;
 	dstext->saSpecularity = srcext->saSpecularity;
 	memcpy(dstext->saSpecTex, srcext->saSpecTex, sizeof(dstext->saSpecTex));
+	dstext->matRole = srcext->matRole;
 	return dst;
 }
 
@@ -107,11 +117,13 @@ SaCarSpecMatRead(rw::Stream *stream, int32 len, void *object, int32, int32)
 rw::TexDictionary *neoTxd;
 
 bool bRenderingEnvMap;
-#ifdef ANDROID
+#if defined(ANDROID) || (defined(RW_GL3) && defined(RW_OPENGL))
 int32 EnvMapSize = 256;
 #else
 int32 EnvMapSize = 512;
 #endif
+rw::uint32 EnvCubemapTex = 0;
+int32 EnvCubemapSize = 256;
 rw::Camera *EnvMapCam;
 rw::Texture *EnvMapTex;
 rw::Texture *EnvMaskTex;
@@ -142,11 +154,11 @@ CreateEnvMapCam(rw::World *world)
 					cam->frameBuffer = fbuf;
 					cam->zBuffer = zbuf;
 					cam->setFrame(frame);
-					cam->setNearPlane(0.1f);
+					cam->setNearPlane(0.35f);
 #ifdef ANDROID
 					cam->setFarPlane(300.0f);
 #else
-					cam->setFarPlane(350.0f);
+					cam->setFarPlane(380.0f);
 #endif
 					rw::V2d vw = { 1.35f, 1.35f };
 					cam->setViewWindow(&vw);
@@ -194,23 +206,162 @@ DestroyCam(rw::Camera *cam)
 	cam->destroy();
 }
 
-void
-RenderEnvMapScene(void)
+struct EnvEntityEntry {
+	CEntity *ent;
+	CVector center;
+	float radius;
+};
+
+static bool
+TryPrepareEnvEntity(CEntity *ent, const CVector &probePos, float maxDistSq, float skyFloaterMinZ, bool isBigBuilding, bool &outIsRoad, EnvEntityEntry &outEntry)
 {
-	CRenderer::RenderRoads();
-	CRenderer::RenderEverythingBarRoads();
-#ifdef ANDROID
-	if(FrontEndMenuManager.m_PrefsMobileGraphics >= CMenuManager::MOBILE_GFX_HIGH)
-		CRenderer::RenderFadingInEntities();
-#else
-	CRenderer::RenderFadingInEntities();
+	if(ent == nil || !ent->bIsVisible || ent->bIsSubway || ent->bUnderwater)
+		return false;
+	if(ent->m_scanCode == CWorld::GetCurrentScanCode())
+		return false;
+	ent->m_scanCode = CWorld::GetCurrentScanCode();
+
+	if(ent->m_area != CGame::currArea && ent->m_area != AREA_EVERYWHERE)
+		return false;
+
+	CBaseModelInfo *bmi = CModelInfo::GetModelInfo(ent->GetModelIndex());
+	if(bmi == nil)
+		return false;
+
+	if(ent->IsVehicle()){
+		CVehicle *veh = (CVehicle*)ent;
+		if(veh == FindPlayerVehicle())
+			return false;
+		float d2 = (ent->GetPosition() - probePos).MagnitudeSqr();
+		if(d2 < 4.2f * 4.2f || d2 > 60.0f * 60.0f)
+			return false;
+		if(ent->m_rwObject == nil)
+			return false;
+		outIsRoad = false;
+		outEntry.ent = ent;
+		outEntry.center = ent->GetBoundCentre();
+		outEntry.radius = Max(ent->GetBoundRadius(), 2.0f);
+		return true;
+	}
+
+	if(!bmi->IsSimple())
+		return false;
+
+	CSimpleModelInfo *smi = (CSimpleModelInfo*)bmi;
+	if(smi->m_alpha == 0 || smi->m_additive || smi->m_isSubway)
+		return false;
+
+	if(bmi->GetModelType() == MITYPE_TIME){
+		CTimeModelInfo *ti = (CTimeModelInfo*)bmi;
+		if(!CClock::GetIsTimeInRange(ti->GetTimeOn(), ti->GetTimeOff()))
+			return false;
+	}
+
+	float distSq = (ent->GetPosition() - probePos).MagnitudeSqr();
+	if(distSq > maxDistSq)
+		return false;
+
+	if(isBigBuilding){
+		float nearDist = smi->GetNearDistance();
+		if(!smi->m_isBigBuilding && distSq < nearDist * nearDist)
+			return false;
+		CSimpleModelInfo *nonLOD = smi->GetRelatedModel();
+		if(nonLOD != nil && nonLOD->GetRwObject() != nil && nonLOD->m_alpha == 255 && distSq < nearDist * nearDist)
+			return false;
+	}
+
+	CVector center = ent->GetBoundCentre();
+	float radius = Max(ent->GetBoundRadius(), 1.5f);
+	if((ent->IsBuilding() || ent->IsDummy()) && (center.z - radius) > skyFloaterMinZ)
+		return false;
+
+	if(ent->m_rwObject == nil){
+		if((ent->IsBuilding() || ent->IsObject() || ent->IsDummy()) && bmi->GetRwObject() != nil)
+			ent->CreateRwObject();
+		if(ent->m_rwObject == nil)
+			return false;
+	}
+
+	outIsRoad = ent->IsBuilding() && smi->m_wetRoadReflection;
+	outEntry.ent = ent;
+	outEntry.center = center;
+	outEntry.radius = radius;
+	return true;
+}
+
+static void
+CollectEnvList(CPtrList &list, const CVector &probePos, float maxDistSq, float skyFloaterMinZ, bool isBigBuilding,
+               std::vector<EnvEntityEntry> &roads, std::vector<EnvEntityEntry> &nonRoads)
+{
+	for(CPtrNode *node = list.first; node; node = node->next){
+		CEntity *ent = (CEntity*)node->item;
+		bool isRoad = false;
+		EnvEntityEntry entry;
+		if(TryPrepareEnvEntity(ent, probePos, maxDistSq, skyFloaterMinZ, isBigBuilding, isRoad, entry)){
+			if(isRoad)
+				roads.push_back(entry);
+			else
+				nonRoads.push_back(entry);
+		}
+	}
+}
+
+static void
+CollectEnvSceneEntities(const CVector &probePos, float nearScanRadius, float bigScanRadius,
+                        std::vector<EnvEntityEntry> &roads, std::vector<EnvEntityEntry> &nonRoads)
+{
+	roads.clear();
+	nonRoads.clear();
+
+	const float nearDistSq = nearScanRadius * nearScanRadius;
+	const float bigDistSq = bigScanRadius * bigScanRadius;
+	const float skyFloaterMinZ = probePos.z + 220.0f;
+
+	const int startSX = CWorld::GetSectorIndexX(probePos.x - nearScanRadius);
+	const int endSX = CWorld::GetSectorIndexX(probePos.x + nearScanRadius);
+	const int startSY = CWorld::GetSectorIndexY(probePos.y - nearScanRadius);
+	const int endSY = CWorld::GetSectorIndexY(probePos.y + nearScanRadius);
+
+	CWorld::AdvanceCurrentScanCode();
+
+	for(int sy = startSY; sy <= endSY; sy++){
+		for(int sx = startSX; sx <= endSX; sx++){
+			CSector *sec = CWorld::GetSector(sx, sy);
+			if(sec == nil)
+				continue;
+			CollectEnvList(sec->m_lists[ENTITYLIST_BUILDINGS], probePos, nearDistSq, skyFloaterMinZ, false, roads, nonRoads);
+			CollectEnvList(sec->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], probePos, nearDistSq, skyFloaterMinZ, false, roads, nonRoads);
+			CollectEnvList(sec->m_lists[ENTITYLIST_OBJECTS], probePos, nearDistSq, skyFloaterMinZ, false, roads, nonRoads);
+			CollectEnvList(sec->m_lists[ENTITYLIST_OBJECTS_OVERLAP], probePos, nearDistSq, skyFloaterMinZ, false, roads, nonRoads);
+			CollectEnvList(sec->m_lists[ENTITYLIST_VEHICLES], probePos, nearDistSq, skyFloaterMinZ, false, roads, nonRoads);
+		}
+	}
+
+#ifdef CUSTOM_MODELS
+	if(CCustomModels::ReplacesNativeWorldMap()){
+		CollectEnvList(CWorld::GetBigBuildingList(LEVEL_BEACH), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
+		CollectEnvList(CWorld::GetBigBuildingList(LEVEL_MAINLAND), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
+	}else
 #endif
+#ifdef NO_ISLAND_LOADING
+	if(FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_HIGH){
+		CollectEnvList(CWorld::GetBigBuildingList(LEVEL_BEACH), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
+		CollectEnvList(CWorld::GetBigBuildingList(LEVEL_MAINLAND), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
+	}else
+#endif
+	{
+#ifdef FIX_BUGS
+		if(CCollision::ms_collisionInMemory != LEVEL_GENERIC)
+#endif
+			CollectEnvList(CWorld::GetBigBuildingList(CGame::currLevel), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
+	}
+	CollectEnvList(CWorld::GetBigBuildingList(LEVEL_GENERIC), probePos, bigDistSq, skyFloaterMinZ, true, roads, nonRoads);
 }
 
 void
 EnvMapRender(void)
 {
-	if(VehiclePipeSwitch != VEHICLEPIPE_NEO || EnvMapCam == nil || EnvMapTex == nil)
+	if(VehiclePipeSwitch != VEHICLEPIPE_NEO || EnvMapCam == nil || EnvMapTex == nil || Scene.camera == nil)
 		return;
 #ifdef ANDROID
 	int8 mobTier = FrontEndMenuManager.m_PrefsMobileGraphics;
@@ -223,39 +374,218 @@ EnvMapRender(void)
 	s_lastEnvFrame = curFrame;
 #endif
 
-	RwCameraEndUpdate(Scene.camera);
-
-	// Place the upward probe right above the player's vehicle roof (or follow
-	// the active camera when free-flying far from the ped in NoClip/cutscenes)
-	// so the rendered scene matches CRenderer's camera-culled render list.
+	// Place probe slightly above the player vehicle (or active camera in cutscenes/noclip)
 	CVector probePos = FindPlayerCoors();
 	if(CVehicle *veh = FindPlayerVehicle()){
 		probePos = veh->GetPosition();
-		probePos.z += 0.8f;
+		probePos.z += 0.9f;
 	}else if((TheCamera.GetPosition() - probePos).MagnitudeSqr() > 900.0f){
 		probePos = TheCamera.GetPosition();
 	}else{
-		probePos.z += 0.5f;
+		probePos.z += 0.8f;
 	}
-	rw::V3d camPos = probePos;
-	EnvMapCam->getFrame()->matrix.pos = camPos;
-	EnvMapCam->getFrame()->transform(&EnvMapCam->getFrame()->matrix, rw::COMBINEREPLACE);
 
 	rw::RGBA skycol;
-	skycol.red = (CTimeCycle::GetSkyTopRed() + CTimeCycle::GetSkyBottomRed()) / 2;
-	skycol.green = (CTimeCycle::GetSkyTopGreen() + CTimeCycle::GetSkyBottomGreen()) / 2;
-	skycol.blue = (CTimeCycle::GetSkyTopBlue() + CTimeCycle::GetSkyBottomBlue()) / 2;
+	if(CGame::CanSeeOutSideFromCurrArea()){
+		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
+			skycol.red = 255;
+			skycol.green = 255;
+			skycol.blue = 255;
+		}else{
+			skycol.red = (CTimeCycle::GetSkyTopRed() + CTimeCycle::GetSkyBottomRed()) / 2;
+			skycol.green = (CTimeCycle::GetSkyTopGreen() + CTimeCycle::GetSkyBottomGreen()) / 2;
+			skycol.blue = (CTimeCycle::GetSkyTopBlue() + CTimeCycle::GetSkyBottomBlue()) / 2;
+		}
+	}else{
+		skycol.red = 15;
+		skycol.green = 18;
+		skycol.blue = 22;
+	}
 	skycol.alpha = 255;
+
+	float envFar = Max(380.0f, CTimeCycle::GetFarClip() * 0.70f);
+	EnvMapCam->setFarPlane(envFar);
+	EnvMapCam->fogPlane = Min(Max(CTimeCycle::GetFogStart(), 1.0f), envFar * 0.85f);
+
+	static std::vector<EnvEntityEntry> s_envRoads;
+	static std::vector<EnvEntityEntry> s_envNonRoads;
+
+#if defined(RW_GL3) && defined(RW_OPENGL) && !defined(ANDROID)
+	if(EnvCubemapTex != 0){
+		CollectEnvSceneEntities(probePos, 155.0f, 460.0f, s_envRoads, s_envNonRoads);
+
+		// OpenGL cubemap face bases in RW right-handed orthonormal form (right x up == at),
+		// matched to gl3::beginUpdate's left-handed X flip (view_x = -dot(R, d)).
+		struct CubeFaceBasis {
+			rw::V3d right;
+			rw::V3d up;
+			rw::V3d at;
+		};
+		static const CubeFaceBasis kCubeFaces[6] = {
+			{ {  0.0f,  0.0f,  1.0f }, {  0.0f, -1.0f,  0.0f }, {  1.0f,  0.0f,  0.0f } }, // +X
+			{ {  0.0f,  0.0f, -1.0f }, {  0.0f, -1.0f,  0.0f }, { -1.0f,  0.0f,  0.0f } }, // -X
+			{ { -1.0f,  0.0f,  0.0f }, {  0.0f,  0.0f,  1.0f }, {  0.0f,  1.0f,  0.0f } }, // +Y
+			{ { -1.0f,  0.0f,  0.0f }, {  0.0f,  0.0f, -1.0f }, {  0.0f, -1.0f,  0.0f } }, // -Y
+			{ { -1.0f,  0.0f,  0.0f }, {  0.0f, -1.0f,  0.0f }, {  0.0f,  0.0f,  1.0f } }, // +Z
+			{ {  1.0f,  0.0f,  0.0f }, {  0.0f, -1.0f,  0.0f }, {  0.0f,  0.0f, -1.0f } }, // -Z
+		};
+
+		rw::V2d prevVW = EnvMapCam->viewWindow;
+		rw::V2d cubeVW = { 1.0f, 1.0f };
+		EnvMapCam->setViewWindow(&cubeVW);
+
+		rw::Frame *camFrame = EnvMapCam->getFrame();
+		rw::V3d camPos = probePos;
+		CVisibilityPlugins::SetRenderWareCamera(EnvMapCam);
+		bRenderingEnvMap = true;
+
+		for(int32 face = 0; face < 6; face++){
+			camFrame->matrix.right = kCubeFaces[face].right;
+			camFrame->matrix.up = kCubeFaces[face].up;
+			camFrame->matrix.at = kCubeFaces[face].at;
+			camFrame->matrix.pos = camPos;
+			camFrame->matrix.flags = rw::Matrix::TYPEORTHONORMAL;
+			camFrame->transform(&camFrame->matrix, rw::COMBINEREPLACE);
+
+			if(!rw::gl3::attachEnvCubemapFace(EnvMapCam->frameBuffer, EnvCubemapTex, face))
+				continue;
+
+			EnvMapCam->clear(&skycol, rwCAMERACLEARZ|rwCAMERACLEARIMAGE);
+			RwCameraBeginUpdate(EnvMapCam);
+
+			if(CGame::CanSeeOutSideFromCurrArea())
+				CCustomSky::Render(probePos, true);
+
+			RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+			RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+			RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+			RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+			RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+			RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+			SetCullMode(rwCULLMODECULLBACK);
+			DeActivateDirectional();
+			SetAmbientColours();
+
+			const rw::V3d &R = kCubeFaces[face].right;
+			const rw::V3d &U = kCubeFaces[face].up;
+			const rw::V3d &A = kCubeFaces[face].at;
+			const float envNear = EnvMapCam->nearPlane;
+
+			for(size_t i = 0; i < s_envRoads.size(); i++){
+				const EnvEntityEntry &item = s_envRoads[i];
+				float dx = item.center.x - camPos.x;
+				float dy = item.center.y - camPos.y;
+				float dz = item.center.z - camPos.z;
+				float az = dx * A.x + dy * A.y + dz * A.z;
+				float rad = item.radius;
+				if(az + rad < envNear || az - rad > envFar)
+					continue;
+				float pad = rad * 1.41421356f;
+				if(fabsf(dx * R.x + dy * R.y + dz * R.z) > az + pad)
+					continue;
+				if(fabsf(dx * U.x + dy * U.y + dz * U.z) > az + pad)
+					continue;
+				CRenderer::RenderOneRoad(item.ent);
+			}
+
+			for(size_t i = 0; i < s_envNonRoads.size(); i++){
+				const EnvEntityEntry &item = s_envNonRoads[i];
+				float dx = item.center.x - camPos.x;
+				float dy = item.center.y - camPos.y;
+				float dz = item.center.z - camPos.z;
+				float az = dx * A.x + dy * A.y + dz * A.z;
+				float rad = item.radius;
+				if(az + rad < envNear || az - rad > envFar)
+					continue;
+				float pad = rad * 1.41421356f;
+				if(fabsf(dx * R.x + dy * R.y + dz * R.z) > az + pad)
+					continue;
+				if(fabsf(dx * U.x + dy * U.y + dz * U.z) > az + pad)
+					continue;
+				CRenderer::RenderOneNonRoad(item.ent);
+			}
+
+			RwCameraEndUpdate(EnvMapCam);
+		}
+
+		bRenderingEnvMap = false;
+		rw::gl3::restoreCameraColorAttachment(EnvMapCam->frameBuffer);
+		rw::gl3::generateEnvCubemapMips(EnvCubemapTex);
+		EnvMapCam->setViewWindow(&prevVW);
+		CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
+		return;
+	}
+#endif
+
+#ifdef ANDROID
+	CollectEnvSceneEntities(probePos, 110.0f, 300.0f, s_envRoads, s_envNonRoads);
+#else
+	CollectEnvSceneEntities(probePos, 155.0f, 380.0f, s_envRoads, s_envNonRoads);
+#endif
+
+	rw::V3d camPos = probePos;
+	EnvMapCam->getFrame()->matrix.right.set(-1.0f, 0.0f, 0.0f);
+	EnvMapCam->getFrame()->matrix.up.set(0.0f, -1.0f, 0.0f);
+	EnvMapCam->getFrame()->matrix.at.set(0.0f, 0.0f, 1.0f);
+	EnvMapCam->getFrame()->matrix.pos = camPos;
+	EnvMapCam->getFrame()->matrix.flags = rw::Matrix::TYPEORTHONORMAL;
+	EnvMapCam->getFrame()->transform(&EnvMapCam->getFrame()->matrix, rw::COMBINEREPLACE);
+
+	CVisibilityPlugins::SetRenderWareCamera(EnvMapCam);
 	EnvMapCam->clear(&skycol, rwCAMERACLEARZ|rwCAMERACLEARIMAGE);
 	RwCameraBeginUpdate(EnvMapCam);
 	bRenderingEnvMap = true;
-	CCustomSky::Render(CVector(camPos.x, camPos.y, camPos.z), true);
-	RenderEnvMapScene();
+	if(CGame::CanSeeOutSideFromCurrArea())
+		CCustomSky::Render(CVector(camPos.x, camPos.y, camPos.z), true);
+
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	SetCullMode(rwCULLMODECULLBACK);
+	DeActivateDirectional();
+	SetAmbientColours();
+
+	const float envNear = EnvMapCam->nearPlane;
+	const float vwX = Max(EnvMapCam->viewWindow.x, 1.0f);
+	const float vwY = Max(EnvMapCam->viewWindow.y, 1.0f);
+	const float padScaleX = sqrtf(1.0f + vwX * vwX);
+	const float padScaleY = sqrtf(1.0f + vwY * vwY);
+
+	for(size_t i = 0; i < s_envRoads.size(); i++){
+		const EnvEntityEntry &item = s_envRoads[i];
+		float dx = item.center.x - camPos.x;
+		float dy = item.center.y - camPos.y;
+		float dz = item.center.z - camPos.z;
+		float rad = item.radius;
+		if(dz + rad < envNear || dz - rad > envFar)
+			continue;
+		if(fabsf(dx) > dz * vwX + rad * padScaleX)
+			continue;
+		if(fabsf(dy) > dz * vwY + rad * padScaleY)
+			continue;
+		CRenderer::RenderOneRoad(item.ent);
+	}
+
+	for(size_t i = 0; i < s_envNonRoads.size(); i++){
+		const EnvEntityEntry &item = s_envNonRoads[i];
+		float dx = item.center.x - camPos.x;
+		float dy = item.center.y - camPos.y;
+		float dz = item.center.z - camPos.z;
+		float rad = item.radius;
+		if(dz + rad < envNear || dz - rad > envFar)
+			continue;
+		if(fabsf(dx) > dz * vwX + rad * padScaleX)
+			continue;
+		if(fabsf(dy) > dz * vwY + rad * padScaleY)
+			continue;
+		CRenderer::RenderOneNonRoad(item.ent);
+	}
+
 	bRenderingEnvMap = false;
 
-	// Only apply an explicitly supplied custom reflection mask; neo.txd's stock
-	// CarReflectionMask is 0 in the zenith center and <= 74/255 everywhere else,
-	// which blackens car roofs/hoods and kills 71% of sky reflection brightness.
 	if(zipCarMaskOwned && EnvMaskTex){
 		rw::SetRenderState(rw::VERTEXALPHA, TRUE);
 		rw::SetRenderState(rw::SRCBLEND, rw::BLENDZERO);
@@ -266,13 +596,7 @@ EnvMapRender(void)
 		rw::SetRenderState(rw::DESTBLEND, rw::BLENDINVSRCALPHA);
 	}
 	RwCameraEndUpdate(EnvMapCam);
-
-
-	RwCameraBeginUpdate(Scene.camera);
-
-	// debug env map
-//	rw::SetRenderStatePtr(rw::TEXTURERASTER, EnvMapTex->raster);
-//	rw::im2d::RenderIndexedPrimitive(rw::PRIMTYPETRILIST, EnvScreenQuad, 4, QuadIndices, 6);
+	CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
 }
 
 static void
@@ -286,6 +610,10 @@ EnvMapInit(void)
 		VehiclePipeSwitch = VEHICLEPIPE_MATFX;
 		return; // unsupported/failed RT, do not dereference an absent camera
 	}
+
+#if defined(RW_GL3) && defined(RW_OPENGL) && !defined(ANDROID)
+	EnvCubemapTex = rw::gl3::createEnvCubemap(EnvCubemapSize);
+#endif
 
 	int width = EnvMapCam->frameBuffer->width;
 	int height = EnvMapCam->frameBuffer->height;
@@ -333,6 +661,13 @@ static void
 EnvMapShutdown(void)
 {
 	SetCarReflectionMask(nil); // release any optional mask; neo.txd owns its fallback
+#if defined(RW_GL3) && defined(RW_OPENGL) && !defined(ANDROID)
+	if(EnvCubemapTex){
+		rw::gl3::bindEnvCubemapStage(9, 0);
+		rw::gl3::destroyEnvCubemap(EnvCubemapTex);
+		EnvCubemapTex = 0;
+	}
+#endif
 	if(EnvMapTex) {
 		EnvMapTex->raster = nil;
 		EnvMapTex->destroy();
@@ -469,11 +804,75 @@ ReadTweakValueTable(char *fp, InterpolatedValue &interp)
 int32 VehiclePipeSwitch = VEHICLEPIPE_NEO;
 float VehicleShininess = 1.0f;
 float VehicleSpecularity = 1.0f;
+float PaintClearcoat = 1.0f;
+float PaintRoughness = 0.06f;
+float PaintMetallic = 0.32f;
+float PaintPearl = 0.35f;
+float PaintFlakes = 0.35f;
+float EnvReflectionMult = 1.0f;
 InterpolatedFloat Fresnel(0.4f);
 InterpolatedFloat Power(18.0f);
 InterpolatedLight DiffColor(Color(0.0f, 0.0f, 0.0f, 0.0f));
 InterpolatedLight SpecColor(Color(0.7f, 0.7f, 0.7f, 1.0f));
 rw::ObjPipeline *vehiclePipe;
+
+void
+SmoothVehicleAtomicNormals(rw::Atomic *atomic, float creaseAngleDeg)
+{
+	if(atomic == nil || atomic->geometry == nil)
+		return;
+	rw::Geometry *geo = atomic->geometry;
+	if((geo->flags & rw::Geometry::NATIVE) ||
+	   geo->numVertices <= 0 || geo->numTriangles <= 0 ||
+	   geo->triangles == nil || geo->numMorphTargets <= 0 || geo->morphTargets == nil)
+		return;
+
+	if(!geo->ensureNormals())
+		return;
+
+	std::vector<customveh::SmoothTri> tris((size_t)geo->numTriangles);
+	for(int32 t = 0; t < geo->numTriangles; t++){
+		tris[t].v[0] = geo->triangles[t].v[0];
+		tris[t].v[1] = geo->triangles[t].v[1];
+		tris[t].v[2] = geo->triangles[t].v[2];
+	}
+
+	std::vector<customveh::SmoothVec3> pos((size_t)geo->numVertices);
+	std::vector<customveh::SmoothVec3> existing((size_t)geo->numVertices);
+	std::vector<customveh::SmoothVec3> smoothed((size_t)geo->numVertices);
+
+	bool updated = false;
+	for(int32 m = 0; m < geo->numMorphTargets; m++){
+		rw::MorphTarget *mt = &geo->morphTargets[m];
+		if(mt->vertices == nil || mt->normals == nil)
+			continue;
+		for(int32 v = 0; v < geo->numVertices; v++){
+			pos[v] = { mt->vertices[v].x, mt->vertices[v].y, mt->vertices[v].z };
+			existing[v] = { mt->normals[v].x, mt->normals[v].y, mt->normals[v].z };
+		}
+		if(customveh::SmoothMeshNormals(pos.data(), geo->numVertices, tris.data(), geo->numTriangles,
+		                                existing.data(), smoothed.data(), creaseAngleDeg)){
+			for(int32 v = 0; v < geo->numVertices; v++){
+				mt->normals[v].x = smoothed[v].x;
+				mt->normals[v].y = smoothed[v].y;
+				mt->normals[v].z = smoothed[v].z;
+			}
+			updated = true;
+		}
+	}
+
+	if(updated)
+		geo->lockedSinceInst |= rw::Geometry::LOCKNORMALS;
+}
+
+void
+SmoothVehicleClumpNormals(rw::Clump *clump, float creaseAngleDeg)
+{
+	if(clump == nil)
+		return;
+	FORLIST(lnk, clump->atomics)
+		SmoothVehicleAtomicNormals(rw::Atomic::fromClump(lnk), creaseAngleDeg);
+}
 
 void
 AttachVehiclePipe(rw::Atomic *atomic)

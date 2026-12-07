@@ -45,6 +45,8 @@ static int32 u_terrainAlphaFade;
 static int32 u_reflProps;
 static int32 u_specDir;
 static int32 u_specColor;
+static int32 u_vehPaintProps;
+static int32 u_vehReflParams;
 
 #define U(i) currentShader->uniformLocations[i]
 
@@ -93,7 +95,7 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	using namespace rw::gl3;
 
 	// TODO: make this less of a kludge
-	if(VehiclePipeSwitch == VEHICLEPIPE_MATFX || EnvMapTex == nil){
+	if(VehiclePipeSwitch == VEHICLEPIPE_MATFX || (EnvMapTex == nil && EnvCubemapTex == 0)){
 		matFXGlobals.pipelines[rw::platform]->render(atomic);
 		return;
 	}
@@ -119,7 +121,9 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	reflProps[0] = Fresnel.Get();
 	reflProps[1] = SpecColor.Get().a;
 
-	setTexture(1, EnvMapTex);
+	bool useCubemap = (!bRenderingEnvMap && EnvCubemapTex != 0);
+	bindEnvCubemapStage(9, useCubemap ? EnvCubemapTex : 0);
+	setTexture(1, bRenderingEnvMap ? nil : EnvMapTex);
 
 	SetRenderState(SRCBLEND, BLENDONE);
 
@@ -142,12 +146,28 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 		reflProps[3] = m->surfaceProps.specular * VehicleSpecularity;
 		glUniform4fv(U(u_reflProps), 1, reflProps);
 
+		float paintProps[4] = {
+			cext ? (float)cext->matRole : 0.0f,
+			PaintClearcoat,
+			PaintMetallic,
+			PaintPearl
+		};
+		float reflParams[4] = {
+			PaintRoughness,
+			PaintFlakes,
+			EnvReflectionMult,
+			useCubemap ? 1.0f : 0.0f
+		};
+		glUniform4fv(U(u_vehPaintProps), 1, paintProps);
+		glUniform4fv(U(u_vehReflParams), 1, reflParams);
+
 		drawBrInstWithSmoothAlpha(header, inst, m);
 		finishBrMaterialForMesh(prevCull, restoreCull);
 		inst++;
 	}
 
 	setTexture(1, nil);
+	bindEnvCubemapStage(9, 0);
 
 	SetRenderState(SRCBLEND, BLENDSRCALPHA);
 
@@ -874,6 +894,8 @@ CustomPipeRegisterGL(void)
 	u_reflProps = rw::gl3::registerUniform("u_reflProps");
 	u_specDir = rw::gl3::registerUniform("u_specDir");
 	u_specColor = rw::gl3::registerUniform("u_specColor");
+	u_vehPaintProps = rw::gl3::registerUniform("u_vehPaintProps");
+	u_vehReflParams = rw::gl3::registerUniform("u_vehReflParams");
 }
 
 

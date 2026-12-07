@@ -349,6 +349,51 @@ Geometry::addMorphTargets(int32 n)
 	this->numMorphTargets = n;
 }
 
+bool32
+Geometry::ensureNormals(void)
+{
+	if((this->flags & NATIVE) || this->numVertices <= 0 || this->numMorphTargets <= 0 || this->morphTargets == nil)
+		return 0;
+	if((this->flags & NORMALS) && this->morphTargets[0].normals != nil)
+		return 1;
+
+	int32 n = this->numMorphTargets;
+	int32 sz = sizeof(MorphTarget) + 2 * this->numVertices * sizeof(V3d);
+	MorphTarget *newMts = (MorphTarget*)rwNew(n * sz, MEMDUR_EVENT | ID_GEOMETRY);
+	if(newMts == nil)
+		return 0;
+
+	V3d *data = (V3d*)&newMts[n];
+	for(int32 i = 0; i < n; i++){
+		const MorphTarget *oldMt = &this->morphTargets[i];
+		MorphTarget *dstMt = &newMts[i];
+		dstMt->parent = this;
+		dstMt->boundingSphere = oldMt->boundingSphere;
+		dstMt->vertices = data;
+		data += this->numVertices;
+		dstMt->normals = data;
+		data += this->numVertices;
+
+		if(oldMt->vertices)
+			memcpy(dstMt->vertices, oldMt->vertices, this->numVertices * sizeof(V3d));
+		else
+			memset(dstMt->vertices, 0, this->numVertices * sizeof(V3d));
+
+		if(oldMt->normals)
+			memcpy(dstMt->normals, oldMt->normals, this->numVertices * sizeof(V3d));
+		else
+			memset(dstMt->normals, 0, this->numVertices * sizeof(V3d));
+	}
+
+	rwFree(this->morphTargets);
+	this->morphTargets = newMts;
+	this->flags |= NORMALS;
+	this->lockedSinceInst |= LOCKNORMALS;
+	if(this->meshHeader)
+		this->meshHeader->serialNum++;
+	return 1;
+}
+
 void
 Geometry::calculateBoundingSphere(void)
 {

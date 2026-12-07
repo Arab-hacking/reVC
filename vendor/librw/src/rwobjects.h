@@ -586,6 +586,7 @@ struct Geometry
 	void lock(int32 lockFlags);
 	void unlock(void);
 	void addMorphTargets(int32 n);
+	bool32 ensureNormals(void);
 	void calculateBoundingSphere(void);
 	bool32 hasColoredMaterial(void);
 	void allocateData(void);

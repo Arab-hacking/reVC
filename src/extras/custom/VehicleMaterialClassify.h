@@ -225,6 +225,59 @@ inline bool IsLikelyBodyShellPaint(const char *frameName, const char *texName, u
 	       ContainsTokenCI(frameName, "extra");
 }
 
+enum VehicleMatRole : uint8_t {
+	MAT_ROLE_DEFAULT = 0,
+	MAT_ROLE_BODY_PAINT = 1,
+	MAT_ROLE_CHROME = 2,
+	MAT_ROLE_GLASS = 3,
+	MAT_ROLE_TIRE_MATTE = 4,
+	MAT_ROLE_LAMP = 5
+};
+
+inline bool IsChromeMaterial(const VehicleMatInput &in)
+{
+	if(ContainsTokenCI(in.texName, "chrome") ||
+	   ContainsTokenCI(in.texName, "mirror") ||
+	   ContainsTokenCI(in.texName, "hrom"))
+		return true;
+	if(!in.isEditablePaint &&
+	   !IsLikelyBodyShellPaint(in.frameName, in.texName, in.a) &&
+	   !IsGlassMaterial(in.frameName, in.texName, in.a, in.isEditablePaint) &&
+	   in.a >= 245 &&
+	   in.rawStructSpecular >= 0.90f && in.rawStructSpecular <= 2.0f)
+		return true;
+	return false;
+}
+
+inline VehicleMatRole ClassifyVehicleMaterial(const VehicleMatInput &in)
+{
+	if(ContainsTokenCI(in.texName, "chrome") ||
+	   ContainsTokenCI(in.texName, "mirror") ||
+	   ContainsTokenCI(in.texName, "hrom"))
+		return MAT_ROLE_CHROME;
+
+	if(IsTireMaterial(in.frameName, in.texName) ||
+	   IsMatteInteriorOrUnderbody(in.frameName, in.texName))
+		return MAT_ROLE_TIRE_MATTE;
+
+	if(IsVehicleLightsTextureName(in.texName) || IsVehicleLightMarker(in.r, in.g, in.b))
+		return MAT_ROLE_LAMP;
+
+	if(IsGlassMaterial(in.frameName, in.texName, in.a, in.isEditablePaint))
+		return MAT_ROLE_GLASS;
+
+	if(IsChromeMaterial(in))
+		return MAT_ROLE_CHROME;
+
+	int dummySlot = 0;
+	if(in.isEditablePaint ||
+	   customveh::IsEditableCarColorMarker(in.r, in.g, in.b, dummySlot) ||
+	   IsLikelyBodyShellPaint(in.frameName, in.texName, in.a))
+		return MAT_ROLE_BODY_PAINT;
+
+	return MAT_ROLE_DEFAULT;
+}
+
 inline float ComputeVehicleMaterialSpecular(const VehicleMatInput &in)
 {
 	if(IsTireMaterial(in.frameName, in.texName))

@@ -8,6 +8,7 @@ const char *neoVehicle_vert_src =
 "VSOUT vec2 v_tex0;\n"
 "VSOUT vec3 v_worldPos;\n"
 "VSOUT vec3 v_worldNormal;\n"
+"VSOUT vec3 v_localPos;\n"
 
 "void\n"
 "main(void)\n"
@@ -23,5 +24,6 @@ const char *neoVehicle_vert_src =
 "	v_pointSpot = DoPointSpotLight(Vertex.xyz, Normal) * surfDiffuse;\n"
 "	v_worldPos = Vertex.xyz;\n"
 "	v_worldNormal = Normal;\n"
+"	v_localPos = in_pos;\n"
 "}\n"
 ;

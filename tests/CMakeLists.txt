@@ -147,6 +147,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(custom_world_rotation_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME custom_world_rotation_tests COMMAND custom_world_rotation_tests)
 
+    add_executable(vehicle_normal_smooth_tests VehicleNormalSmoothTests.cpp)
+    target_compile_definitions(vehicle_normal_smooth_tests PRIVATE LIBRW)
+    target_include_directories(vehicle_normal_smooth_tests PRIVATE ../src/extras/custom)
+    target_link_libraries(vehicle_normal_smooth_tests PRIVATE librw::librw)
+    set_target_properties(vehicle_normal_smooth_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME vehicle_normal_smooth_tests COMMAND vehicle_normal_smooth_tests)
+
     add_executable(txd_store_capacity_tests
         TxdStoreCapacityTests.cpp ../src/rw/TxdStore.cpp)
     target_compile_definitions(txd_store_capacity_tests PRIVATE

@@ -7,6 +7,7 @@ VSOUT vec3 v_pointSpot;
 VSOUT vec2 v_tex0;
 VSOUT vec3 v_worldPos;
 VSOUT vec3 v_worldNormal;
+VSOUT vec3 v_localPos;
 
 void
 main(void)
@@ -22,4 +23,5 @@ main(void)
 	v_pointSpot = DoPointSpotLight(Vertex.xyz, Normal) * surfDiffuse;
 	v_worldPos = Vertex.xyz;
 	v_worldNormal = Normal;
+	v_localPos = in_pos;
 }

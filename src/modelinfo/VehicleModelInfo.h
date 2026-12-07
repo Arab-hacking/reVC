@@ -613,6 +613,7 @@ public:
 	static RpMaterial *SetDefaultEnvironmentMapCB(RpMaterial *material, void *data);
 	static RpMaterial *GetMatFXEffectMaterialCB(RpMaterial *material, void *data);
 	void SetEnvironmentMap(void);
+	void ConfigureUpgradeAtomic(RpAtomic *atomic);
 	static void LoadEnvironmentMaps(void);
 	static void ShutdownEnvironmentMaps(void);
 

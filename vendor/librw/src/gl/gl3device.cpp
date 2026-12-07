@@ -121,6 +121,7 @@ static GLuint vao;
 static GLuint ubo_state, ubo_scene, ubo_object;
 #endif
 static GLuint whitetex;
+static GLuint dummyCubemapTex;
 static UniformState uniformState;
 static UniformScene uniformScene;
 static UniformObject uniformObject;
@@ -2347,6 +2348,22 @@ initOpenGL(void)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1,
 	             0, GL_RGBA, GL_UNSIGNED_BYTE, &whitepixel);
 
+	byte skycubepixel[4] = {170, 195, 220, 255};
+	glGenTextures(1, &dummyCubemapTex);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, dummyCubemapTex);
+	for(int f = 0; f < 6; f++){
+		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA, 1, 1,
+		             0, GL_RGBA, GL_UNSIGNED_BYTE, &skycubepixel);
+	}
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+	if(!gl3Caps.gles && gl3Caps.glversion >= 32)
+		glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+	bindEnvCubemapStage(9, 0);
+
 	resetRenderState();
 
 	maxAnisotropy = gl3Caps.maxAnisotropy;
@@ -2656,6 +2673,97 @@ shadowRenderAtomic(Atomic *atomic, InstanceDataHeader *header, bool32 skinned)
 	teardownVertexInput(header);
 }
 
+uint32
+createEnvCubemap(int32 size)
+{
+	if(size <= 0)
+		return 0;
+	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
+	setActiveTexture(9);
+	GLuint tex = 0;
+	glGenTextures(1, &tex);
+	if(tex == 0){
+		setActiveTexture(prevStage);
+		return 0;
+	}
+	glBindTexture(GL_TEXTURE_CUBE_MAP, tex);
+	for(int32 f = 0; f < 6; f++){
+		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA8, size, size,
+		             0, GL_RGBA, GL_UNSIGNED_BYTE, nil);
+	}
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER,
+	                glad_glGenerateMipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+	if(glad_glGenerateMipmap)
+		glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, dummyCubemapTex);
+	setActiveTexture(prevStage);
+	return tex;
+}
+
+void
+destroyEnvCubemap(uint32 texid)
+{
+	if(texid){
+		GLuint t = texid;
+		glDeleteTextures(1, &t);
+	}
+}
+
+bool32
+attachEnvCubemapFace(Raster *camColorRaster, uint32 cubemapTexId, int32 face)
+{
+	if(camColorRaster == nil || camColorRaster->parent == nil || cubemapTexId == 0 || face < 0 || face >= 6)
+		return 0;
+	Gl3Raster *natfb = PLUGINOFFSET(Gl3Raster, camColorRaster->parent, nativeRasterOffset);
+	if(natfb->fbo == 0)
+		return 0;
+	bindFramebuffer(natfb->fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+	                       GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, cubemapTexId, 0);
+	return 1;
+}
+
+void
+restoreCameraColorAttachment(Raster *camColorRaster)
+{
+	if(camColorRaster == nil || camColorRaster->parent == nil)
+		return;
+	Gl3Raster *natfb = PLUGINOFFSET(Gl3Raster, camColorRaster->parent, nativeRasterOffset);
+	if(natfb->fbo && natfb->texid){
+		bindFramebuffer(natfb->fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+		                       GL_TEXTURE_2D, natfb->texid, 0);
+	}
+}
+
+void
+generateEnvCubemapMips(uint32 cubemapTexId)
+{
+	if(cubemapTexId == 0 || !glad_glGenerateMipmap)
+		return;
+	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
+	setActiveTexture(9);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexId);
+	glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, dummyCubemapTex);
+	setActiveTexture(prevStage);
+}
+
+void
+bindEnvCubemapStage(int32 stage, uint32 cubemapTexId)
+{
+	if(stage < 0 || stage >= MAXNUMSTAGES)
+		return;
+	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
+	setActiveTexture(stage);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexId ? cubemapTexId : dummyCubemapTex);
+	setActiveTexture(prevStage);
+}
+
 static int
 termOpenGL(void)
 {
@@ -2684,6 +2792,10 @@ termOpenGL(void)
 
 	glDeleteTextures(1, &whitetex);
 	whitetex = 0;
+	if(dummyCubemapTex){
+		glDeleteTextures(1, &dummyCubemapTex);
+		dummyCubemapTex = 0;
+	}
 
 	return 1;
 }

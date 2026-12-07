@@ -18,6 +18,7 @@ struct CustomMatExt
 	bool hasSaSpec;
 	float saSpecularity;
 	char saSpecTex[24];
+	uint8 matRole;
 };
 extern rw::int32 CustomMatOffset;
 inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {
@@ -86,6 +87,9 @@ extern int32 EnvMapSize;
 extern rw::Camera *EnvMapCam;
 extern rw::Texture *EnvMapTex;
 extern rw::Texture *EnvMaskTex;
+extern rw::uint32 EnvCubemapTex;
+extern int32 EnvCubemapSize;
+extern bool bRenderingEnvMap;
 // Takes ownership of an optional car mask, or restores neo.txd
 // when nil. Does not change the dynamically rendered scene reflection RT.
 void SetCarReflectionMask(rw::Texture *mask);
@@ -98,6 +102,12 @@ enum {
 extern int32 VehiclePipeSwitch;
 extern float VehicleShininess;
 extern float VehicleSpecularity;
+extern float PaintClearcoat;
+extern float PaintRoughness;
+extern float PaintMetallic;
+extern float PaintPearl;
+extern float PaintFlakes;
+extern float EnvReflectionMult;
 extern InterpolatedFloat Fresnel;
 extern InterpolatedFloat Power;
 extern InterpolatedLight DiffColor;
@@ -107,6 +117,8 @@ void CreateVehiclePipe(void);
 void DestroyVehiclePipe(void);
 void AttachVehiclePipe(rw::Atomic *atomic);
 void AttachVehiclePipe(rw::Clump *clump);
+void SmoothVehicleAtomicNormals(rw::Atomic *atomic, float creaseAngleDeg = 58.0f);
+void SmoothVehicleClumpNormals(rw::Clump *clump, float creaseAngleDeg = 58.0f);
 
 extern bool LightmapEnable;
 extern float LightmapMult;
