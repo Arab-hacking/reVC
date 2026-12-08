@@ -755,7 +755,6 @@ public:
 	CMenuManager(void);
 	~CMenuManager(void) { UnloadTextures(); }
 
-#ifdef ANDROID
 	enum
 	{
 		MOBILE_GFX_LOW = 0,
@@ -764,7 +763,6 @@ public:
 	};
 
 	int8 m_PrefsMobileGraphics;
-#endif
 
 	// TEST GRAPHICS settings are used by both desktop and mobile menus.
 	int8 m_PrefsShadowQuality;

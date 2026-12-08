@@ -42,6 +42,12 @@
 #include "MBlur.h"
 #include "postfx.h"
 #include "custompipes.h"
+#ifdef SCREEN_DROPLETS
+#include "screendroplets.h"
+#endif
+#include "GraphicsPresets.h"
+#include "CustomSky.h"
+#include "CustomTimecycle.h"
 #include "MemoryHeap.h"
 #include "FileMgr.h"
 #include "DebugLog.h"
@@ -198,6 +204,103 @@ CustomFrontendOptionsPopulate(void)
 
 }
 #endif
+
+void
+SyncGraphicsMenuSelections(void)
+{
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	for (int i = 0; i < MENUPAGES; i++) {
+		for (int j = 0; j < NUM_MENUROWS; j++) {
+			CMenuScreenCustom::CMenuEntry &option = aScreens[i].m_aEntries[j];
+			if (option.m_Action == MENUACTION_NOTHING)
+				break;
+			if (option.m_Action == MENUACTION_CFO_SELECT && option.m_CFO && option.m_CFO->value) {
+				option.m_CFOSelect->lastSavedValue = option.m_CFOSelect->displayedValue = *(int8*)option.m_CFO->value;
+			}
+		}
+	}
+#endif
+}
+
+void
+ApplyGraphicsQualityPreset(int8 quality, bool resetExtraSwitches, bool saveIni)
+{
+#ifdef ANDROID
+	const bool isAndroid = true;
+#else
+	const bool isAndroid = false;
+#endif
+	graphicspresets::PresetValues preset = graphicspresets::GetRecommendedPreset(quality, isAndroid);
+	FrontEndMenuManager.m_PrefsMobileGraphics = preset.quality;
+	FrontEndMenuManager.m_PrefsShadowQuality = preset.shadowQuality;
+	FrontEndMenuManager.m_PrefsReflectionQuality = preset.reflectionQuality;
+	FrontEndMenuManager.m_PrefsWaterQuality = preset.waterQuality;
+	FrontEndMenuManager.m_PrefsParticleQuality = preset.particleQuality;
+	FrontEndMenuManager.m_PrefsTestDrawDist = preset.drawDistance;
+	FrontEndMenuManager.m_PrefsLOD = Clamp(preset.drawDistance, DRAWDIST_MIN, DRAWDIST_MAX);
+	CRenderer::ms_lodDistScale = FrontEndMenuManager.m_PrefsLOD;
+	CRenderer::ms_fLightDistScale = Clamp(preset.lightDistance, LIGHTDIST_MIN, LIGHTDIST_MAX);
+#ifdef EXTENDED_PIPELINES
+	CustomPipes::GlossEnable = preset.glossEnable;
+#endif
+#ifdef SCREEN_DROPLETS
+	ScreenDroplets::ms_enabled = preset.screenDroplets;
+#endif
+	if (resetExtraSwitches) {
+#ifdef RW_GL3
+		GL3Atmosphere::Enabled = preset.graphicsEnabled;
+		CCustomTimecycle::ReapplyAtmosphere(GL3Atmosphere::Enabled);
+#endif
+		gBackfaceCulling = preset.backfaceCulling;
+#ifdef ALPHA_TEST_EMU
+		gAlphaTestEmu = preset.alphaTestEmu;
+#endif
+#ifdef LIBRW
+		rw::MatFX::envMapApplyLight = preset.matfxApplyLight ? 1 : 0;
+		rw::MatFX::envMapFlipU = preset.matfxFlipU ? 1 : 0;
+		rw::MatFX::envMapUseMatColor = preset.matfxUseMatColor ? 1 : 0;
+#endif
+#ifdef EXTENDED_COLOURFILTER
+		CPostFX::EffectSwitch = preset.postfxEffectSwitch;
+		CPostFX::Intensity = preset.postfxIntensity;
+		CPostFX::BlurOn = preset.postfxBlurOn;
+		CPostFX::MotionBlurOn = preset.postfxMotionBlurOn;
+#endif
+		CMBlur::BlurOn = preset.trailsBlurOn;
+		CMBlur::Drunkness = preset.drunkness;
+#ifdef EXTENDED_PIPELINES
+		CustomPipes::VehiclePipeSwitch = preset.vehiclePipeline;
+		CustomPipes::VehicleShininess = preset.vehicleShininess;
+		CustomPipes::VehicleSpecularity = preset.vehicleSpecularity;
+		CustomPipes::PaintClearcoat = preset.paintClearcoat;
+		CustomPipes::PaintRoughness = preset.paintRoughness;
+		CustomPipes::PaintMetallic = preset.paintMetallic;
+		CustomPipes::PaintPearl = preset.paintPearl;
+		CustomPipes::PaintFlakes = preset.paintFlakes;
+		CustomPipes::EnvReflectionMult = preset.envReflectionMult;
+		CustomPipes::RimlightEnable = preset.rimlightEnable;
+		CustomPipes::RimlightMult = preset.rimlightMult;
+		CustomPipes::LightmapEnable = preset.lightmapEnable;
+		CustomPipes::LightmapMult = preset.lightmapMult;
+		CustomPipes::GlossMult = preset.glossMult;
+#endif
+#ifdef SCREEN_DROPLETS
+		ScreenDroplets::ms_movingEnabled = preset.screenDropletsMoving;
+#endif
+		CCustomSky::SetMode((CCustomSky::Mode)preset.customSkyMode);
+	}
+	SyncGraphicsMenuSelections();
+#ifdef LOAD_INI_SETTINGS
+	if (saveIni)
+		SaveINISettings();
+#endif
+}
+
+void
+EnableRecommendedGraphics(bool saveIni)
+{
+	ApplyGraphicsQualityPreset(CMenuManager::MOBILE_GFX_HIGH, true, saveIni);
+}
 
 #ifdef LOAD_INI_SETTINGS
 #define MINI_CASE_SENSITIVE
@@ -536,6 +639,16 @@ bool LoadINISettings()
 	// a LoadViceCityMap switch to turn on or off.
 	if (!ini.read(cfg)){
 		REVC_LOG_WARNING("Could not read reVC.ini; using default settings");
+#ifdef EXTENDED_COLOURFILTER
+#ifndef ANDROID
+		CPostFX::EffectSwitch = CPostFX::POSTFX_NORMAL;
+#endif
+#endif
+#ifdef SCREEN_DROPLETS
+		ScreenDroplets::ms_enabled = true;
+		ScreenDroplets::ms_movingEnabled = true;
+#endif
+		SyncGraphicsMenuSelections();
 		return false;
 	}
 	REVC_LOG_INFO("Loaded settings from reVC.ini");
@@ -663,6 +776,101 @@ bool LoadINISettings()
 	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * CIniFile::CarNumberMultiplier;
 #endif
 
+	int32 gfxConfigVer = 0;
+	ReadIniIfExists("Graphics", "GraphicsConfigVersion", &gfxConfigVer);
+
+	if (!ReadIniIfExists("Graphics", "Quality", &FrontEndMenuManager.m_PrefsMobileGraphics))
+		ReadIniIfExists("Graphics", "MobileQuality", &FrontEndMenuManager.m_PrefsMobileGraphics);
+	FrontEndMenuManager.m_PrefsMobileGraphics = (int8)graphicspresets::ClampQuality(FrontEndMenuManager.m_PrefsMobileGraphics);
+
+	ReadIniIfExists("Graphics", "ShadowQuality", &FrontEndMenuManager.m_PrefsShadowQuality);
+	ReadIniIfExists("Graphics", "ReflectionQuality", &FrontEndMenuManager.m_PrefsReflectionQuality);
+	ReadIniIfExists("Graphics", "WaterQuality", &FrontEndMenuManager.m_PrefsWaterQuality);
+	ReadIniIfExists("Graphics", "ParticleQuality", &FrontEndMenuManager.m_PrefsParticleQuality);
+	FrontEndMenuManager.m_PrefsShadowQuality = (int8)Clamp((int)FrontEndMenuManager.m_PrefsShadowQuality, 0, 2);
+	FrontEndMenuManager.m_PrefsReflectionQuality = (int8)Clamp((int)FrontEndMenuManager.m_PrefsReflectionQuality, 0, 2);
+	FrontEndMenuManager.m_PrefsWaterQuality = (int8)Clamp((int)FrontEndMenuManager.m_PrefsWaterQuality, 0, 2);
+	FrontEndMenuManager.m_PrefsParticleQuality = (int8)Clamp((int)FrontEndMenuManager.m_PrefsParticleQuality, 0, 2);
+
+	if (ReadIniIfExists("Graphics", "TestDrawDistance", &FrontEndMenuManager.m_PrefsTestDrawDist))
+		FrontEndMenuManager.m_PrefsTestDrawDist = Clamp(FrontEndMenuManager.m_PrefsTestDrawDist, DRAWDIST_MIN, DRAWDIST_MAX);
+	else
+		FrontEndMenuManager.m_PrefsTestDrawDist = FrontEndMenuManager.m_PrefsLOD;
+
+#ifdef ALPHA_TEST_EMU
+	if (!ReadIniIfExists("Graphics", "AlphaTestEmu", &gAlphaTestEmu))
+		ReadIniIfExists("Rendering", "AlphaTestEmu", &gAlphaTestEmu);
+#endif
+#ifdef LIBRW
+	{
+		bool tmpBool = true;
+		if (ReadIniIfExists("Rendering", "MatFXEnvApplyLight", &tmpBool))
+			rw::MatFX::envMapApplyLight = tmpBool ? 1 : 0;
+		if (ReadIniIfExists("Rendering", "MatFXEnvFlipU", &tmpBool))
+			rw::MatFX::envMapFlipU = tmpBool ? 1 : 0;
+		if (ReadIniIfExists("Rendering", "MatFXEnvUseMatColor", &tmpBool))
+			rw::MatFX::envMapUseMatColor = tmpBool ? 1 : 0;
+	}
+#endif
+#ifdef EXTENDED_COLOURFILTER
+	{
+		int32 cf = CPostFX::EffectSwitch;
+		if (ReadIniIfExists("Graphics", "ColourFilter", &cf))
+			CPostFX::EffectSwitch = Clamp(cf, (int32)CPostFX::POSTFX_OFF, (int32)CPostFX::POSTFX_MOBILE);
+		ReadIniIfExists("Graphics", "PostFXBlur", &CPostFX::BlurOn);
+		ReadIniIfExists("Graphics", "MotionBlur", &CPostFX::MotionBlurOn);
+	}
+#endif
+#ifdef EXTENDED_PIPELINES
+	{
+		int32 vp = CustomPipes::VehiclePipeSwitch;
+		if (ReadIniIfExists("Graphics", "VehiclePipeline", &vp))
+			CustomPipes::VehiclePipeSwitch = Clamp(vp, (int32)CustomPipes::VEHICLEPIPE_MATFX, (int32)CustomPipes::VEHICLEPIPE_NEO);
+		ReadIniIfExists("Graphics", "NeoRimLight", &CustomPipes::RimlightEnable);
+		ReadIniIfExists("Graphics", "NeoLightMaps", &CustomPipes::LightmapEnable);
+		ReadIniIfExists("Graphics", "NeoRoadGloss", &CustomPipes::GlossEnable);
+	}
+#endif
+#ifdef SCREEN_DROPLETS
+	ReadIniIfExists("Rendering", "ScreenDroplets", &ScreenDroplets::ms_enabled);
+	ReadIniIfExists("Rendering", "ScreenDropletsMoving", &ScreenDroplets::ms_movingEnabled);
+#endif
+	{
+		int32 skyMode = (int32)CCustomSky::GetMode();
+		if (ReadIniIfExists("Rendering", "CustomSkyMode", &skyMode))
+			CCustomSky::SetMode((CCustomSky::Mode)skyMode);
+	}
+	{
+		int32 maxFps = RsGlobal.maxFPS;
+		if (ReadIniIfExists("Rendering", "MaxFPS", &maxFps))
+			RsGlobal.maxFPS = Clamp(maxFps, 1, 1000);
+	}
+
+	if (gfxConfigVer < graphicspresets::GRAPHICS_CONFIG_VERSION) {
+		bool hadAtmosKey = cfg.get("Rendering").has("GL3Atmosphere");
+#ifdef RW_GL3
+		bool prevAtmos = GL3Atmosphere::Enabled;
+#endif
+		bool hadDrawDist = cfg.get("Display").has("DrawDistance");
+		float prevDrawDist = FrontEndMenuManager.m_PrefsLOD;
+		bool hadLightDist = cfg.get("Display").has("LightDistance");
+		float prevLightDist = CRenderer::ms_fLightDistScale;
+
+		ApplyGraphicsQualityPreset(FrontEndMenuManager.m_PrefsMobileGraphics, true, false);
+
+#ifdef RW_GL3
+		if (hadAtmosKey)
+			GL3Atmosphere::Enabled = prevAtmos;
+#endif
+		if (hadDrawDist) {
+			FrontEndMenuManager.m_PrefsLOD = Clamp(prevDrawDist, DRAWDIST_MIN, DRAWDIST_MAX);
+			CRenderer::ms_lodDistScale = FrontEndMenuManager.m_PrefsLOD;
+			FrontEndMenuManager.m_PrefsTestDrawDist = FrontEndMenuManager.m_PrefsLOD;
+		}
+		if (hadLightDist)
+			CRenderer::ms_fLightDistScale = Clamp(prevLightDist, LIGHTDIST_MIN, LIGHTDIST_MAX);
+	}
+
 #ifdef ANDROID
 	FrontEndMenuManager.m_PrefsFrameLimiter = 0;
 	FrontEndMenuManager.m_PrefsVsync = 0;
@@ -683,6 +891,7 @@ bool LoadINISettings()
 #endif
 #endif
 
+	SyncGraphicsMenuSelections();
 	return true;
 }
 
@@ -719,54 +928,30 @@ void SaveINISettings()
 	StoreIni("Graphics", "AspectRatio", FrontEndMenuManager.m_PrefsUseWideScreen);
 #ifdef LEGACY_MENU_OPTIONS
 	StoreIni("Graphics", "VSync", FrontEndMenuManager.m_PrefsVsyncDisp);
-	StoreIni("Graphics", "Trails", CMBlur::BlurOn);
+	StoreIni("Graphics", "Trails", (uint8)(CMBlur::BlurOn ? 1 : 0));
 #endif
-	StoreIni("Graphics", "FrameLimiter", FrontEndMenuManager.m_PrefsFrameLimiter);
+	StoreIni("Graphics", "FrameLimiter", (uint8)(FrontEndMenuManager.m_PrefsFrameLimiter ? 1 : 0));
 	StoreIni("General", "SkinFile", FrontEndMenuManager.m_PrefsSkinFile, 256);
-#ifdef RW_GL3
-	StoreIni("Rendering", "GL3Atmosphere", (uint8)GL3Atmosphere::Enabled);
-#endif
 	StoreIni("Controller", "Method", FrontEndMenuManager.m_ControlMethod);
 	StoreIni("General", "Language", FrontEndMenuManager.m_PrefsLanguage);
 	StoreIni("Display", "ShowHud", FrontEndMenuManager.m_PrefsShowHud);
 	StoreIni("Display", "RadarMode", FrontEndMenuManager.m_PrefsRadarMode);
 	StoreIni("Display", "ShowLegends", FrontEndMenuManager.m_PrefsShowLegends);
 
-#ifdef EXTENDED_COLOURFILTER
-	StoreIni("CustomPipesValues", "PostFXIntensity", CPostFX::Intensity);
-#endif
-#ifdef EXTENDED_PIPELINES
-	StoreIni("CustomPipesValues", "NeoVehicleShininess", CustomPipes::VehicleShininess);
-	StoreIni("CustomPipesValues", "NeoVehicleSpecularity", CustomPipes::VehicleSpecularity);
-	StoreIni("CustomPipesValues", "PaintClearcoat", CustomPipes::PaintClearcoat);
-	StoreIni("CustomPipesValues", "PaintRoughness", CustomPipes::PaintRoughness);
-	StoreIni("CustomPipesValues", "PaintMetallic", CustomPipes::PaintMetallic);
-	StoreIni("CustomPipesValues", "PaintPearl", CustomPipes::PaintPearl);
-	StoreIni("CustomPipesValues", "PaintFlakes", CustomPipes::PaintFlakes);
-	StoreIni("CustomPipesValues", "EnvReflectionMult", CustomPipes::EnvReflectionMult);
-	StoreIni("CustomPipesValues", "RimlightMult", CustomPipes::RimlightMult);
-	StoreIni("CustomPipesValues", "LightmapMult", CustomPipes::LightmapMult);
-	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
-#endif
-	StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
-#ifdef NEW_RENDERER
-	StoreIni("Rendering", "NewRenderer", gbNewRenderer);
-#endif
-
 #ifdef PROPER_SCALING	
-	StoreIni("Draw", "ProperScaling", CDraw::ms_bProperScaling);	
+	StoreIni("Draw", "ProperScaling", (uint8)(CDraw::ms_bProperScaling ? 1 : 0));
 #endif
 #ifdef FIX_RADAR
-	StoreIni("Draw", "FixRadar", CDraw::ms_bFixRadar);
+	StoreIni("Draw", "FixRadar", (uint8)(CDraw::ms_bFixRadar ? 1 : 0));
 #endif
 #ifdef FIX_SPRITES
-	StoreIni("Draw", "FixSprites", CDraw::ms_bFixSprites);	
+	StoreIni("Draw", "FixSprites", (uint8)(CDraw::ms_bFixSprites ? 1 : 0));
 #endif
 #ifdef DRAW_GAME_VERSION_TEXT
-	StoreIni("General", "DrawVersionText", gbDrawVersionText);
+	StoreIni("General", "DrawVersionText", (uint8)(gbDrawVersionText ? 1 : 0));
 #endif
 #ifdef NO_MOVIES
-	StoreIni("General", "NoMovies", gbNoMovies);
+	StoreIni("General", "NoMovies", (uint8)(gbNoMovies ? 1 : 0));
 #endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {
@@ -784,6 +969,59 @@ void SaveINISettings()
 		}
 	}
 #endif
+
+	StoreIni("Graphics", "GraphicsConfigVersion", (int32)graphicspresets::GRAPHICS_CONFIG_VERSION);
+	StoreIni("Graphics", "Quality", (int8)graphicspresets::ClampQuality(FrontEndMenuManager.m_PrefsMobileGraphics));
+	StoreIni("Graphics", "MobileQuality", (int8)graphicspresets::ClampQuality(FrontEndMenuManager.m_PrefsMobileGraphics));
+	StoreIni("Graphics", "ShadowQuality", (int8)Clamp((int)FrontEndMenuManager.m_PrefsShadowQuality, 0, 2));
+	StoreIni("Graphics", "ReflectionQuality", (int8)Clamp((int)FrontEndMenuManager.m_PrefsReflectionQuality, 0, 2));
+	StoreIni("Graphics", "WaterQuality", (int8)Clamp((int)FrontEndMenuManager.m_PrefsWaterQuality, 0, 2));
+	StoreIni("Graphics", "ParticleQuality", (int8)Clamp((int)FrontEndMenuManager.m_PrefsParticleQuality, 0, 2));
+	StoreIni("Graphics", "TestDrawDistance", FrontEndMenuManager.m_PrefsTestDrawDist);
+#ifdef ALPHA_TEST_EMU
+	StoreIni("Graphics", "AlphaTestEmu", (uint8)(gAlphaTestEmu ? 1 : 0));
+#endif
+#ifdef EXTENDED_COLOURFILTER
+	StoreIni("Graphics", "ColourFilter", (int32)CPostFX::EffectSwitch);
+	StoreIni("Graphics", "PostFXBlur", (uint8)(CPostFX::BlurOn ? 1 : 0));
+	StoreIni("Graphics", "MotionBlur", (uint8)(CPostFX::MotionBlurOn ? 1 : 0));
+	StoreIni("CustomPipesValues", "PostFXIntensity", CPostFX::Intensity);
+#endif
+#ifdef EXTENDED_PIPELINES
+	StoreIni("Graphics", "VehiclePipeline", (int32)CustomPipes::VehiclePipeSwitch);
+	StoreIni("Graphics", "NeoRimLight", (uint8)(CustomPipes::RimlightEnable ? 1 : 0));
+	StoreIni("Graphics", "NeoLightMaps", (uint8)(CustomPipes::LightmapEnable ? 1 : 0));
+	StoreIni("Graphics", "NeoRoadGloss", (uint8)(CustomPipes::GlossEnable ? 1 : 0));
+	StoreIni("CustomPipesValues", "NeoVehicleShininess", CustomPipes::VehicleShininess);
+	StoreIni("CustomPipesValues", "NeoVehicleSpecularity", CustomPipes::VehicleSpecularity);
+	StoreIni("CustomPipesValues", "PaintClearcoat", CustomPipes::PaintClearcoat);
+	StoreIni("CustomPipesValues", "PaintRoughness", CustomPipes::PaintRoughness);
+	StoreIni("CustomPipesValues", "PaintMetallic", CustomPipes::PaintMetallic);
+	StoreIni("CustomPipesValues", "PaintPearl", CustomPipes::PaintPearl);
+	StoreIni("CustomPipesValues", "PaintFlakes", CustomPipes::PaintFlakes);
+	StoreIni("CustomPipesValues", "EnvReflectionMult", CustomPipes::EnvReflectionMult);
+	StoreIni("CustomPipesValues", "RimlightMult", CustomPipes::RimlightMult);
+	StoreIni("CustomPipesValues", "LightmapMult", CustomPipes::LightmapMult);
+	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
+#endif
+#ifdef RW_GL3
+	StoreIni("Rendering", "GL3Atmosphere", (uint8)(GL3Atmosphere::Enabled ? 1 : 0));
+#endif
+	StoreIni("Rendering", "BackfaceCulling", (uint8)(gBackfaceCulling ? 1 : 0));
+#ifdef NEW_RENDERER
+	StoreIni("Rendering", "NewRenderer", (uint8)(gbNewRenderer ? 1 : 0));
+#endif
+#ifdef LIBRW
+	StoreIni("Rendering", "MatFXEnvApplyLight", (uint8)(rw::MatFX::envMapApplyLight ? 1 : 0));
+	StoreIni("Rendering", "MatFXEnvFlipU", (uint8)(rw::MatFX::envMapFlipU ? 1 : 0));
+	StoreIni("Rendering", "MatFXEnvUseMatColor", (uint8)(rw::MatFX::envMapUseMatColor ? 1 : 0));
+#endif
+#ifdef SCREEN_DROPLETS
+	StoreIni("Rendering", "ScreenDroplets", (uint8)(ScreenDroplets::ms_enabled ? 1 : 0));
+	StoreIni("Rendering", "ScreenDropletsMoving", (uint8)(ScreenDroplets::ms_movingEnabled ? 1 : 0));
+#endif
+	StoreIni("Rendering", "CustomSkyMode", (int32)CCustomSky::GetMode());
+	StoreIni("Rendering", "MaxFPS", (int32)RsGlobal.maxFPS);
 
 #if defined(ANDROID) && defined(EXTENDED_COLOURFILTER)
 	StoreIni("Graphics", "MobilePostFXVersion", (int32)1);
@@ -1759,6 +1997,48 @@ RebuildWeaponCatalogMenu(bool force)
 }
 
 static void
+OnDebugMenuSaveGraphicsINI(void)
+{
+	SyncGraphicsMenuSelections();
+#ifdef LOAD_INI_SETTINGS
+	SaveINISettings();
+#endif
+}
+
+static void
+OnDebugGraphicsEnabledChanged(void)
+{
+#ifdef RW_GL3
+	CCustomTimecycle::ReapplyAtmosphere(GL3Atmosphere::Enabled);
+#endif
+	OnDebugMenuSaveGraphicsINI();
+}
+
+static void
+OnDebugGraphicsQualityChanged(void)
+{
+	ApplyGraphicsQualityPreset(FrontEndMenuManager.m_PrefsMobileGraphics, false, true);
+}
+
+static void
+OnDebugDrawDistanceChanged(void)
+{
+	FrontEndMenuManager.m_PrefsLOD = Clamp(FrontEndMenuManager.m_PrefsLOD, DRAWDIST_MIN, DRAWDIST_MAX);
+	CRenderer::ms_lodDistScale = FrontEndMenuManager.m_PrefsLOD;
+	FrontEndMenuManager.m_PrefsTestDrawDist = FrontEndMenuManager.m_PrefsLOD;
+	OnDebugMenuSaveGraphicsINI();
+}
+
+static void
+OnDebugVsyncChanged(void)
+{
+#ifdef LEGACY_MENU_OPTIONS
+	FrontEndMenuManager.m_PrefsVsync = FrontEndMenuManager.m_PrefsVsyncDisp;
+#endif
+	OnDebugMenuSaveGraphicsINI();
+}
+
+static void
 OnDebugMenuOpened(void)
 {
 	RefreshVehicleTuningCatalog();
@@ -1874,23 +2154,119 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Squalo", [](){ SpawnCar(MI_SQUALO); });
 		DebugMenuAddCmd("Spawn", "Spawn Skimmer", [](){ SpawnCar(MI_SKIMMER); });
 
+		static const char *gfxQualityNames[] = { "Low", "Medium", "High" };
+		static const char *customSkyModeNames[] = { "Auto", "SkyBox", "SkyDome", "Vanilla" };
+
+		DebugMenuAddCmd("Graphics", "Enable Graphics (Defaults)", [](){
+			EnableRecommendedGraphics(true);
+		});
+#ifdef RW_GL3
+		DebugMenuAddVarBool8("Graphics", "Graphics", &GL3Atmosphere::Enabled, OnDebugGraphicsEnabledChanged);
+#endif
+		e = DebugMenuAddVar("Graphics", "Quality", &FrontEndMenuManager.m_PrefsMobileGraphics,
+			OnDebugGraphicsQualityChanged, (int8)1,
+			(int8)CMenuManager::MOBILE_GFX_LOW, (int8)CMenuManager::MOBILE_GFX_HIGH, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddVar("Graphics", "Draw Distance", &FrontEndMenuManager.m_PrefsLOD,
+			OnDebugDrawDistanceChanged, 0.05f, DRAWDIST_MIN, DRAWDIST_MAX);
+		DebugMenuAddVar("Graphics", "Light Distance", &CRenderer::ms_fLightDistScale,
+			OnDebugMenuSaveGraphicsINI, 0.1f, LIGHTDIST_MIN, LIGHTDIST_MAX);
+		DebugMenuAddCmd("Graphics", "Save Graphics Settings (INI)", OnDebugMenuSaveGraphicsINI);
+
+		e = DebugMenuAddVar("Graphics|Advanced", "Shadow Quality", &FrontEndMenuManager.m_PrefsShadowQuality,
+			OnDebugMenuSaveGraphicsINI, (int8)1, (int8)0, (int8)2, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		e = DebugMenuAddVar("Graphics|Advanced", "Reflection Quality", &FrontEndMenuManager.m_PrefsReflectionQuality,
+			OnDebugMenuSaveGraphicsINI, (int8)1, (int8)0, (int8)2, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		e = DebugMenuAddVar("Graphics|Advanced", "Water Reflection", &FrontEndMenuManager.m_PrefsWaterQuality,
+			OnDebugMenuSaveGraphicsINI, (int8)1, (int8)0, (int8)2, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		e = DebugMenuAddVar("Graphics|Advanced", "Particle Quality", &FrontEndMenuManager.m_PrefsParticleQuality,
+			OnDebugMenuSaveGraphicsINI, (int8)1, (int8)0, (int8)2, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		e = DebugMenuAddVar("Graphics|Advanced", "Custom Sky Mode", &CCustomSky::GetModeRef(),
+			OnDebugMenuSaveGraphicsINI, 1, CCustomSky::MODE_AUTO, CCustomSky::MODE_OFF, customSkyModeNames);
+		DebugMenuEntrySetWrap(e, true);
+#ifdef SCREEN_DROPLETS
+		DebugMenuAddVarBool8("Graphics|Advanced", "Screen Droplets", &ScreenDroplets::ms_enabled, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Moving Droplets", &ScreenDroplets::ms_movingEnabled, OnDebugMenuSaveGraphicsINI);
+#endif
+#ifdef EXTENDED_COLOURFILTER
+		static const char *filternames[] = { "None", "Simple", "Normal", "Mobile" };
+		e = DebugMenuAddVar("Graphics|Advanced", "Colourfilter", &CPostFX::EffectSwitch,
+			OnDebugMenuSaveGraphicsINI, 1, CPostFX::POSTFX_OFF, CPostFX::POSTFX_MOBILE, filternames);
+		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddVar("Graphics|Advanced", "Intensity", &CPostFX::Intensity, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 10.0f);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Blur", &CPostFX::BlurOn, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Motion Blur", &CPostFX::MotionBlurOn, OnDebugMenuSaveGraphicsINI);
+#endif
+		DebugMenuAddVarBool8("Graphics|Advanced", "Trails", &CMBlur::BlurOn, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVar("Graphics|Advanced", "Drunkness", &CMBlur::Drunkness, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Backface Culling", &gBackfaceCulling, OnDebugMenuSaveGraphicsINI);
+#ifdef ALPHA_TEST_EMU
+		DebugMenuAddVarBool8("Graphics|Advanced", "Alpha Test Emu", &gAlphaTestEmu, OnDebugMenuSaveGraphicsINI);
+#endif
+#ifdef LIBRW
+		DebugMenuAddVarBool32("Graphics|Advanced", "MatFX env map apply light", &rw::MatFX::envMapApplyLight, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool32("Graphics|Advanced", "MatFX env map flip U", &rw::MatFX::envMapFlipU, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool32("Graphics|Advanced", "MatFX env map use matcolor", &rw::MatFX::envMapUseMatColor, OnDebugMenuSaveGraphicsINI);
+#endif
+#ifdef EXTENDED_PIPELINES
+		static const char *vehpipenames[] = { "MatFX", "Neo" };
+		e = DebugMenuAddVar("Graphics|Advanced", "Vehicle Pipeline", &CustomPipes::VehiclePipeSwitch,
+			OnDebugMenuSaveGraphicsINI, 1, CustomPipes::VEHICLEPIPE_MATFX, CustomPipes::VEHICLEPIPE_NEO, vehpipenames);
+		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddVar("Graphics|Advanced", "Neo Vehicle Shininess", &CustomPipes::VehicleShininess, OnDebugMenuSaveGraphicsINI, 0.1f, 0.0f, 1.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Neo Vehicle Specularity", &CustomPipes::VehicleSpecularity, OnDebugMenuSaveGraphicsINI, 0.1f, 0.0f, 1.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Car Paint Clearcoat", &CustomPipes::PaintClearcoat, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 2.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Car Paint Roughness", &CustomPipes::PaintRoughness, OnDebugMenuSaveGraphicsINI, 0.01f, 0.02f, 0.45f);
+		DebugMenuAddVar("Graphics|Advanced", "Car Paint Metallic", &CustomPipes::PaintMetallic, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Car Paint Pearl", &CustomPipes::PaintPearl, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Car Paint Flakes", &CustomPipes::PaintFlakes, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 1.0f);
+		DebugMenuAddVar("Graphics|Advanced", "Env Reflection Mult", &CustomPipes::EnvReflectionMult, OnDebugMenuSaveGraphicsINI, 0.05f, 0.0f, 3.0f);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Neo Ped Rim Light", &CustomPipes::RimlightEnable, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVar("Graphics|Advanced", "Neo Ped Rim Light Mult", &CustomPipes::RimlightMult, OnDebugMenuSaveGraphicsINI, 0.1f, 0.0f, 1.0f);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Neo World Lightmaps", &CustomPipes::LightmapEnable, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVar("Graphics|Advanced", "Neo World Lightmaps Mult", &CustomPipes::LightmapMult, OnDebugMenuSaveGraphicsINI, 0.1f, 0.0f, 1.0f);
+		DebugMenuAddVarBool8("Graphics|Advanced", "Neo Road Gloss", &CustomPipes::GlossEnable, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVar("Graphics|Advanced", "Neo Road Gloss Mult", &CustomPipes::GlossMult, OnDebugMenuSaveGraphicsINI, 0.1f, 0.0f, 1.0f);
+#endif
+
+		e = DebugMenuAddVar("Graphics Quality", "Quality Level", &FrontEndMenuManager.m_PrefsMobileGraphics,
+			OnDebugGraphicsQualityChanged, (int8)1,
+			(int8)CMenuManager::MOBILE_GFX_LOW, (int8)CMenuManager::MOBILE_GFX_HIGH, gfxQualityNames);
+		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddCmd("Graphics Quality", "Low", [](){
+			ApplyGraphicsQualityPreset(CMenuManager::MOBILE_GFX_LOW, false, true);
+		});
+		DebugMenuAddCmd("Graphics Quality", "Medium", [](){
+			ApplyGraphicsQualityPreset(CMenuManager::MOBILE_GFX_MEDIUM, false, true);
+		});
+		DebugMenuAddCmd("Graphics Quality", "High", [](){
+			ApplyGraphicsQualityPreset(CMenuManager::MOBILE_GFX_HIGH, false, true);
+		});
+		DebugMenuAddCmd("Graphics Quality", "Reset Graphics Defaults (High)", [](){
+			EnableRecommendedGraphics(true);
+		});
+
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);
 #ifdef PROPER_SCALING	
-		DebugMenuAddVarBool8("Render", "Proper Scaling", &CDraw::ms_bProperScaling, nil);
+		DebugMenuAddVarBool8("Render", "Proper Scaling", &CDraw::ms_bProperScaling, OnDebugMenuSaveGraphicsINI);
 #endif
 #ifdef FIX_RADAR
-		DebugMenuAddVarBool8("Render", "Fix Radar", &CDraw::ms_bFixRadar, nil);
+		DebugMenuAddVarBool8("Render", "Fix Radar", &CDraw::ms_bFixRadar, OnDebugMenuSaveGraphicsINI);
 #endif
 #ifdef FIX_SPRITES
-		DebugMenuAddVarBool8("Render", "Fix Sprites", &CDraw::ms_bFixSprites, nil);
+		DebugMenuAddVarBool8("Render", "Fix Sprites", &CDraw::ms_bFixSprites, OnDebugMenuSaveGraphicsINI);
 #endif
-		DebugMenuAddVarBool8("Render", "Backface Culling", &gBackfaceCulling, nil);
-		DebugMenuAddVarBool8("Render", "Alpha test Emu", &gAlphaTestEmu, nil);
-		DebugMenuAddVarBool8("Render", "Frame limiter", &FrontEndMenuManager.m_PrefsFrameLimiter, nil);
-		DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsync, nil);
-		DebugMenuAddVar("Render", "Max FPS", &RsGlobal.maxFPS, nil, 1, 1, 1000, nil);
+		DebugMenuAddVarBool8("Render", "Backface Culling", &gBackfaceCulling, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool8("Render", "Alpha test Emu", &gAlphaTestEmu, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool8("Render", "Frame limiter", &FrontEndMenuManager.m_PrefsFrameLimiter, OnDebugMenuSaveGraphicsINI);
+		DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsyncDisp, OnDebugVsyncChanged);
+		DebugMenuAddVar("Render", "Max FPS", &RsGlobal.maxFPS, OnDebugMenuSaveGraphicsINI, 1, 1, 1000, nil);
 #ifdef NEW_RENDERER
-		DebugMenuAddVarBool8("Render", "New Renderer", &gbNewRenderer, nil);
+		DebugMenuAddVarBool8("Render", "New Renderer", &gbNewRenderer, OnDebugMenuSaveGraphicsINI);
 extern bool gbRenderRoads;
 extern bool gbRenderEverythingBarRoads;
 extern bool gbRenderFadingInUnderwaterEntities;
@@ -1913,42 +2289,8 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVarBool8("Debug Render", "gbRenderWorld2", &gbRenderWorld2, nil);
 #endif
 
-#ifdef EXTENDED_COLOURFILTER
-		static const char *filternames[] = { "None", "Simple", "Normal", "Mobile" };
-		e = DebugMenuAddVar("Render", "Colourfilter", &CPostFX::EffectSwitch, nil, 1, CPostFX::POSTFX_OFF, CPostFX::POSTFX_MOBILE, filternames);
-		DebugMenuEntrySetWrap(e, true);
-		DebugMenuAddVar("Render", "Intensity", &CPostFX::Intensity, nil, 0.05f, 0, 10.0f);
-		DebugMenuAddVarBool8("Render", "Blur", &CPostFX::BlurOn, nil);
-		DebugMenuAddVarBool8("Render", "Motion Blur", &CPostFX::MotionBlurOn, nil);
-#endif
-		DebugMenuAddVar("Render", "Drunkness", &CMBlur::Drunkness, nil, 0.05f, 0, 1.0f);
 #ifndef MASTER
 		DebugMenuAddVarBool8("Render", "Occlusion debug", &bDispayOccDebugStuff, nil);
-#endif
-#ifdef LIBRW
-		DebugMenuAddVarBool32("Render", "MatFX env map apply light", &rw::MatFX::envMapApplyLight, nil);
-		DebugMenuAddVarBool32("Render", "MatFX env map flip U", &rw::MatFX::envMapFlipU, nil);
-		DebugMenuAddVarBool32("Render", "MatFX env map use matcolor", &rw::MatFX::envMapUseMatColor, nil);
-#endif
-#ifdef EXTENDED_PIPELINES
-		static const char *vehpipenames[] = { "MatFX", "Neo" };
-		e = DebugMenuAddVar("Render", "Vehicle Pipeline", &CustomPipes::VehiclePipeSwitch, nil,
-			1, CustomPipes::VEHICLEPIPE_MATFX, CustomPipes::VEHICLEPIPE_NEO, vehpipenames);
-		DebugMenuEntrySetWrap(e, true);
-		DebugMenuAddVar("Render", "Neo Vehicle Shininess", &CustomPipes::VehicleShininess, nil, 0.1f, 0, 1.0f);
-		DebugMenuAddVar("Render", "Neo Vehicle Specularity", &CustomPipes::VehicleSpecularity, nil, 0.1f, 0, 1.0f);
-		DebugMenuAddVar("Render", "Car Paint Clearcoat", &CustomPipes::PaintClearcoat, nil, 0.05f, 0.0f, 2.0f);
-		DebugMenuAddVar("Render", "Car Paint Roughness", &CustomPipes::PaintRoughness, nil, 0.01f, 0.02f, 0.45f);
-		DebugMenuAddVar("Render", "Car Paint Metallic", &CustomPipes::PaintMetallic, nil, 0.05f, 0.0f, 1.0f);
-		DebugMenuAddVar("Render", "Car Paint Pearl", &CustomPipes::PaintPearl, nil, 0.05f, 0.0f, 1.0f);
-		DebugMenuAddVar("Render", "Car Paint Flakes", &CustomPipes::PaintFlakes, nil, 0.05f, 0.0f, 1.0f);
-		DebugMenuAddVar("Render", "Env Reflection Mult", &CustomPipes::EnvReflectionMult, nil, 0.05f, 0.0f, 3.0f);
-		DebugMenuAddVarBool8("Render", "Neo Ped Rim light enable", &CustomPipes::RimlightEnable, nil);
-		DebugMenuAddVar("Render", "Mult", &CustomPipes::RimlightMult, nil, 0.1f, 0, 1.0f);
-		DebugMenuAddVarBool8("Render", "Neo World Lightmaps enable", &CustomPipes::LightmapEnable, nil);
-		DebugMenuAddVar("Render", "Mult", &CustomPipes::LightmapMult, nil, 0.1f, 0, 1.0f);
-		DebugMenuAddVarBool8("Render", "Neo Road Gloss enable", &CustomPipes::GlossEnable, nil);
-		DebugMenuAddVar("Render", "Mult", &CustomPipes::GlossMult, nil, 0.1f, 0, 1.0f);
 #endif
 		DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Paths", &gbShowCarPaths, nil);

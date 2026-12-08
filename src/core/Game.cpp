@@ -214,9 +214,6 @@ CGame::InitialiseRenderWare(void)
 	CreateDebugFont();
 
 #ifdef LIBRW
-	rw::MatFX::envMapApplyLight = true;
-	rw::MatFX::envMapUseMatColor = true;
-	rw::MatFX::envMapFlipU = true;
 	rw::RGBA envcol = { 64, 64, 64, 255 };
 	rw::MatFX::envMapColor = envcol;
 #else

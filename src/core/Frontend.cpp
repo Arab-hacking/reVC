@@ -566,9 +566,7 @@ CMenuManager::CMenuManager()
 	DMAudio.SetMusicMasterVolume(m_PrefsMusicVolume);
 	DMAudio.SetEffectsMasterVolume(m_PrefsSfxVolume);
 
-#ifdef ANDROID
 	m_PrefsMobileGraphics = MOBILE_GFX_HIGH;
-#endif
 
 // TEST GRAPHICS defaults
 	m_PrefsShadowQuality = 2;

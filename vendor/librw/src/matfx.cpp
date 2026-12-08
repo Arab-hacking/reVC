@@ -22,9 +22,9 @@
 
 namespace rw {
 
-bool32 MatFX::envMapFlipU;
-bool32 MatFX::envMapApplyLight;
-bool32 MatFX::envMapUseMatColor;
+bool32 MatFX::envMapFlipU = 1;
+bool32 MatFX::envMapApplyLight = 1;
+bool32 MatFX::envMapUseMatColor = 1;
 RGBA MatFX::envMapColor = { 255, 255, 255, 255 };
 
 

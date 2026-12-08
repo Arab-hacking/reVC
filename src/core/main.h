@@ -63,6 +63,10 @@ void LoadINIControllerSettings();
 void SaveINIControllerSettings();
 #endif
 
+void ApplyGraphicsQualityPreset(int8 quality, bool resetExtraSwitches, bool saveIni);
+void EnableRecommendedGraphics(bool saveIni);
+void SyncGraphicsMenuSelections(void);
+
 #ifdef NEW_RENDERER
 extern bool gbNewRenderer;
 bool FredIsInFirstPersonCam(void);

@@ -37,6 +37,8 @@
 #endif
 #if defined(LIBRW) && defined(RW_GL3)
 #include "GL3Atmosphere.h"
+#include "Frontend.h"
+#include "GraphicsPresets.h"
 #include "Renderer.h"
 #include "CustomSky.h"
 #include "Game.h"
@@ -625,14 +627,25 @@ CWaterLevel::RenderReflection(void)
 		return;
 
 #ifdef ANDROID
+	const bool isAndroid = true;
+#else
+	const bool isAndroid = false;
+#endif
+	int waterTier = graphicspresets::EffectiveQualityTier(
+		FrontEndMenuManager.m_PrefsMobileGraphics,
+		FrontEndMenuManager.m_PrefsWaterQuality);
+	uint32 stride = graphicspresets::GetWaterReflectionStride(waterTier, isAndroid);
+	if(stride == 0u){
+		s_waterReflValid = false;
+		return;
+	}
 	static uint32 s_lastReflFrame = 0xFFFFFFFFu;
 	uint32 curFrame = CTimer::GetFrameCounter();
-	if(s_lastReflFrame != 0xFFFFFFFFu && (uint32)(curFrame - s_lastReflFrame) < 2u){
+	if(stride > 1u && s_lastReflFrame != 0xFFFFFFFFu && (uint32)(curFrame - s_lastReflFrame) < stride){
 		s_waterReflValid = (s_waterReflTex != nil);
 		return;
 	}
 	s_lastReflFrame = curFrame;
-#endif
 
 	if(!EnsureWaterReflectionRT())
 		return;

@@ -22,10 +22,9 @@
 #ifdef CUSTOM_MODELS
 #include "CustomModels.h"
 #endif
-#ifdef ANDROID
 #include "Frontend.h"
 #include "Timer.h"
-#endif
+#include "GraphicsPresets.h"
 
 static bool s_sunShadowActive = false;
 
@@ -364,22 +363,28 @@ CSunShadowMap::Render(void)
 		return;
 	}
 #ifdef ANDROID
-	int8 mobTier = FrontEndMenuManager.m_PrefsMobileGraphics;
-	if(mobTier <= CMenuManager::MOBILE_GFX_LOW){
+	const bool isAndroid = true;
+#else
+	const bool isAndroid = false;
+#endif
+	int shadowTier = graphicspresets::EffectiveQualityTier(
+		FrontEndMenuManager.m_PrefsMobileGraphics,
+		FrontEndMenuManager.m_PrefsShadowQuality);
+	static bool s_haveCachedShadow = false;
+	static CVector s_lastShadowCamPos(0.0f, 0.0f, 0.0f);
+	if(shadowTier <= graphicspresets::QUALITY_LOW){
+		s_haveCachedShadow = false;
 		s_pendingShadowCasterCount = 0;
 		rw::gl3::disableShadowMap();
 		return;
 	}
-	static bool s_haveCachedShadow = false;
-	static CVector s_lastShadowCamPos(0.0f, 0.0f, 0.0f);
-	if(mobTier == CMenuManager::MOBILE_GFX_MEDIUM &&
+	if(shadowTier == graphicspresets::QUALITY_MEDIUM &&
 	   s_haveCachedShadow &&
 	   (CTimer::GetFrameCounter() & 1u) != 0u &&
 	   (TheCamera.GetPosition() - s_lastShadowCamPos).MagnitudeSqr() < 16.0f){
 		s_sunShadowActive = true;
 		return;
 	}
-#endif
 	s_pendingShadowCasterCount = 0;
 
 	float rawShad = CTimeCycle::GetShadowStrength() / 255.0f;
@@ -392,24 +397,23 @@ CSunShadowMap::Render(void)
 	CVector camPos = TheCamera.GetPosition();
 	CVector camFwd = TheCamera.GetForward();
 
+	float shadowHalfExtent = 128.0f;
+	float shadowMaxDist = 300.0f;
+	float casterMargin = 165.0f;
+	graphicspresets::GetSunShadowDistances(shadowTier, isAndroid,
+		shadowHalfExtent, shadowMaxDist, casterMargin);
+
 	SunShadowMath::ShadowSetup setup = SunShadowMath::ComputeSunShadowSetup(
 		SunShadowMath::MakeVec3(sunDir.x, sunDir.y, sunDir.z),
 		SunShadowMath::MakeVec3(camPos.x, camPos.y, camPos.z),
 		SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
-#ifdef ANDROID
-		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 110.0f : 88.0f,
-		(mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 260.0f : 220.0f,
-#else
-		128.0f,
-		300.0f,
-#endif
+		shadowHalfExtent,
+		shadowMaxDist,
 		rw::gl3::SHADOW_MAP_SIZE);
 
 	float strength = Max(rawShad, 0.72f) * setup.fadeStrength * cloudFactor;
 	if(!setup.active || strength <= 0.02f){
-#ifdef ANDROID
 		s_haveCachedShadow = false;
-#endif
 		rw::gl3::disableShadowMap();
 		return;
 	}
@@ -420,9 +424,7 @@ CSunShadowMap::Render(void)
 		Min(1.0f, strength),
 		0.075f,
 		setup.halfExtentXY)){
-#ifdef ANDROID
 		s_haveCachedShadow = false;
-#endif
 		return;
 	}
 
@@ -435,11 +437,6 @@ CSunShadowMap::Render(void)
 	const float skyFloaterMinZ = refZ + 220.0f;
 
 	// Expand XY sector scan upstream toward the sun so tall buildings/trees cast shadows into view
-#ifdef ANDROID
-	const float casterMargin = (mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 115.0f : 95.0f;
-#else
-	const float casterMargin = 165.0f;
-#endif
 	const float minWorldX = setup.focusWorld.x - (setup.halfExtentXY + casterMargin);
 	const float maxWorldX = setup.focusWorld.x + (setup.halfExtentXY + casterMargin);
 	const float minWorldY = setup.focusWorld.y - (setup.halfExtentXY + casterMargin);
@@ -499,10 +496,8 @@ CSunShadowMap::Render(void)
 	CVisibilityPlugins::ms_cullCompsDist = prevCullComps;
 
 	rw::gl3::endShadowPass();
-#ifdef ANDROID
 	s_haveCachedShadow = true;
 	s_lastShadowCamPos = camPos;
-#endif
 	s_sunShadowActive = true;
 }
 

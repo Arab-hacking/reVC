@@ -27,6 +27,7 @@
 #include "ZoneCull.h"
 #include "Game.h"
 #include "Frontend.h"
+#include "GraphicsPresets.h"
 #include "custom/VehicleNormalSmooth.h"
 #ifdef CUSTOM_MODELS
 #include "SAStaticModel.h"
@@ -364,15 +365,19 @@ EnvMapRender(void)
 	if(VehiclePipeSwitch != VEHICLEPIPE_NEO || EnvMapCam == nil || EnvMapTex == nil || Scene.camera == nil)
 		return;
 #ifdef ANDROID
-	int8 mobTier = FrontEndMenuManager.m_PrefsMobileGraphics;
+	const bool isAndroid = true;
+#else
+	const bool isAndroid = false;
+#endif
+	int reflTier = graphicspresets::EffectiveQualityTier(
+		FrontEndMenuManager.m_PrefsMobileGraphics,
+		FrontEndMenuManager.m_PrefsReflectionQuality);
 	static uint32 s_lastEnvFrame = 0xFFFFFFFFu;
 	uint32 curFrame = CTimer::GetFrameCounter();
-	uint32 stride = (mobTier >= CMenuManager::MOBILE_GFX_HIGH) ? 2u :
-	                ((mobTier == CMenuManager::MOBILE_GFX_MEDIUM) ? 3u : 5u);
-	if(s_lastEnvFrame != 0xFFFFFFFFu && (uint32)(curFrame - s_lastEnvFrame) < stride)
+	uint32 stride = graphicspresets::GetEnvMapFrameStride(reflTier, isAndroid);
+	if(stride > 1u && s_lastEnvFrame != 0xFFFFFFFFu && (uint32)(curFrame - s_lastEnvFrame) < stride)
 		return;
 	s_lastEnvFrame = curFrame;
-#endif
 
 	// Place probe slightly above the player vehicle (or active camera in cutscenes/noclip)
 	CVector probePos = FindPlayerCoors();
@@ -412,7 +417,10 @@ EnvMapRender(void)
 
 #if defined(RW_GL3) && defined(RW_OPENGL) && !defined(ANDROID)
 	if(EnvCubemapTex != 0){
-		CollectEnvSceneEntities(probePos, 155.0f, 460.0f, s_envRoads, s_envNonRoads);
+		float nearScan = 155.0f;
+		float bigScan = 460.0f;
+		graphicspresets::GetEnvMapScanRadii(reflTier, nearScan, bigScan);
+		CollectEnvSceneEntities(probePos, nearScan, bigScan, s_envRoads, s_envNonRoads);
 
 		// OpenGL cubemap face bases in RW right-handed orthonormal form (right x up == at),
 		// matched to gl3::beginUpdate's left-handed X flip (view_x = -dot(R, d)).
@@ -517,11 +525,10 @@ EnvMapRender(void)
 	}
 #endif
 
-#ifdef ANDROID
-	CollectEnvSceneEntities(probePos, 110.0f, 300.0f, s_envRoads, s_envNonRoads);
-#else
-	CollectEnvSceneEntities(probePos, 155.0f, 380.0f, s_envRoads, s_envNonRoads);
-#endif
+	float nearScan = 155.0f;
+	float bigScan = 380.0f;
+	graphicspresets::GetEnvMapScanRadii(reflTier, nearScan, bigScan);
+	CollectEnvSceneEntities(probePos, nearScan, bigScan, s_envRoads, s_envNonRoads);
 
 	rw::V3d camPos = probePos;
 	EnvMapCam->getFrame()->matrix.right.set(-1.0f, 0.0f, 0.0f);
@@ -893,7 +900,7 @@ AttachVehiclePipe(rw::Clump *clump)
  * Neo World pipe
  */
 
-bool LightmapEnable;
+bool LightmapEnable = true;
 float LightmapMult = 1.0f;
 InterpolatedFloat WorldLightmapBlend(1.0f);
 rw::ObjPipeline *worldPipe;
@@ -918,7 +925,7 @@ AttachWorldPipe(rw::Clump *clump)
  * Neo Gloss pipe
  */
 
-bool GlossEnable;
+bool GlossEnable = true;
 float GlossMult = 1.0f;
 rw::ObjPipeline *glossPipe;
 
@@ -957,7 +964,7 @@ AttachGlossPipe(rw::Clump *clump)
  * Neo Rim pipes
  */
 
-bool RimlightEnable;
+bool RimlightEnable = false;
 float RimlightMult = 1.0f;
 InterpolatedColor RampStart(Color(0.0f, 0.0f, 0.0f, 1.0f));
 InterpolatedColor RampEnd(Color(1.0f, 1.0f, 1.0f, 1.0f));

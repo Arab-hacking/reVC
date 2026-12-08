@@ -25,6 +25,8 @@ public:
 	// Shift + Num* cycles available modes (Auto/SkyBox/SkyDome).
 	static Mode CycleMode(void);
 	static Mode GetMode(void);
+	static void SetMode(Mode mode);
+	static int32 &GetModeRef(void);
 	static const char *GetModeName(Mode mode);
 };
 

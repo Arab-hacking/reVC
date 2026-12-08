@@ -81,7 +81,11 @@
 
 #ifdef ANDROID
 static const char *mobileQualityOpts[] = { "FEM_LOW", "FEM_MED", "FEM_HIG" };
-	#define MOBILE_QUALITY_SELECTOR MENUACTION_CFO_SELECT, "FET_GFX", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsMobileGraphics, "Graphics", "MobileQuality", mobileQualityOpts, ARRAY_SIZE(mobileQualityOpts), false) }, 0, 0, MENUALIGN_LEFT,
+static void MobileQualityAfterChange(int8 before, int8 after) {
+	(void)before;
+	ApplyGraphicsQualityPreset(after, false, false);
+}
+	#define MOBILE_QUALITY_SELECTOR MENUACTION_CFO_SELECT, "FET_GFX", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsMobileGraphics, "Graphics", "MobileQuality", mobileQualityOpts, ARRAY_SIZE(mobileQualityOpts), false, MobileQualityAfterChange) }, 0, 0, MENUALIGN_LEFT,
 #else
 	#define MOBILE_QUALITY_SELECTOR
 #endif
@@ -118,20 +122,14 @@ const char *off_on[] = { "FEM_OFF", "FEM_ON" };
 void RestoreDefTestGraphics(int8 action) {
 	if (action != FEOPTION_ACTION_SELECT)
 		return;
-	FrontEndMenuManager.m_PrefsShadowQuality = 2;
-	FrontEndMenuManager.m_PrefsReflectionQuality = 2;
-	FrontEndMenuManager.m_PrefsTestDrawDist = 1.5f;
-	FrontEndMenuManager.m_PrefsWaterQuality = 2;
-	FrontEndMenuManager.m_PrefsParticleQuality = 2;
+	ApplyGraphicsQualityPreset(CMenuManager::MOBILE_GFX_HIGH, false, false);
+	FrontEndMenuManager.SaveSettings();
 }
 
 void RestoreDefGraphics(int8 action) {
 	if (action != FEOPTION_ACTION_SELECT)
 		return;
 
-	#ifdef ALPHA_TEST_EMU
-		gAlphaTestEmu = false;
-	#endif
 	#ifdef MULTISAMPLING
 		FrontEndMenuManager.m_nPrefsMSAALevel = FrontEndMenuManager.m_nDisplayMSAALevel = 0;
 	#endif
@@ -147,7 +145,6 @@ void RestoreDefGraphics(int8 action) {
 	#endif
 	#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
 		#ifdef ANDROID
-			FrontEndMenuManager.m_PrefsMobileGraphics = CMenuManager::MOBILE_GFX_HIGH;
 			FrontEndMenuManager.m_PrefsFrameLimiter = false;
 			FrontEndMenuManager.m_PrefsVsyncDisp = false;
 			#ifdef LEGACY_MENU_OPTIONS
@@ -167,7 +164,7 @@ void RestoreDefGraphics(int8 action) {
 			FrontEndMenuManager.m_PrefsUseWideScreen = false;
 		#endif
 		FrontEndMenuManager.m_nDisplayVideoMode = FrontEndMenuManager.m_nPrefsVideoMode;
-		CMBlur::BlurOn = false;
+		EnableRecommendedGraphics(false);
 		FrontEndMenuManager.SaveSettings();
 	#endif
 }

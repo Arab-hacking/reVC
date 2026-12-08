@@ -12,6 +12,7 @@ class CCustomTimecycle
 {
 public:
 	static void Apply(void);
+	static void ReapplyAtmosphere(bool atmosphere);
 	static bool IsActive(void);
 	static bool HasColorcycle(void);
 

@@ -59,7 +59,7 @@ struct SkyModelEntry {
 static SkyModelEntry s_skyBoxBase[customsky::PHASE_COUNT];
 static SkyModelEntry s_skyBoxBlend[customsky::PHASE_COUNT];
 static SkyModelEntry s_skyDome;
-static CCustomSky::Mode s_mode = CCustomSky::MODE_AUTO;
+static int32 s_mode = CCustomSky::MODE_AUTO;
 static bool s_initialised = false;
 static bool s_hasSkyBox = false;
 static bool s_hasSkyDome = false;
@@ -956,6 +956,21 @@ CCustomSky::IsActive(void)
 CCustomSky::Mode
 CCustomSky::GetMode(void)
 {
+	return (CCustomSky::Mode)s_mode;
+}
+
+void
+CCustomSky::SetMode(Mode mode)
+{
+	int32 m = (int32)mode;
+	if(m < (int32)MODE_AUTO || m > (int32)MODE_OFF)
+		m = (int32)MODE_AUTO;
+	s_mode = m;
+}
+
+int32 &
+CCustomSky::GetModeRef(void)
+{
 	return s_mode;
 }
 
@@ -985,7 +1000,7 @@ CCustomSky::CycleMode(void)
 	}else if(s_hasSkyDome){
 		s_mode = (s_mode == MODE_OFF) ? MODE_SKYDOME : MODE_OFF;
 	}
-	return s_mode;
+	return (CCustomSky::Mode)s_mode;
 }
 
 bool

@@ -378,9 +378,138 @@ ExpandField(T arr[NUMHOURS][NUMWEATHERS], int w, const SlotGrid &grid, int f,
 
 // Mirror the first 6 base weathers into VC's [24][NUMWEATHERS] tables so legacy callers
 // see consistent entries (leaving column 6 = WEATHER_EXTRACOLOURS untouched).
+struct NativeSkySnapshot {
+	bool valid;
+	int32 skyTopR[NUMHOURS][NUMWEATHERS];
+	int32 skyTopG[NUMHOURS][NUMWEATHERS];
+	int32 skyTopB[NUMHOURS][NUMWEATHERS];
+	int32 skyBotR[NUMHOURS][NUMWEATHERS];
+	int32 skyBotG[NUMHOURS][NUMWEATHERS];
+	int32 skyBotB[NUMHOURS][NUMWEATHERS];
+	int32 sunCoreR[NUMHOURS][NUMWEATHERS];
+	int32 sunCoreG[NUMHOURS][NUMWEATHERS];
+	int32 sunCoreB[NUMHOURS][NUMWEATHERS];
+	int32 sunCoronaR[NUMHOURS][NUMWEATHERS];
+	int32 sunCoronaG[NUMHOURS][NUMWEATHERS];
+	int32 sunCoronaB[NUMHOURS][NUMWEATHERS];
+	int32 cloudTopR[NUMHOURS][NUMWEATHERS];
+	int32 cloudTopG[NUMHOURS][NUMWEATHERS];
+	int32 cloudTopB[NUMHOURS][NUMWEATHERS];
+	int32 lowCloudR[NUMHOURS][NUMWEATHERS];
+	int32 lowCloudG[NUMHOURS][NUMWEATHERS];
+	int32 lowCloudB[NUMHOURS][NUMWEATHERS];
+	int32 cloudBotR[NUMHOURS][NUMWEATHERS];
+	int32 cloudBotG[NUMHOURS][NUMWEATHERS];
+	int32 cloudBotB[NUMHOURS][NUMWEATHERS];
+};
+static NativeSkySnapshot s_nativeSky = { false };
+
+static void
+CaptureNativeSkyOnce(void)
+{
+	if(s_nativeSky.valid)
+		return;
+	memcpy(s_nativeSky.skyTopR, CTimeCycle::m_nSkyTopRed, sizeof(CTimeCycle::m_nSkyTopRed));
+	memcpy(s_nativeSky.skyTopG, CTimeCycle::m_nSkyTopGreen, sizeof(CTimeCycle::m_nSkyTopGreen));
+	memcpy(s_nativeSky.skyTopB, CTimeCycle::m_nSkyTopBlue, sizeof(CTimeCycle::m_nSkyTopBlue));
+	memcpy(s_nativeSky.skyBotR, CTimeCycle::m_nSkyBottomRed, sizeof(CTimeCycle::m_nSkyBottomRed));
+	memcpy(s_nativeSky.skyBotG, CTimeCycle::m_nSkyBottomGreen, sizeof(CTimeCycle::m_nSkyBottomGreen));
+	memcpy(s_nativeSky.skyBotB, CTimeCycle::m_nSkyBottomBlue, sizeof(CTimeCycle::m_nSkyBottomBlue));
+	memcpy(s_nativeSky.sunCoreR, CTimeCycle::m_nSunCoreRed, sizeof(CTimeCycle::m_nSunCoreRed));
+	memcpy(s_nativeSky.sunCoreG, CTimeCycle::m_nSunCoreGreen, sizeof(CTimeCycle::m_nSunCoreGreen));
+	memcpy(s_nativeSky.sunCoreB, CTimeCycle::m_nSunCoreBlue, sizeof(CTimeCycle::m_nSunCoreBlue));
+	memcpy(s_nativeSky.sunCoronaR, CTimeCycle::m_nSunCoronaRed, sizeof(CTimeCycle::m_nSunCoronaRed));
+	memcpy(s_nativeSky.sunCoronaG, CTimeCycle::m_nSunCoronaGreen, sizeof(CTimeCycle::m_nSunCoronaGreen));
+	memcpy(s_nativeSky.sunCoronaB, CTimeCycle::m_nSunCoronaBlue, sizeof(CTimeCycle::m_nSunCoronaBlue));
+	memcpy(s_nativeSky.cloudTopR, CTimeCycle::m_nFluffyCloudsTopRed, sizeof(CTimeCycle::m_nFluffyCloudsTopRed));
+	memcpy(s_nativeSky.cloudTopG, CTimeCycle::m_nFluffyCloudsTopGreen, sizeof(CTimeCycle::m_nFluffyCloudsTopGreen));
+	memcpy(s_nativeSky.cloudTopB, CTimeCycle::m_nFluffyCloudsTopBlue, sizeof(CTimeCycle::m_nFluffyCloudsTopBlue));
+	memcpy(s_nativeSky.lowCloudR, CTimeCycle::m_nLowCloudsRed, sizeof(CTimeCycle::m_nLowCloudsRed));
+	memcpy(s_nativeSky.lowCloudG, CTimeCycle::m_nLowCloudsGreen, sizeof(CTimeCycle::m_nLowCloudsGreen));
+	memcpy(s_nativeSky.lowCloudB, CTimeCycle::m_nLowCloudsBlue, sizeof(CTimeCycle::m_nLowCloudsBlue));
+	memcpy(s_nativeSky.cloudBotR, CTimeCycle::m_nFluffyCloudsBottomRed, sizeof(CTimeCycle::m_nFluffyCloudsBottomRed));
+	memcpy(s_nativeSky.cloudBotG, CTimeCycle::m_nFluffyCloudsBottomGreen, sizeof(CTimeCycle::m_nFluffyCloudsBottomGreen));
+	memcpy(s_nativeSky.cloudBotB, CTimeCycle::m_nFluffyCloudsBottomBlue, sizeof(CTimeCycle::m_nFluffyCloudsBottomBlue));
+	s_nativeSky.valid = true;
+}
+
+static void
+RestoreNativeSky(void)
+{
+	if(!s_nativeSky.valid)
+		return;
+	memcpy(CTimeCycle::m_nSkyTopRed, s_nativeSky.skyTopR, sizeof(CTimeCycle::m_nSkyTopRed));
+	memcpy(CTimeCycle::m_nSkyTopGreen, s_nativeSky.skyTopG, sizeof(CTimeCycle::m_nSkyTopGreen));
+	memcpy(CTimeCycle::m_nSkyTopBlue, s_nativeSky.skyTopB, sizeof(CTimeCycle::m_nSkyTopBlue));
+	memcpy(CTimeCycle::m_nSkyBottomRed, s_nativeSky.skyBotR, sizeof(CTimeCycle::m_nSkyBottomRed));
+	memcpy(CTimeCycle::m_nSkyBottomGreen, s_nativeSky.skyBotG, sizeof(CTimeCycle::m_nSkyBottomGreen));
+	memcpy(CTimeCycle::m_nSkyBottomBlue, s_nativeSky.skyBotB, sizeof(CTimeCycle::m_nSkyBottomBlue));
+	memcpy(CTimeCycle::m_nSunCoreRed, s_nativeSky.sunCoreR, sizeof(CTimeCycle::m_nSunCoreRed));
+	memcpy(CTimeCycle::m_nSunCoreGreen, s_nativeSky.sunCoreG, sizeof(CTimeCycle::m_nSunCoreGreen));
+	memcpy(CTimeCycle::m_nSunCoreBlue, s_nativeSky.sunCoreB, sizeof(CTimeCycle::m_nSunCoreBlue));
+	memcpy(CTimeCycle::m_nSunCoronaRed, s_nativeSky.sunCoronaR, sizeof(CTimeCycle::m_nSunCoronaRed));
+	memcpy(CTimeCycle::m_nSunCoronaGreen, s_nativeSky.sunCoronaG, sizeof(CTimeCycle::m_nSunCoronaGreen));
+	memcpy(CTimeCycle::m_nSunCoronaBlue, s_nativeSky.sunCoronaB, sizeof(CTimeCycle::m_nSunCoronaBlue));
+	memcpy(CTimeCycle::m_nFluffyCloudsTopRed, s_nativeSky.cloudTopR, sizeof(CTimeCycle::m_nFluffyCloudsTopRed));
+	memcpy(CTimeCycle::m_nFluffyCloudsTopGreen, s_nativeSky.cloudTopG, sizeof(CTimeCycle::m_nFluffyCloudsTopGreen));
+	memcpy(CTimeCycle::m_nFluffyCloudsTopBlue, s_nativeSky.cloudTopB, sizeof(CTimeCycle::m_nFluffyCloudsTopBlue));
+	memcpy(CTimeCycle::m_nLowCloudsRed, s_nativeSky.lowCloudR, sizeof(CTimeCycle::m_nLowCloudsRed));
+	memcpy(CTimeCycle::m_nLowCloudsGreen, s_nativeSky.lowCloudG, sizeof(CTimeCycle::m_nLowCloudsGreen));
+	memcpy(CTimeCycle::m_nLowCloudsBlue, s_nativeSky.lowCloudB, sizeof(CTimeCycle::m_nLowCloudsBlue));
+	memcpy(CTimeCycle::m_nFluffyCloudsBottomRed, s_nativeSky.cloudBotR, sizeof(CTimeCycle::m_nFluffyCloudsBottomRed));
+	memcpy(CTimeCycle::m_nFluffyCloudsBottomGreen, s_nativeSky.cloudBotG, sizeof(CTimeCycle::m_nFluffyCloudsBottomGreen));
+	memcpy(CTimeCycle::m_nFluffyCloudsBottomBlue, s_nativeSky.cloudBotB, sizeof(CTimeCycle::m_nFluffyCloudsBottomBlue));
+}
+
+static void
+ExpandSkyGrids(const SlotGrid grids[BR_MAX_WEATHERS], int weathers)
+{
+	int expandCount = weathers < WEATHER_EXTRACOLOURS ? weathers : (int)WEATHER_EXTRACOLOURS;
+	for(int w = 0; w < expandCount; w++){
+		const SlotGrid &g = grids[w];
+		if(!g.present[0])
+			continue;
+		const bool *has = g.slots[0].has;
+		if(has[CycleSlot::F_SKYTOP_R]){
+			ExpandField(CTimeCycle::m_nSkyTopRed, w, g, CycleSlot::F_SKYTOP_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSkyTopGreen, w, g, CycleSlot::F_SKYTOP_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSkyTopBlue, w, g, CycleSlot::F_SKYTOP_B, 1.0f, 0, 255);
+		}
+		if(has[CycleSlot::F_SKYBOT_R]){
+			ExpandField(CTimeCycle::m_nSkyBottomRed, w, g, CycleSlot::F_SKYBOT_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSkyBottomGreen, w, g, CycleSlot::F_SKYBOT_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSkyBottomBlue, w, g, CycleSlot::F_SKYBOT_B, 1.0f, 0, 255);
+		}
+		if(has[CycleSlot::F_SUNCORE_R]){
+			ExpandField(CTimeCycle::m_nSunCoreRed, w, g, CycleSlot::F_SUNCORE_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSunCoreGreen, w, g, CycleSlot::F_SUNCORE_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSunCoreBlue, w, g, CycleSlot::F_SUNCORE_B, 1.0f, 0, 255);
+		}
+		if(has[CycleSlot::F_SUNCOR_R]){
+			ExpandField(CTimeCycle::m_nSunCoronaRed, w, g, CycleSlot::F_SUNCOR_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSunCoronaGreen, w, g, CycleSlot::F_SUNCOR_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nSunCoronaBlue, w, g, CycleSlot::F_SUNCOR_B, 1.0f, 0, 255);
+		}
+		if(has[CycleSlot::F_CLOUD_R]){
+			ExpandField(CTimeCycle::m_nFluffyCloudsTopRed, w, g, CycleSlot::F_CLOUD_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nFluffyCloudsTopGreen, w, g, CycleSlot::F_CLOUD_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nFluffyCloudsTopBlue, w, g, CycleSlot::F_CLOUD_B, 1.0f, 0, 255);
+		}
+		if(has[CycleSlot::F_FLUFFBOT_R]){
+			ExpandField(CTimeCycle::m_nLowCloudsRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nLowCloudsGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nLowCloudsBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nFluffyCloudsBottomRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nFluffyCloudsBottomGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
+			ExpandField(CTimeCycle::m_nFluffyCloudsBottomBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
+		}
+	}
+}
+
 static void
 ExpandGrids(const SlotGrid grids[BR_MAX_WEATHERS], int weathers, bool atmosphere)
 {
+	CaptureNativeSkyOnce();
 	int expandCount = weathers < WEATHER_EXTRACOLOURS ? weathers : (int)WEATHER_EXTRACOLOURS;
 	for(int w = 0; w < expandCount; w++){
 		const SlotGrid &g = grids[w];
@@ -408,41 +537,6 @@ ExpandGrids(const SlotGrid grids[BR_MAX_WEATHERS], int weathers, bool atmosphere
 			ExpandField(CTimeCycle::m_nDirectionalRed, w, g, CycleSlot::F_DIR_R, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nDirectionalGreen, w, g, CycleSlot::F_DIR_G, 1.0f, 0, 255);
 			ExpandField(CTimeCycle::m_nDirectionalBlue, w, g, CycleSlot::F_DIR_B, 1.0f, 0, 255);
-		}
-		if(atmosphere){
-			if(has[CycleSlot::F_SKYTOP_R]){
-				ExpandField(CTimeCycle::m_nSkyTopRed, w, g, CycleSlot::F_SKYTOP_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSkyTopGreen, w, g, CycleSlot::F_SKYTOP_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSkyTopBlue, w, g, CycleSlot::F_SKYTOP_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_SKYBOT_R]){
-				ExpandField(CTimeCycle::m_nSkyBottomRed, w, g, CycleSlot::F_SKYBOT_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSkyBottomGreen, w, g, CycleSlot::F_SKYBOT_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSkyBottomBlue, w, g, CycleSlot::F_SKYBOT_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_SUNCORE_R]){
-				ExpandField(CTimeCycle::m_nSunCoreRed, w, g, CycleSlot::F_SUNCORE_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSunCoreGreen, w, g, CycleSlot::F_SUNCORE_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSunCoreBlue, w, g, CycleSlot::F_SUNCORE_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_SUNCOR_R]){
-				ExpandField(CTimeCycle::m_nSunCoronaRed, w, g, CycleSlot::F_SUNCOR_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSunCoronaGreen, w, g, CycleSlot::F_SUNCOR_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nSunCoronaBlue, w, g, CycleSlot::F_SUNCOR_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_CLOUD_R]){
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopRed, w, g, CycleSlot::F_CLOUD_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopGreen, w, g, CycleSlot::F_CLOUD_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsTopBlue, w, g, CycleSlot::F_CLOUD_B, 1.0f, 0, 255);
-			}
-			if(has[CycleSlot::F_FLUFFBOT_R]){
-				ExpandField(CTimeCycle::m_nLowCloudsRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nLowCloudsGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nLowCloudsBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomRed, w, g, CycleSlot::F_FLUFFBOT_R, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomGreen, w, g, CycleSlot::F_FLUFFBOT_G, 1.0f, 0, 255);
-				ExpandField(CTimeCycle::m_nFluffyCloudsBottomBlue, w, g, CycleSlot::F_FLUFFBOT_B, 1.0f, 0, 255);
-			}
 		}
 
 		auto expandShadowField = [&](uint8 table[NUMHOURS][NUMWEATHERS], int fieldIdx, bool enforceDayFloor){
@@ -488,6 +582,8 @@ ExpandGrids(const SlotGrid grids[BR_MAX_WEATHERS], int weathers, bool atmosphere
 		if(has[CycleSlot::F_LIGHTGND])
 			ExpandField(CTimeCycle::m_fLightsOnGroundBrightness, w, g, CycleSlot::F_LIGHTGND, 10.0f, 0, 255);
 	}
+	if(atmosphere)
+		ExpandSkyGrids(grids, weathers);
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +729,16 @@ CCustomTimecycle::Apply(void)
 		}
 	}
 	LoadColorcycleDat();
+}
+
+void
+CCustomTimecycle::ReapplyAtmosphere(bool atmosphere)
+{
+	if(!s_tcActive)
+		return;
+	RestoreNativeSky();
+	if(atmosphere)
+		ExpandSkyGrids(s_grids, s_numWeathers);
 }
 
 bool CCustomTimecycle::IsActive(void) { return s_tcActive; }
@@ -955,6 +1061,7 @@ CCustomTimecycle::EvaluateColorGrade(float, int oldWeather, int newWeather, floa
 #else // CUSTOM_MODELS
 
 void CCustomTimecycle::Apply(void) {}
+void CCustomTimecycle::ReapplyAtmosphere(bool) {}
 bool CCustomTimecycle::IsActive(void) { return false; }
 bool CCustomTimecycle::HasColorcycle(void) { return false; }
 bool CCustomTimecycle::LoadPreset(int) { return false; }
