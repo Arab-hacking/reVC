@@ -206,6 +206,13 @@ inline Vec3 ProjectPointToShadowUVDepth(const float shadowMatrix[16], const Vec3
 		(cz * invW) * 0.5f + 0.5f);
 }
 
+inline float GetShadowCasterScanExtent(float halfExtentXY, float casterMargin)
+{
+	// Shadow volume is square in light-space; its world-axis-aligned projection can
+	// reach sqrt(2) times its half extent at diagonal sun angles.
+	return halfExtentXY * 1.41421356237f + casterMargin;
+}
+
 inline bool DoesSphereOverlapShadowVolume(const ShadowSetup &setup, const Vec3 &center, float radius)
 {
 	if(!setup.active)

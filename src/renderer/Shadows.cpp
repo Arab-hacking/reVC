@@ -499,6 +499,11 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 {
 	ASSERT(pCar != nil);
 
+	// The GL3 directional shadow map contains the vehicle's actual geometry.
+	// Do not draw the legacy flat car blob on top of that silhouette.
+	if ( CSunShadowMap::IsActive() )
+		return;
+
 	if ( CTimeCycle::GetShadowStrength() != 0 )
 	{
 		CVector CarPos = pCar->GetPosition();
@@ -540,10 +545,6 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 			else
 				nColorStrength = CTimeCycle::GetShadowStrength();
 
-			if ( CSunShadowMap::IsActive() )
-				nColorStrength = (int32)(nColorStrength * 0.62f);
-			
-			
 			float fVehicleHeight  = pCar->GetColModel()->boundingBox.GetSize().y;
 			float fVehicleWidth   = pCar->GetColModel()->boundingBox.GetSize().x;
 			

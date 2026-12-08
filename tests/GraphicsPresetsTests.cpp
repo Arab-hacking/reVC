@@ -188,6 +188,11 @@ TestSourceContracts()
 	assert(vehiclePipeSrc.find("if(isShadowPass())") != std::string::npos);
 	assert(vehiclePipeSrc.find("shadowRenderAtomic(atomic, header, false)") != std::string::npos);
 
+	std::string shadowsSrc = ReadTextFile(REPO_ROOT "/src/renderer/Shadows.cpp");
+	const std::string vehicleShadowFn = shadowsSrc.substr(shadowsSrc.find("CShadows::StoreShadowForVehicle"),
+		shadowsSrc.find("CShadows::StoreShadowForPed", shadowsSrc.find("CShadows::StoreShadowForVehicle")) - shadowsSrc.find("CShadows::StoreShadowForVehicle"));
+	assert(vehicleShadowFn.find("if ( CSunShadowMap::IsActive() )\n\t\treturn;") != std::string::npos);
+	assert(vehicleShadowFn.find("0.62f") == std::string::npos);
 	std::string gl3DeviceSrc = ReadTextFile(REPO_ROOT "/vendor/librw/src/gl/gl3device.cpp");
 	assert(gl3DeviceSrc.find("setAlphaTest(true);") != std::string::npos);
 	assert(gl3DeviceSrc.find("setAlphaTest(s_savedShadowAlphaTest);") != std::string::npos);

@@ -359,9 +359,12 @@ RenderShadowSectorList(CPtrList &list, const SunShadowMath::ShadowSetup &setup, 
 void
 CSunShadowMap::Render(void)
 {
+	static bool s_haveCachedShadow = false;
+	static CVector s_lastShadowCamPos(0.0f, 0.0f, 0.0f);
 	s_sunShadowActive = false;
 
 	if(!GL3Atmosphere::Enabled || Scene.camera == nil || !CGame::CanSeeOutSideFromCurrArea()){
+		s_haveCachedShadow = false;
 		s_pendingShadowCasterCount = 0;
 		rw::gl3::disableShadowMap();
 		return;
@@ -374,8 +377,6 @@ CSunShadowMap::Render(void)
 	int shadowTier = graphicspresets::EffectiveQualityTier(
 		FrontEndMenuManager.m_PrefsMobileGraphics,
 		FrontEndMenuManager.m_PrefsShadowQuality);
-	static bool s_haveCachedShadow = false;
-	static CVector s_lastShadowCamPos(0.0f, 0.0f, 0.0f);
 	if(shadowTier <= graphicspresets::QUALITY_LOW){
 		s_haveCachedShadow = false;
 		s_pendingShadowCasterCount = 0;
@@ -440,11 +441,13 @@ CSunShadowMap::Render(void)
 	float refZ = playerPed ? Max(camPos.z, playerPed->GetPosition().z) : camPos.z;
 	const float skyFloaterMinZ = refZ + 220.0f;
 
-	// Expand XY sector scan upstream toward the sun so tall buildings/trees cast shadows into view
-	const float minWorldX = setup.focusWorld.x - (setup.halfExtentXY + casterMargin);
-	const float maxWorldX = setup.focusWorld.x + (setup.halfExtentXY + casterMargin);
-	const float minWorldY = setup.focusWorld.y - (setup.halfExtentXY + casterMargin);
-	const float maxWorldY = setup.focusWorld.y + (setup.halfExtentXY + casterMargin);
+	// The light-space square rotates with sun azimuth. Use its conservative world-axis
+	// bounds plus the caster reach, otherwise diagonal angles clip edge casters.
+	const float scanExtent = SunShadowMath::GetShadowCasterScanExtent(setup.halfExtentXY, casterMargin);
+	const float minWorldX = setup.focusWorld.x - scanExtent;
+	const float maxWorldX = setup.focusWorld.x + scanExtent;
+	const float minWorldY = setup.focusWorld.y - scanExtent;
+	const float maxWorldY = setup.focusWorld.y + scanExtent;
 
 	const int startSX = CWorld::GetSectorIndexX(minWorldX);
 	const int endSX   = CWorld::GetSectorIndexX(maxWorldX);

@@ -59,6 +59,15 @@ static int ClipQuadToRoadTriangle(Pt2 a, Pt2 b, Pt2 c)
 	return ClipPolyAgainstEdgeCCW(buf2, n2, c, a, buf3);
 }
 
+static void TestShadowCasterScanExtent(void)
+{
+	// At a 45-degree light-space rotation, the axis-aligned world bounds must
+	// include the diagonal corners, not merely the unrotated half extent.
+	float scan = SunShadowMath::GetShadowCasterScanExtent(88.0f, 95.0f);
+	CHECK(scan > 219.0f && scan < 220.0f);
+	CHECK(scan > 88.0f + 95.0f);
+}
+
 static void TestSunShadowBasisAndDepthOrdering(void)
 {
 	using namespace SunShadowMath;
@@ -334,6 +343,7 @@ static void TestTimecycleShadowImportNormalization(void)
 
 int main()
 {
+	TestShadowCasterScanExtent();
 	TestSunShadowBasisAndDepthOrdering();
 	TestViewMatrixEyeExtractionAcrossCameraRotations();
 	TestElevatedPitchedCameraShadowCoverageAcrossRotations();
