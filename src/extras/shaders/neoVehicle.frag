@@ -250,7 +250,9 @@ main(void)
 		albedoLin = mix(albedoLin, pearlHighlight, pearlMask);
 	}
 
-	float smoothness = mix(0.30, 0.94, max(envMapCoef, max(isChrome, isGlass)));
+	// Ordinary painted/plastic car materials should stay satin rather than mirror-like;
+	// explicit chrome and glass roles retain their dedicated near-mirror treatment.
+	float smoothness = mix(0.30, 0.78, max(envMapCoef, max(isChrome, isGlass)));
 	float metalness = mix(mix(0.0, 0.10, envMapCoef), 0.94, isChrome) * isOpaque;
 	float reflectance = mix(BR_DEFAULT_REFLECTANCE, 0.85, max(envMapCoef, isGlass));
 

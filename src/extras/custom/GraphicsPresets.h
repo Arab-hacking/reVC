@@ -16,7 +16,7 @@ enum QualityLevel
 
 enum
 {
-	GRAPHICS_CONFIG_VERSION = 1
+	GRAPHICS_CONFIG_VERSION = 2
 };
 
 struct PresetValues
@@ -166,16 +166,37 @@ GetRecommendedPreset(int quality, bool isAndroid)
 		p.lightDistance = 1.50f;
 		p.glossEnable = false;
 		p.screenDroplets = false;
+		p.postfxIntensity = 0.65f;
+		p.paintClearcoat = 0.22f;
+		p.paintRoughness = 0.22f;
+		p.paintMetallic = 0.08f;
+		p.paintPearl = 0.08f;
+		p.paintFlakes = 0.05f;
+		p.envReflectionMult = 0.28f;
 	}else if(q == QUALITY_MEDIUM){
 		p.drawDistance = 1.20f;
 		p.lightDistance = 2.00f;
 		p.glossEnable = true;
 		p.screenDroplets = true;
+		p.postfxIntensity = 0.82f;
+		p.paintClearcoat = 0.32f;
+		p.paintRoughness = 0.17f;
+		p.paintMetallic = 0.13f;
+		p.paintPearl = 0.14f;
+		p.paintFlakes = 0.10f;
+		p.envReflectionMult = 0.40f;
 	}else{
 		p.drawDistance = 1.50f;
 		p.lightDistance = isAndroid ? 2.00f : 2.50f;
 		p.glossEnable = true;
 		p.screenDroplets = true;
+		p.postfxIntensity = 1.0f;
+		p.paintClearcoat = 0.40f;
+		p.paintRoughness = 0.13f;
+		p.paintMetallic = 0.18f;
+		p.paintPearl = 0.20f;
+		p.paintFlakes = 0.14f;
+		p.envReflectionMult = 0.52f;
 	}
 
 	p.backfaceCulling = true;
@@ -185,8 +206,7 @@ GetRecommendedPreset(int quality, bool isAndroid)
 	p.matfxUseMatColor = true;
 
 	// POSTFX_OFF = 0 (mobile inline grading), POSTFX_NORMAL = 2 (desktop)
-	p.postfxEffectSwitch = isAndroid ? 0 : 2;
-	p.postfxIntensity = 1.0f;
+	p.postfxEffectSwitch = isAndroid ? 0 : (q == QUALITY_LOW ? 1 : 2);
 	p.postfxBlurOn = false;
 	p.postfxMotionBlurOn = false;
 	p.trailsBlurOn = false;
@@ -196,12 +216,6 @@ GetRecommendedPreset(int quality, bool isAndroid)
 	p.vehiclePipeline = 1;
 	p.vehicleShininess = 1.0f;
 	p.vehicleSpecularity = 1.0f;
-	p.paintClearcoat = 1.0f;
-	p.paintRoughness = 0.06f;
-	p.paintMetallic = 0.32f;
-	p.paintPearl = 0.35f;
-	p.paintFlakes = 0.35f;
-	p.envReflectionMult = 1.0f;
 	p.rimlightEnable = false;
 	p.rimlightMult = 1.0f;
 	p.lightmapEnable = true;

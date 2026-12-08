@@ -94,6 +94,13 @@ vehicleRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	using namespace rw;
 	using namespace rw::gl3;
 
+	// The Neo vehicle callback replaces the stock GL3 pipeline's render callback,
+	// so route vehicles through librw's cutout-aware depth-only pass explicitly.
+	if(isShadowPass()){
+		shadowRenderAtomic(atomic, header, false);
+		return;
+	}
+
 	// TODO: make this less of a kludge
 	if(VehiclePipeSwitch == VEHICLEPIPE_MATFX || (EnvMapTex == nil && EnvCubemapTex == 0)){
 		matFXGlobals.pipelines[rw::platform]->render(atomic);

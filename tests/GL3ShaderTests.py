@@ -237,8 +237,8 @@ class GL3ShaderTests(unittest.TestCase):
         renderer_cpp = (ROOT / "src/renderer/Renderer.cpp").read_text()
         postfx_cpp = (ROOT / "src/extras/postfx.cpp").read_text()
 
-        # Mobile world/shadow/gamma parity: 0.30 shadow cap, pure pow(color, u_localInvGamma), lightmapMulti=0.65
-        self.assertIn("0.30 * (1.0 - mVis)", h_fs)
+        # Mobile world/shadow/gamma parity: stronger mapped shadows, pure pow(color, u_localInvGamma), lightmapMulti=0.65
+        self.assertIn("0.55 * (1.0 - mVis)", h_fs)
         self.assertNotIn("over / (vec3(1.0) + over * 4.0)", h_fs)
         self.assertIn("0.65", world_fs)
         self.assertIn("0.65f", renderer_cpp)
@@ -255,6 +255,7 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertIn("u_sceneLightPosRad[li]", veh_fs)
         self.assertIn("u_sceneLightColor[li]", veh_fs)
         self.assertIn("if(isGlassM > 0.05)", veh_fs)
+        self.assertIn("mix(0.30, 0.78", veh_fs)
 
         # Procedural SkyDome restores prevAtmos and gates mobile stars strictly to hours 0..4 and 23
         self.assertIn("uniform vec4 u_skyTopColor;", sky_cpp)

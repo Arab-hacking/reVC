@@ -811,12 +811,12 @@ ReadTweakValueTable(char *fp, InterpolatedValue &interp)
 int32 VehiclePipeSwitch = VEHICLEPIPE_NEO;
 float VehicleShininess = 1.0f;
 float VehicleSpecularity = 1.0f;
-float PaintClearcoat = 1.0f;
-float PaintRoughness = 0.06f;
-float PaintMetallic = 0.32f;
-float PaintPearl = 0.35f;
-float PaintFlakes = 0.35f;
-float EnvReflectionMult = 1.0f;
+float PaintClearcoat = 0.40f;
+float PaintRoughness = 0.13f;
+float PaintMetallic = 0.18f;
+float PaintPearl = 0.20f;
+float PaintFlakes = 0.14f;
+float EnvReflectionMult = 0.52f;
 InterpolatedFloat Fresnel(0.4f);
 InterpolatedFloat Power(18.0f);
 InterpolatedLight DiffColor(Color(0.0f, 0.0f, 0.0f, 0.0f));

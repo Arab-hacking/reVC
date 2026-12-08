@@ -66,8 +66,8 @@ TestRecommendedPresets()
 			assert(v->matfxApplyLight == true);
 			assert(v->matfxFlipU == true);
 			assert(v->matfxUseMatColor == true);
-			assert(v->postfxEffectSwitch == (isAndroid ? 0 : 2));
-			assert(ApproxEq(v->postfxIntensity, 1.0f));
+			assert(v->postfxEffectSwitch == (isAndroid ? 0 : (i == 0 ? 1 : 2)));
+			assert(ApproxEq(v->postfxIntensity, i == 0 ? 0.65f : (i == 1 ? 0.82f : 1.0f)));
 			assert(v->postfxBlurOn == false);
 			assert(v->postfxMotionBlurOn == false);
 			assert(v->trailsBlurOn == false);
@@ -87,6 +87,11 @@ TestRecommendedPresets()
 		assert(low.drawDistance < med.drawDistance && med.drawDistance < high.drawDistance);
 		assert(low.lightDistance < med.lightDistance && med.lightDistance <= high.lightDistance);
 		assert(low.glossEnable == false && med.glossEnable == true && high.glossEnable == true);
+		assert(low.postfxEffectSwitch <= med.postfxEffectSwitch && med.postfxEffectSwitch == high.postfxEffectSwitch);
+		assert(low.postfxIntensity < med.postfxIntensity && med.postfxIntensity < high.postfxIntensity);
+		assert(low.envReflectionMult < med.envReflectionMult && med.envReflectionMult < high.envReflectionMult);
+		assert(low.paintClearcoat < med.paintClearcoat && med.paintClearcoat < high.paintClearcoat);
+		assert(low.paintRoughness > med.paintRoughness && med.paintRoughness > high.paintRoughness);
 		assert(low.screenDroplets == false && med.screenDroplets == true && high.screenDroplets == true);
 	}
 }
@@ -178,6 +183,18 @@ TestSourceContracts()
 	assert(matfxSrc.find("bool32 MatFX::envMapFlipU = 1;") != std::string::npos);
 	assert(matfxSrc.find("bool32 MatFX::envMapApplyLight = 1;") != std::string::npos);
 	assert(matfxSrc.find("bool32 MatFX::envMapUseMatColor = 1;") != std::string::npos);
+
+	std::string vehiclePipeSrc = ReadTextFile(REPO_ROOT "/src/extras/custompipes_gl.cpp");
+	assert(vehiclePipeSrc.find("if(isShadowPass())") != std::string::npos);
+	assert(vehiclePipeSrc.find("shadowRenderAtomic(atomic, header, false)") != std::string::npos);
+
+	std::string gl3DeviceSrc = ReadTextFile(REPO_ROOT "/vendor/librw/src/gl/gl3device.cpp");
+	assert(gl3DeviceSrc.find("setAlphaTest(true);") != std::string::npos);
+	assert(gl3DeviceSrc.find("setAlphaTest(s_savedShadowAlphaTest);") != std::string::npos);
+
+	std::string particleSrc = ReadTextFile(REPO_ROOT "/src/renderer/Particle.cpp");
+	assert(particleSrc.find("FrontEndMenuManager.m_PrefsParticleQuality") != std::string::npos);
+	assert(particleSrc.find("particleQuality == graphicspresets::QUALITY_LOW") != std::string::npos);
 
 	std::string gameSrc = ReadTextFile(REPO_ROOT "/src/core/Game.cpp");
 	assert(gameSrc.find("rw::MatFX::envMapApplyLight = true;") == std::string::npos);

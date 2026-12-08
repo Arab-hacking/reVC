@@ -194,6 +194,10 @@ ShouldRenderShadowEntity(CEntity *ent, const SunShadowMath::ShadowSetup &setup, 
 {
 	if(ent == nil || !ent->bIsVisible || ent->bIsSubway || ent->bUnderwater)
 		return false;
+	// Unlike streamed world objects, actors/vehicles must already own a render object;
+	// their specialized shadow render paths dereference the clump/skin atomic directly.
+	if((ent->IsVehicle() || ent->IsPed()) && ent->m_rwObject == nil)
+		return false;
 
 	if(ent->m_area != CGame::currArea && ent->m_area != AREA_EVERYWHERE)
 		return false;

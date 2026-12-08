@@ -241,11 +241,27 @@ ApplyGraphicsQualityPreset(int8 quality, bool resetExtraSwitches, bool saveIni)
 	CRenderer::ms_lodDistScale = FrontEndMenuManager.m_PrefsLOD;
 	CRenderer::ms_fLightDistScale = Clamp(preset.lightDistance, LIGHTDIST_MIN, LIGHTDIST_MAX);
 #ifdef EXTENDED_PIPELINES
+	CustomPipes::VehiclePipeSwitch = preset.vehiclePipeline;
 	CustomPipes::GlossEnable = preset.glossEnable;
+	CustomPipes::PaintClearcoat = preset.paintClearcoat;
+	CustomPipes::PaintRoughness = preset.paintRoughness;
+	CustomPipes::PaintMetallic = preset.paintMetallic;
+	CustomPipes::PaintPearl = preset.paintPearl;
+	CustomPipes::PaintFlakes = preset.paintFlakes;
+	CustomPipes::EnvReflectionMult = preset.envReflectionMult;
 #endif
 #ifdef SCREEN_DROPLETS
 	ScreenDroplets::ms_enabled = preset.screenDroplets;
+	ScreenDroplets::ms_movingEnabled = preset.screenDropletsMoving;
 #endif
+#ifdef EXTENDED_COLOURFILTER
+	CPostFX::EffectSwitch = preset.postfxEffectSwitch;
+	CPostFX::Intensity = preset.postfxIntensity;
+	CPostFX::BlurOn = preset.postfxBlurOn;
+	CPostFX::MotionBlurOn = preset.postfxMotionBlurOn;
+#endif
+	CMBlur::BlurOn = preset.trailsBlurOn;
+	CMBlur::Drunkness = preset.drunkness;
 	if (resetExtraSwitches) {
 #ifdef RW_GL3
 		GL3Atmosphere::Enabled = preset.graphicsEnabled;
@@ -260,32 +276,14 @@ ApplyGraphicsQualityPreset(int8 quality, bool resetExtraSwitches, bool saveIni)
 		rw::MatFX::envMapFlipU = preset.matfxFlipU ? 1 : 0;
 		rw::MatFX::envMapUseMatColor = preset.matfxUseMatColor ? 1 : 0;
 #endif
-#ifdef EXTENDED_COLOURFILTER
-		CPostFX::EffectSwitch = preset.postfxEffectSwitch;
-		CPostFX::Intensity = preset.postfxIntensity;
-		CPostFX::BlurOn = preset.postfxBlurOn;
-		CPostFX::MotionBlurOn = preset.postfxMotionBlurOn;
-#endif
-		CMBlur::BlurOn = preset.trailsBlurOn;
-		CMBlur::Drunkness = preset.drunkness;
 #ifdef EXTENDED_PIPELINES
-		CustomPipes::VehiclePipeSwitch = preset.vehiclePipeline;
 		CustomPipes::VehicleShininess = preset.vehicleShininess;
 		CustomPipes::VehicleSpecularity = preset.vehicleSpecularity;
-		CustomPipes::PaintClearcoat = preset.paintClearcoat;
-		CustomPipes::PaintRoughness = preset.paintRoughness;
-		CustomPipes::PaintMetallic = preset.paintMetallic;
-		CustomPipes::PaintPearl = preset.paintPearl;
-		CustomPipes::PaintFlakes = preset.paintFlakes;
-		CustomPipes::EnvReflectionMult = preset.envReflectionMult;
 		CustomPipes::RimlightEnable = preset.rimlightEnable;
 		CustomPipes::RimlightMult = preset.rimlightMult;
 		CustomPipes::LightmapEnable = preset.lightmapEnable;
 		CustomPipes::LightmapMult = preset.lightmapMult;
 		CustomPipes::GlossMult = preset.glossMult;
-#endif
-#ifdef SCREEN_DROPLETS
-		ScreenDroplets::ms_movingEnabled = preset.screenDropletsMoving;
 #endif
 		CCustomSky::SetMode((CCustomSky::Mode)preset.customSkyMode);
 	}

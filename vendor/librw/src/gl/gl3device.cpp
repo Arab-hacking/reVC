@@ -191,6 +191,7 @@ static uint32 s_savedShadowZTest;
 static uint32 s_savedShadowCull;
 static bool32 s_savedShadowVertexAlpha;
 static uint32 s_savedShadowAlphaFunc;
+static bool32 s_savedShadowAlphaTest;
 static float32 s_savedShadowAlphaRef;
 static uint32 s_savedShadowFbo;
 
@@ -2549,6 +2550,7 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	s_savedShadowCull = rwStateCache.cullmode;
 	s_savedShadowVertexAlpha = rwStateCache.vertexAlpha;
 	s_savedShadowAlphaFunc = rwStateCache.alphaFunc;
+	s_savedShadowAlphaTest = rwStateCache.alphaTestEnable;
 	s_savedShadowAlphaRef = alphaRef;
 	s_savedShadowFbo = currentFramebuffer;
 
@@ -2565,6 +2567,9 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	setRenderState(VERTEXALPHA, (void*)0);
 	setRenderState(ALPHATESTFUNC, (void*)ALPHAGREATEREQUAL);
 	setRenderState(ALPHATESTREF, (void*)48);
+	// Shadow depth shaders use the alpha-test uniform to discard holes in foliage,
+	// fences and character clothing. The ordinary render pass may have testing off.
+	setAlphaTest(true);
 	setAlphaBlend(false);
 	flushGlRenderState();
 
@@ -2601,6 +2606,7 @@ endShadowPass(void)
 		uniformStateDirty[RWGL_ALPHAREF] = true;
 		stateDirty = 1;
 	}
+	setAlphaTest(s_savedShadowAlphaTest);
 	flushGlRenderState();
 
 	bindFramebuffer(s_savedShadowFbo);

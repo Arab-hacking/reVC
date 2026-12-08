@@ -14,6 +14,8 @@
 #include "Stats.h"
 #include "Weather.h"
 #include "MBlur.h"
+#include "Frontend.h"
+#include "GraphicsPresets.h"
 #include "main.h"
 #include "AudioScriptObject.h"
 #include "ParticleObject.h"
@@ -1805,6 +1807,9 @@ void CParticle::Render()
 	uint32 flags = DRAW_OPAQUE;
 	
 	RwRaster *prevFrame = nil;
+	int particleQuality = graphicspresets::EffectiveQualityTier(
+		FrontEndMenuManager.m_PrefsMobileGraphics,
+		FrontEndMenuManager.m_PrefsParticleQuality);
 	
 	for ( int32 i = 0; i < MAX_PARTICLES; i++ )
 	{
@@ -1864,9 +1869,14 @@ void CParticle::Render()
 			}
 		}
 		
+		uint32 particleOrdinal = 0;
 		while ( particle != nil )
 		{
 			bool canDraw = true;
+			uint32 ordinal = particleOrdinal++;
+			if ((particleQuality == graphicspresets::QUALITY_LOW && ordinal % 3u != 0u) ||
+			    (particleQuality == graphicspresets::QUALITY_MEDIUM && ordinal % 2u != 0u))
+				canDraw = false;
 
 			if ( particle->m_nAlpha == 0 )
 				canDraw = false;

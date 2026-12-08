@@ -218,7 +218,7 @@ vec3 ResolveWorldNormal(vec3 worldPos, vec3 worldNormal, out float hasVertNormal
 }
 
 // 9-tap rotated Poisson PCF directional sun shadow lookup on desktop;
-// 4-tap rotated Poisson PCF + planar self-shadow fallback on mobile (u_atmosphere.x >= 1.5).
+// 4-tap rotated Poisson PCF on mobile (u_atmosphere.x >= 1.5).
 float SampleSunShadow(vec3 worldPos, vec3 N)
 {
 	float sunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
@@ -229,10 +229,8 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 	if(u_atmosphere.x >= 1.5){
 		float s2 = slope * slope;
 		float s4 = s2 * s2;
-		float s8 = s4 * s4;
-		float planarVis = 1.0 - 0.30 * (s8 * s8 * s8);
 		if(u_shadowParams.x <= 0.001)
-			return planarVis;
+			return 1.0;
 		vec3 mBiased = worldPos + N * (u_shadowParams.z * (0.45 + 1.15 * slope))
 		                        + L * (u_shadowParams.z * 0.35);
 		vec4 mSc = u_shadowMatrix * vec4(mBiased, 1.0);
@@ -240,7 +238,7 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 		vec2 mEdge = abs(mProj.xy * 2.0 - 1.0);
 		float mMaxEdge = max(mEdge.x, mEdge.y);
 		if(mMaxEdge >= 0.992 || mProj.z <= 0.0005 || mProj.z >= 0.9995)
-			return planarVis;
+			return 1.0;
 		float mFade = smoothstep(0.992, 0.82, mMaxEdge);
 		float mRad = max(u_shadowParams.y * 1.10, 0.0005);
 		float mZRef = mProj.z - max(0.0018 * s4, 0.0001);
@@ -250,8 +248,8 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 		mVis += (mZRef <= texture(tex5, mProj.xy + vec2(-0.09418410,  0.92938870) * mRad).r) ? 1.0 : 0.0;
 		mVis += (mZRef <= texture(tex5, mProj.xy + vec2( 0.34495938,  0.29387760) * mRad).r) ? 1.0 : 0.0;
 		mVis *= 0.25;
-		float mapShadowVis = 1.0 - clamp(u_shadowParams.x, 0.0, 1.0) * 0.30 * (1.0 - mVis);
-		return mix(planarVis, min(planarVis, mapShadowVis), mFade);
+		float mapShadowVis = 1.0 - clamp(u_shadowParams.x, 0.0, 1.0) * 0.55 * (1.0 - mVis);
+		return mix(1.0, mapShadowVis, mFade);
 	}
 
 	if(u_shadowParams.x <= 0.001)
