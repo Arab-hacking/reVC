@@ -724,7 +724,7 @@ CCustomTimecycle::Apply(void)
 #endif
 			ExpandGrids(s_grids, s_numWeathers, atmosphere);
 			CUSTOM_LOG("%s: %d weather(s) x 8 periods loaded (22-weather BR mode active)\n",
-				fromCommon ? "custom/common:data/timecyc.json" : "custom/data/timecyc.json",
+				fromCommon ? "common.bpc:data/timecyc.json" : "game root:data/timecyc.json",
 				s_numWeathers);
 		}
 	}

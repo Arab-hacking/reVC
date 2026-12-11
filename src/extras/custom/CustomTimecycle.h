@@ -2,8 +2,8 @@
 #define __GTA_CUSTOMTIMECYCLE_H__
 
 // Reads optional data/timecyc.json and data/colorcycle.dat (plus optional
-// data/timecyclePresets/timecyclePreset*.json) from custom/common.zip,
-// custom/common.bpc, or loose custom/data/ after native TIMECYC.DAT init.
+// data/timecyclePresets/timecyclePreset*.json) from the common.bpc archive
+// or the game-root data/ folder after native TIMECYC.DAT init.
 // Supports all 22 BR weathers x 8 BR time periods ({0,5,6,7,12,19,20,22}),
 // SkyUnderRGB, PostFX1ARGB/PostFX2ARGB, ambient brightening, colorcycle 3x4
 // grading, and custom building day/night interpolation + emissive blink.

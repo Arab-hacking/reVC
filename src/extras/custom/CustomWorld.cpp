@@ -112,7 +112,7 @@ struct ColContext {
     ColContext() : installed(0), replaced(0), invalid(0), missing(0), full(0), freeModels(0) {}
 };
 
-// A complete, checked VC COLL block comes from a COL/CLS entry in custom/img/.
+// A complete, checked VC COLL block comes from a COL/CLS entry in an IMG or .bpc archive.
 // These models own their collisions independently of RW object streaming.
 void InstallCollision(const char *name, const uint8_t *game, size_t size, ColContext &ctx)
 {
@@ -1145,7 +1145,7 @@ void CCustomWorld::LoadIde(void)
         return true;
     };
 
-    // 1. Authoritative <nearId>,<lod1Id>[,<lod2Id>] table from custom/common.zip:data/lods.info
+    // 1. Authoritative <nearId>,<lod1Id>[,<lod2Id>] table from common.bpc:data/lods.info
     std::vector<uint8> lodInfoData;
     if(CCustomModels::ReadDataFile("data/lods.info", lodInfoData) && !lodInfoData.empty()) {
         size_t pos = 0;
@@ -1188,7 +1188,7 @@ void CCustomWorld::LoadIde(void)
         }
     }
 
-    // 2. Complete lod.ide / naming-convention pairing (covers loose custom/data/maps/IDE/lod.ide
+    // 2. Complete lod.ide / naming-convention pairing (covers archive IDE/lod.ide
     //    setups without lods.info as well as any lod.ide entries absent from lods.info).
     for(std::map<std::string, int>::const_iterator it = nameSlots.begin(); it != nameSlots.end(); ++it) {
         int candSlot = it->second;

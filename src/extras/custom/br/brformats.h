@@ -2073,7 +2073,7 @@ inline std::vector<uint8_t> buildDummyDff() {
 // ANP2/ANP3 animation packages (San Andreas / Black Russia)
 //
 // The PC packages start [magic][size][blockName 24][numAnims]...; the SA
-// mobile ones (what the Black Russia common.zip carries) have no root size
+// mobile ones (what the Black Russia common.bpc carries) have no root size
 // and one extra framesAllocSize per block: [magic][blockName 24][numAnims]
 // [framesAllocSize].... This walks either variant and collects the animation
 // names, so the game can tell whether a custom package really carries the

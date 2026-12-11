@@ -653,48 +653,6 @@ CStreaming::LoadCdDirectory(void)
 		LoadCdDirectory(dirname, i);
 	}
 
-#ifdef CUSTOM_MODELS
-	// The IMG index is final now. Models installed from custom IDEs were
-	// paired before creating their TXD slots; also cover native VC building
-	// slots replaced by a DFF + same-name TXD from custom/img/. The winners
-	// can come from different auto-mounted IMGs; never pick a stock TXD just
-	// because its name collides. Leave unpaired IDE and VC multi-LOD alone.
-	int paired = 0, rebound = 0;
-	for(int model = 0; model < MODELINFOSIZE; model++){
-		CBaseModelInfo *mi = CModelInfo::GetModelInfo(model);
-		if(!mi) continue;
-		if(mi->IsBuilding()){
-			CSimpleModelInfo *simple = (CSimpleModelInfo*)mi;
-			// Leave native VC multi-LOD damaged buildings alone unless custom-owned
-			if(!CCustomWorld::OwnsModelSlot(model) &&
-			   (simple->m_numAtomics != 1 || simple->m_firstDamaged != 0))
-				continue;
-		}
-		CStreamingInfo &dff = ms_aInfoForModel[model];
-		if(!dff.GetCdSize()) continue;
-		int image = _GET_INDEX(dff.m_position);
-		if(!CCustomModels::IsAutoMountedImage(image)) continue;
-		int txd = CTxdStore::FindTxdSlot(mi->GetModelName());
-		if(txd < 0) continue;
-		CStreamingInfo &texture = ms_aInfoForModel[txd + STREAM_OFFSET_TXD];
-		if(!texture.GetCdSize() ||
-		   !CCustomModels::IsAutoMountedImage(_GET_INDEX(texture.m_position)))
-			continue;
-		paired++;
-		int oldTxd = mi->GetTxdSlot();
-		if(oldTxd != txd){
-			if(mi->GetRwObject() || mi->GetNumRefs()) continue;
-			mi->SetTexDictionary(mi->GetModelName());
-			if(oldTxd >= 0 && CTxdStore::GetParentTxdSlot(txd) < 0 &&
-			   (ms_aInfoForModel[oldTxd + STREAM_OFFSET_TXD].GetCdSize() > 0 ||
-			    CTxdStore::GetSlot(oldTxd)->texDict != nil))
-				CTxdStore::SetTxdParent(txd, oldTxd);
-			rebound++;
-		}
-	}
-	REVC_LOG_INFO("custom/img/: %d DFF/TXD same-name pairs confirmed, %d model TXD associations updated", paired, rebound);
-#endif
-
 	ms_lastImageRead = 0;
 	ms_imageSize /= CDSTREAM_SECTOR_SIZE;
 }
@@ -720,7 +678,7 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 #ifdef CUSTOM_MODELS
 	int unknownModels = 0, ignoredTypes = 0, fullTxds = 0;
 	bool modelsOnly = CCustomModels::IsAutoMountedImage(n);
-	// A large custom/data/maps/ IDE can register ~28k models. Scanning the
+	// A large archive IDE can register ~28k models. Scanning the
 	// model-info array for each IMG DFF would be quadratic at boot. This
 	// temporary metadata index is rebuilt per directory and freed afterward;
 	// it does not retain models or change any resident-asset cache budget.
@@ -1245,7 +1203,7 @@ void
 CStreaming::RequestAnim(int32 animId, int32 flags)
 {
 #ifdef CUSTOM_MODELS
-	// Prefer custom .ani/.ifp banks from mounted BPC archives or custom/anim/
+	// Prefer .ani/.ifp banks from mounted BPC archives
 	// over stock VC GTA3.IMG ANPK files even when GTA3.IMG shares the same
 	// block name (e.g. colt45, shotgun, uzi, rifle, flame, baseball, knife,
 	// chainsaw). That gives SA skeletons matching SA/BR animations instead of

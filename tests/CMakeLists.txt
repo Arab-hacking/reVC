@@ -2,6 +2,15 @@ cmake_minimum_required(VERSION 3.14)
 project(reVC_DebugLog_Tests CXX)
 
 find_package(Threads REQUIRED)
+
+# Include directories shared by the game-source test targets.
+set(REVC_TEST_INCLUDE_DIRS
+    ../vendor/librw ../vendor/librw/src/gl ../vendor/sdl2/include
+    ../src ../src/animation ../src/audio ../src/buildings ../src/collision
+    ../src/control ../src/core ../src/entities ../src/extras
+    ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
+    ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
+    ../src/skel ../src/text ../src/vehicles ../src/weapons)
 add_executable(debug_log_tests DebugLogTests.cpp ../src/core/DebugLog.cpp)
 target_include_directories(debug_log_tests PRIVATE ../src/core)
 target_link_libraries(debug_log_tests PRIVATE Threads::Threads)
@@ -243,30 +252,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(directory_growth_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME directory_growth_tests COMMAND directory_growth_tests)
 
-    # Link the real IMG/DIR scanner and selective custom/common.zip reader.
-    add_executable(custom_archive_integration_tests
-        CustomArchiveIntegrationTests.cpp
-        ../src/extras/custom/CustomModels.cpp
-        ../src/extras/custom/CustomZip.cpp
-        ../src/extras/custom/CustomCol.cpp
-        ../src/rw/TxdStore.cpp
-        ../src/extras/custom/br/third_party/astc_decomp.cpp)
-    target_compile_definitions(custom_archive_integration_tests PRIVATE
-        REVC_BPC_CPU_ONLY LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
-    target_include_directories(custom_archive_integration_tests PRIVATE
-        ../vendor/librw ../vendor/librw/src/gl ../vendor/sdl2/include
-        ../src ../src/animation ../src/audio ../src/buildings ../src/collision
-        ../src/control ../src/core ../src/entities ../src/extras
-        ../src/extras/custom ../src/extras/custom/br ../src/fakerw ../src/math
-        ../src/modelinfo ../src/objects ../src/peds ../src/renderer ../src/rw
-        ../src/skel ../src/text ../src/vehicles ../src/weapons)
-    target_compile_options(custom_archive_integration_tests PRIVATE
-        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
-    target_link_options(custom_archive_integration_tests PRIVATE -Wl,--gc-sections)
-    target_link_libraries(custom_archive_integration_tests PRIVATE Threads::Threads)
-    set_target_properties(custom_archive_integration_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-    add_test(NAME custom_archive_integration_tests COMMAND custom_archive_integration_tests)
-
     add_executable(desktop_bpc_textures_tests
         DesktopBpcTexturesTests.cpp
         ../src/core/KeyGen.cpp
@@ -274,7 +259,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
     target_include_directories(desktop_bpc_textures_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(desktop_bpc_textures_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(desktop_bpc_textures_tests PRIVATE
@@ -297,7 +282,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
     target_include_directories(regression_fixes_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(regression_fixes_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(regression_fixes_tests PRIVATE
@@ -451,7 +436,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_executable(col_model_lifetime_tests
         ColModelLifetimeTests.cpp ../src/collision/ColModel.cpp)
     target_include_directories(col_model_lifetime_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(col_model_lifetime_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(col_model_lifetime_tests PRIVATE
@@ -467,7 +452,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
     target_include_directories(desktop_bpc_collision_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(desktop_bpc_collision_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(desktop_bpc_collision_tests PRIVATE
@@ -481,7 +466,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         CollisionRecordLoadTests.cpp ../src/core/FileLoader.cpp
         ../src/collision/ColModel.cpp ../src/collision/ColSphere.cpp ../src/collision/ColBox.cpp)
     target_include_directories(collision_record_load_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(collision_record_load_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(collision_record_load_tests PRIVATE
@@ -496,7 +481,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         SACarRenderPolicyTests.cpp ../src/modelinfo/VehicleModelInfo.cpp)
     foreach(sa_target sa_vehicle_collision_load_tests sa_car_render_policy_tests)
         target_include_directories(${sa_target} PRIVATE
-            $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            ${REVC_TEST_INCLUDE_DIRS})
         target_compile_definitions(${sa_target} PRIVATE
             LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         target_compile_options(${sa_target} PRIVATE
@@ -517,10 +502,10 @@ target_include_directories(br_vehicle_resources_tests PRIVATE ../src/extras/cust
 set_target_properties(br_vehicle_resources_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
 add_test(NAME br_vehicle_resources_tests COMMAND br_vehicle_resources_tests)
 
-if(TARGET custom_archive_integration_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_executable(vehicle_node_atomic_tests VehicleNodeAtomicTests.cpp)
     target_include_directories(vehicle_node_atomic_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(vehicle_node_atomic_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(vehicle_node_atomic_tests PRIVATE -Wno-write-strings -Wno-multichar)
@@ -528,7 +513,7 @@ if(TARGET custom_archive_integration_tests)
     add_test(NAME vehicle_node_atomic_tests COMMAND vehicle_node_atomic_tests)
 endif()
 
-if(TARGET custom_archive_integration_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     foreach(handling_target transmission_tests handling_data_mgr_tests)
         if(handling_target STREQUAL "transmission_tests")
             set(handling_source TransmissionTests.cpp)
@@ -539,7 +524,7 @@ if(TARGET custom_archive_integration_tests)
             ../src/vehicles/cTransmission.cpp ../src/vehicles/cHandlingDataMgr.cpp
             ../src/vehicles/VehicleAnimGroupData.cpp)
         target_include_directories(${handling_target} PRIVATE
-            $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+            ${REVC_TEST_INCLUDE_DIRS})
         target_compile_definitions(${handling_target} PRIVATE
             LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         target_compile_options(${handling_target} PRIVATE
@@ -551,7 +536,7 @@ if(TARGET custom_archive_integration_tests)
 
     add_executable(particle_cfg_tests ParticleCfgTests.cpp ../src/renderer/ParticleMgr.cpp)
     target_include_directories(particle_cfg_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(particle_cfg_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(particle_cfg_tests PRIVATE
@@ -565,7 +550,7 @@ if(TARGET custom_archive_integration_tests)
         ../src/modelinfo/VehicleModelInfo.cpp
         ../src/core/KeyGen.cpp)
     target_include_directories(vehicle_carcols_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(vehicle_carcols_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(vehicle_carcols_tests PRIVATE
@@ -582,7 +567,7 @@ if(TARGET custom_archive_integration_tests)
         ../src/animation/AnimAssocDefinitions.cpp
         ../src/core/KeyGen.cpp)
     target_include_directories(weapon_data_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(weapon_data_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(weapon_data_tests PRIVATE
@@ -600,7 +585,7 @@ if(TARGET custom_archive_integration_tests)
         ../src/animation/AnimAssocDefinitions.cpp
         ../src/core/KeyGen.cpp)
     target_include_directories(vehicle_tuning_and_weapons_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(vehicle_tuning_and_weapons_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(vehicle_tuning_and_weapons_tests PRIVATE
@@ -613,7 +598,7 @@ if(TARGET custom_archive_integration_tests)
         DebugMenuDynamicTests.cpp
         ../src/extras/debugmenu.cpp)
     target_include_directories(debug_menu_dynamic_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(debug_menu_dynamic_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL DEBUG)
     target_compile_options(debug_menu_dynamic_tests PRIVATE
@@ -626,7 +611,7 @@ if(TARGET custom_archive_integration_tests)
         UpgradeFrameHierarchyTests.cpp
         ../src/fakerw/fake.cpp)
     target_include_directories(upgrade_frame_hierarchy_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+        ${REVC_TEST_INCLUDE_DIRS})
     target_compile_definitions(upgrade_frame_hierarchy_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
     target_compile_options(upgrade_frame_hierarchy_tests PRIVATE
@@ -653,7 +638,7 @@ if(TARGET custom_archive_integration_tests)
         ../src/core/Placeable.cpp
         ../src/animation/AnimBlendClumpData.cpp)
     target_include_directories(weapon_atomic_and_upgrade_tag_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+        ${REVC_TEST_INCLUDE_DIRS}
         ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
     target_compile_definitions(weapon_atomic_and_upgrade_tag_tests PRIVATE
         SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
@@ -692,12 +677,12 @@ if(TARGET custom_archive_integration_tests)
         if(weap_vis_target STREQUAL "android_weapon_visibility_and_anim_load_tests")
             target_include_directories(${weap_vis_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                ${REVC_TEST_INCLUDE_DIRS})
             target_compile_definitions(${weap_vis_target} PRIVATE
                 ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${weap_vis_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                ${REVC_TEST_INCLUDE_DIRS})
             target_compile_definitions(${weap_vis_target} PRIVATE
                 SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         endif()
@@ -723,13 +708,13 @@ if(TARGET custom_archive_integration_tests)
         if(compat_target STREQUAL "android_ped_subsystem_compat_tests")
             target_include_directories(${compat_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${compat_target} PRIVATE
                 ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${compat_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${compat_target} PRIVATE
                 LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
@@ -756,12 +741,12 @@ if(TARGET custom_archive_integration_tests)
         if(ipl_target STREQUAL "android_custom_world_ipl_placement_tests")
             target_include_directories(${ipl_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                ${REVC_TEST_INCLUDE_DIRS})
             target_compile_definitions(${ipl_target} PRIVATE
                 ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${ipl_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
+                ${REVC_TEST_INCLUDE_DIRS})
             target_compile_definitions(${ipl_target} PRIVATE
                 SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         endif()
@@ -773,8 +758,8 @@ if(TARGET custom_archive_integration_tests)
         add_test(NAME ${ipl_target} COMMAND ${ipl_target})
     endforeach()
 
-    add_executable(common_zip_ped_anim_tests
-        CommonZipPedAnimTests.cpp
+    add_executable(common_bpc_ped_anim_tests
+        CommonBpcPedAnimTests.cpp
         ../src/extras/custom/CustomModels.cpp
         ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp
@@ -786,16 +771,16 @@ if(TARGET custom_archive_integration_tests)
         ../src/animation/AnimBlendHierarchy.cpp
         ../src/animation/AnimBlendSequence.cpp
         ../src/math/Quaternion.cpp)
-    target_include_directories(common_zip_ped_anim_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>)
-    target_compile_definitions(common_zip_ped_anim_tests PRIVATE
+    target_include_directories(common_bpc_ped_anim_tests PRIVATE
+        ${REVC_TEST_INCLUDE_DIRS})
+    target_compile_definitions(common_bpc_ped_anim_tests PRIVATE
         REVC_BPC_CPU_ONLY LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
-    target_compile_options(common_zip_ped_anim_tests PRIVATE
+    target_compile_options(common_bpc_ped_anim_tests PRIVATE
         -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar -Wno-invalid-offsetof)
-    target_link_options(common_zip_ped_anim_tests PRIVATE -Wl,--gc-sections)
-    target_link_libraries(common_zip_ped_anim_tests PRIVATE Threads::Threads)
-    set_target_properties(common_zip_ped_anim_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
-    add_test(NAME common_zip_ped_anim_tests COMMAND common_zip_ped_anim_tests)
+    target_link_options(common_bpc_ped_anim_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(common_bpc_ped_anim_tests PRIVATE Threads::Threads)
+    set_target_properties(common_bpc_ped_anim_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME common_bpc_ped_anim_tests COMMAND common_bpc_ped_anim_tests)
 
     add_executable(ped_spawn_fallback_tests
         PedSpawnFallbackTests.cpp
@@ -811,7 +796,7 @@ if(TARGET custom_archive_integration_tests)
         ../src/core/Placeable.cpp
         ../src/animation/AnimBlendClumpData.cpp)
     target_include_directories(ped_spawn_fallback_tests PRIVATE
-        $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+        ${REVC_TEST_INCLUDE_DIRS}
         ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
     target_compile_definitions(ped_spawn_fallback_tests PRIVATE
         LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
@@ -843,13 +828,13 @@ if(TARGET custom_archive_integration_tests)
         if(gfx_target STREQUAL "android_br_graphics_parity_tests")
             target_include_directories(${gfx_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${gfx_target} PRIVATE
                 ANDROID REVC_BPC_CPU_ONLY SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${gfx_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${gfx_target} PRIVATE
                 REVC_BPC_CPU_ONLY SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
@@ -883,13 +868,13 @@ if(TARGET custom_archive_integration_tests)
         if(col_scale_target STREQUAL "android_scaled_entity_collision_tests")
             target_include_directories(${col_scale_target} PRIVATE
                 android_shim
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${col_scale_target} PRIVATE
                 ANDROID SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
         else()
             target_include_directories(${col_scale_target} PRIVATE
-                $<TARGET_PROPERTY:custom_archive_integration_tests,INCLUDE_DIRECTORIES>
+                ${REVC_TEST_INCLUDE_DIRS}
                 ../src/peds/tasks ../src/peds/events ../src/peds/decisions)
             target_compile_definitions(${col_scale_target} PRIVATE
                 SDL_MAIN_HANDLED LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)

@@ -19,9 +19,9 @@ reVC — это полностью обратно скомпилированны
                  │              Файлы на диске                  │
                  │  models/gta3.img + .dir (IMG v1 архивы)     │
                  │  DATA/*.DAT, TEXT/*.gxt, anim/*.ifp          │
-                 │  custom/img/*.img, custom/anim/*.ifp,        │
-                 │  custom/data/maps/**/*.{ide,ipl},            │
-                 │  custom/common.zip, *.bpc (контейнеры BR)    │
+                 │  *.bpc в корне игры: common.bpc, zip/mesh/,  │
+                 │  zip/textures/, data/*.dat (config, texdb),  │
+                 │  IDE/IPL и .ani внутри архивов BR            │
                  └───────────────┬─────────────────────────────┘
                                  │ читает
         ┌────────────────────────┼───────────────────────────────┐
@@ -166,10 +166,10 @@ reVC — это полностью обратно скомпилированны
 
 Собственный код ветки (не из оригинальной игры):
 
-- **`custom/`** — подсистема пользовательских ресурсов и ресурсов BR:
-  - `CustomModels.cpp` — сканирование папки `custom/`, монтирование
-    IMG-пар, чтение `common.zip`, индексация `.bpc`-архивов, подмена
-    моделей/текстур «на лету» (ключевой класс всей системы кастомов);
+- **`custom/`** — подсистема ресурсов Black Russia:
+  - `CustomModels.cpp` — индексация `.bpc`-архивов корня игры
+    (`common.bpc`, `zip/mesh/*.bpc`, `zip/textures/*.astc.bpc`),
+    выдача моделей/текстур/коллизий «на лету» (ключевой класс системы);
   - `CustomWorld.cpp` — установка BR-IDE/IPL/коллизий в пулы VC,
     резолвинг ID (`ResolveSourceModelId`), спавн игрока на карте BR
     (`ResolveSpawnPosition`), ленмарки карты;
@@ -219,21 +219,21 @@ main()/WinMain (skel)
 2. `CdStreamAddImage("MODELS\\GTA3.IMG")` — монтируется обязательный
    архив (по нему определяется и «корень игры»).
 3. `CFileLoader::InitialiseWorld`:
-   - `CCustomModels::MountImages()` — монтирование `custom/img/*.img`;
+   - `CCustomModels::MountImages()` — регистрация коллизий `.bpc` и индексация нативных IMG;
    - `CCustomWorld::LoadIde()` — BR-IDE в слоты моделей;
    - `CStreaming::Init`, загрузка всех коллизий, BR-коллизии (.cls);
    - `CCustomModels::RegisterAnimBlocks()` — банки анимаций.
 4. `CCustomWorld::LoadIpl()` — расстановка объектов мира BR.
 5. Данные: транспортные цвета, апгрейды (`LoadVehicleUpgrades`), пути
    (`ThePaths.PreparePathData`), вода, `CCustomModels::Initialise`
-   (само сканирование `custom/`, `.bpc`, `common.zip`).
+   (само сканирование `.bpc`-пакетов корня игры).
 6. `CStreaming::LoadInitialVehicles/Peds` → анимации → оружие →
    `CTheScripts::Init` + `SpawnInitialPlayer` — спавн игрока
    (см. ниже).
 
 Важно: **нативная карта VC больше не читается** — `GTA_VC.DAT` /
 `DEFAULT.DAT` убраны, источника мира теперь два: штатные ресурсы архивов
-и BR-маппинг из `custom/`.
+и BR-маппинг из `.bpc`-пакетов корня игры.
 
 ### 3.2. Запрос и загрузка модели (Streaming)
 
@@ -253,11 +253,9 @@ main()/WinMain (skel)
 
 Особенности ветки:
 
-- IMG-слоты: штатные архивы + авто-монтируемые `custom/img` (лимит 256
-  слотов суммарно, путь архива ≤ 63 байт).
-- COL/CLS из пользовательских IMG **не** попадают в обычный стример — они
-  индексируются отдельно и конвертируются в формат VC COLL
-  (`IndexImageCollisions`).
+- IMG-слоты: только штатные архивы игры (лимит 256 слотов суммарно).
+- COL/CLS из `.bpc`-архивов **не** попадают в обычный стример — они
+  индексируются отдельно и конвертируются в формат VC COLL.
 - `MAXVEHICLESLOADED` поднят с 50 до 150 (70 на Android) — под сотни
   моделей ТС в BR-архивах.
 
@@ -317,7 +315,7 @@ Idle(arg)
    «погодные» opcode-заглушки. Подробнее — `src/control/Script.cpp`.
 2. **Мир — из архивов BR.** Нативные списки уровней VP (`DEFAULT.DAT`,
    `GTA_VC.DAT`, `WATER.DAT`) больше не читаются; IDE/IPL/вода/освещение
-   приходят из `custom/` и `.bpc`-пакетов.
+   приходят из `.bpc`-пакетов в корне игры.
 3. **SA-транспорт.** Модели авто из San Andreas (RW 3.6.0.3) загружаются
    корректно: конвенции имён мешей, колёса в DFF, коллизия внутри DFF
    (`SA_VEHICLE_MODELS`, `CFileLoader::LoadSAVehicleColModel`).

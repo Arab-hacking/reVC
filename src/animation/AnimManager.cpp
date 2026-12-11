@@ -728,7 +728,7 @@ static bool LoadCustomAnimBank(std::vector<uint8> &bank)
 void CAnimManager::LoadAnimFiles()
 {
 	// The ped animation bank comes from the custom content layer (on
-	// this install: anim/ped.ani inside custom/zip/common.bpc) or, failing
+	// this install: anim/ped.ani inside common.bpc) or, failing
 	// that, a loose ANIM\PED.IFP.
 	bool loaded = false;
 #ifdef CUSTOM_MODELS
@@ -739,8 +739,8 @@ void CAnimManager::LoadAnimFiles()
 			debug("CAnimManager::LoadAnimFiles: custom ped animation bank is invalid, skipped\n");
 	}
 	if (!loaded) {
-		// On Desktop common.zip holds anim/ped.ani in the common catalog without
-		// routing arbitrary common.zip entries into LoadAnimFileFromCustom.
+		// Fallback: read the bank bytes by path from the common catalog,
+		// covering installs where the bank is not indexed as a named bank.
 		static const char *const kCommonPedAnims[] = { "anim/ped.ani", "anim/ped.ifp" };
 		for (int i = 0; i < (int)ARRAY_SIZE(kCommonPedAnims) && !loaded; i++) {
 			customAnims.clear();

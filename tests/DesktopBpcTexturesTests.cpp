@@ -104,27 +104,27 @@ int main(int argc, char **)
 	char root[] = "/tmp/revc_desktop_tex_XXXXXX";
 	Check(mkdtemp(root) != nullptr, "temporary directory");
 	char old[4096]; Check(getcwd(old, sizeof(old)) && chdir(root) == 0, "cwd");
-	mkdir("custom", 0755); mkdir("custom/zip", 0755);
-	mkdir("custom/zip/mesh", 0755); mkdir("custom/zip/textures", 0755);
-	WriteFileBytes("custom/zip/common.bpc", MakeZip({
+	mkdir("zip", 0755);
+	mkdir("zip/mesh", 0755); mkdir("zip/textures", 0755);
+	WriteFileBytes("zip/common.bpc", MakeZip({
 		{ "data/config.dat", Bytes("CDIMAGE mesh/world.bpc\n") },
 		{ "data/texdb.dat", Bytes("TEXDB textures/roads\n") },
 		{ "data/carmods.dat", Bytes("79 420 9 chassis_dummy 1807 exhaust_stock exhaust ; comment\n"
 		                           "79 420 9 chassis_dummy 9999 ignored_duplicate\n"
 		                           "90, 551, 6, boot, 3501351, null\n") }
 	}, true));
-	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
+	WriteFileBytes("zip/mesh/world.bpc", MakeZip({
 		{ "road_br_01.mod", TexturedMod("road_asphalt_br") },
 		{ "road_br_02.mod", TexturedMod("other_btx") },
 		{ "tree_br_01.mod", TexturedMod("tree_leaf_br") },
 		{ "l1_pr_h26_candlea.mod", UvAnimPrefixedTexturedMod("road_asphalt_br") }
 	}, false));
-	WriteFileBytes("custom/zip/textures/roads.astc.bpc", MakeZip({
+	WriteFileBytes("zip/textures/roads.astc.bpc", MakeZip({
 		{ "road_asphalt_br.btx", MakeAstcBtx() },
 		{ "other_btx.btx", MakeAstcBtx() },
 		{ "tree_leaf_br.btx", MakeAstcBtxSized(8, 8) }
 	}, false));
-	WriteFileBytes("custom/zip/textures/roads.astc.bpc.tmb", MakeZip({
+	WriteFileBytes("zip/textures/roads.astc.bpc.tmb", MakeZip({
 		{ "tree_leaf_br.btx", MakeAstcBtxSized(4, 4) }
 	}, false));
 	CTxdStore::Initialise();

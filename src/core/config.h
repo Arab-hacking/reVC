@@ -302,19 +302,15 @@ enum Config {
 #define SA_VEHICLE_MODELS
 
 // Custom models, textures and collision from the community's own containers
-// (.mod / .btx / .cls) inside zip archives. The archives are read from the
-// folder below (relative to the game directory) and are converted in memory
-// when the game asks for a model, so no .dff/.txd/.col files have to be built
-// outside of the game. Files from this folder win over the game's own IMG
+// (.mod / .btx / .cls) inside the .bpc archives that ship in the game root
+// (common.bpc, zip/mesh/*.bpc, zip/textures/*.astc.bpc). The archives are
+// read when the game asks for a model, so no .dff/.txd/.col files have to be
+// built outside of the game. Archive files win over the game's own IMG
 // archives. See src/extras/custom/CustomModels.h.
 #define CUSTOM_MODELS
-#ifdef CUSTOM_MODELS
-	#define CUSTOM_MODELS_FOLDER "custom"
-#endif
 
-// Also read the manifest-driven .bpc archives (custom/zip/common.bpc,
-// custom/zip/mesh/*.bpc and custom/zip/textures/*.astc.bpc) on the desktop
-// builds, not only on Android.
+// Also read the manifest-driven .bpc archives on the desktop builds, not
+// only on Android.
 #define CUSTOM_BPC
 
 // Share the existing TexDB worker/GPU/cache/material path with desktop GL3.

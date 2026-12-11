@@ -1011,7 +1011,7 @@ static void TestStage2AndStage3(void)
 	char tmpDir[] = "/tmp/revc-br-gfx-parity-XXXXXX";
 	Check(mkdtemp(tmpDir) != nil, "mkdtemp");
 	std::string dir(tmpDir);
-	std::string zipPath = dir + "/common.zip";
+	std::string bpcPath = dir + "/common.bpc";
 
 	const std::string tcJson = BuildSyntheticTimecycJson();
 	const std::string ccDat = BuildSyntheticColorcycleDat();
@@ -1028,12 +1028,15 @@ static void TestStage2AndStage3(void)
 	entries.push_back(std::make_pair("data/weather.json", weatherJson));
 
 	std::vector<uint8> zipBytes = MakeStoreZip(entries);
-	FILE *zf = std::fopen(zipPath.c_str(), "wb");
-	Check(zf != nil, "fopen common.zip");
-	Check(std::fwrite(zipBytes.data(), 1, zipBytes.size(), zf) == zipBytes.size(), "fwrite common.zip");
+	FILE *zf = std::fopen(bpcPath.c_str(), "wb");
+	Check(zf != nil, "fopen common.bpc");
+	Check(std::fwrite(zipBytes.data(), 1, zipBytes.size(), zf) == zipBytes.size(), "fwrite common.bpc");
 	std::fclose(zf);
 
-	setenv("REVC_CUSTOM_DIR", dir.c_str(), 1);
+	// The game root is the working directory: scan common.bpc from inside tmpdir.
+	char origCwd[4096];
+	Check(getcwd(origCwd, sizeof(origCwd)) != nil, "getcwd");
+	Check(chdir(dir.c_str()) == 0, "chdir tmpdir");
 	CCustomModels::Initialise();
 	CCustomTimecycle::Apply();
 	Check(CCustomTimecycle::IsActive(), "CCustomTimecycle::IsActive() with 22x8 timecyc.json");
@@ -1170,7 +1173,8 @@ static void TestStage2AndStage3(void)
 	CTxdStore::GameShutdown();
 	CTxdStore::Shutdown();
 
-	std::remove(zipPath.c_str());
+	std::remove(bpcPath.c_str());
+	Check(chdir(origCwd) == 0, "chdir back");
 	rmdir(dir.c_str());
 }
 

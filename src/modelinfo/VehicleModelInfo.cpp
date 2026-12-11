@@ -2296,7 +2296,7 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	std::vector<uint8> bytes;
 	if(CCustomModels::ReadDataFile("data/carcols.dat", bytes)) {
 		if(!LoadVehicleColoursFromMemory(bytes.data(), bytes.size()))
-			CUSTOM_LOG("common.zip data/carcols.dat: invalid carcols table; IDE colour defaults retained\n");
+			CUSTOM_LOG("common archive data/carcols.dat: invalid carcols table; IDE colour defaults retained\n");
 	}
 #endif
 }

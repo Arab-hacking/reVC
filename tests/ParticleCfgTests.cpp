@@ -16,6 +16,9 @@
 uint8 work_buff[55000];
 
 void re3_log(const char *, const char *, unsigned int, const char *, const char *, ...) {}
+// ParticleMgr.cpp calls re3_assert (src/core/DebugLog.cpp in the full game);
+// this target does not link it — abort like every other test-side stub.
+void re3_assert(const char *, const char *, unsigned int, const char *) { std::abort(); }
 
 static std::string gParticleCfg;
 

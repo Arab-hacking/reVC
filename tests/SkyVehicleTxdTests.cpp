@@ -1,5 +1,6 @@
 #include "common.h"
 #include "TxdStore.h"
+#include "VehicleModelInfo.h"
 #include "CustomModels.h"
 #include "CustomWorldFormat.h"
 #include "CustomSkyMath.h"
@@ -12,6 +13,11 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+// TxdStore.cpp references these two; defined by VehicleModelInfo.cpp in the
+// full game, stubbed here exactly like the other TxdStore-linking tests.
+RwTexture *CVehicleModelInfo::ms_pLightsTexture = nil;
+RwTexture *CVehicleModelInfo::ms_pLightsOnTexture = nil;
 
 #define CHECK(cond) do { \
 	if(!(cond)){ \
@@ -199,9 +205,9 @@ static void TestVehicleMaterialClassification(void)
 {
 	int slot = 0;
 	CHECK(customveh::IsEditableCarColorMarker(0x3C, 0xFF, 0x00, slot) && slot == 1);
-	CHECK(customveh::IsEditableCarColorMarker(0x00, 0xFF, 0xFF, slot) && slot == 1);
+	CHECK(customveh::IsEditableCarColorMarker(0x00, 0xFF, 0xFF, slot) && slot == 3);
 	CHECK(customveh::IsEditableCarColorMarker(0xFF, 0x00, 0xAF, slot) && slot == 2);
-	CHECK(customveh::IsEditableCarColorMarker(0xFF, 0x00, 0xFF, slot) && slot == 2);
+	CHECK(customveh::IsEditableCarColorMarker(0xFF, 0x00, 0xFF, slot) && slot == 4);
 	CHECK(!customveh::IsEditableCarColorMarker(0xFF, 0xFF, 0xFF, slot) && slot == 0);
 
 	// 1) Editable body paint without DFF specular still gets strong clearcoat reflection
@@ -257,10 +263,11 @@ static void TestVehicleMaterialClassification(void)
 
 static void TestBrMatfx10ReflectionExtraction(void)
 {
-	// Build a minimal BR matfx type-10 blob:
-	// header: u32 10, u32 0, u32 0 (no textures) -> 12 bytes
-	// u32 0 -> 4 bytes
+	// Build a minimal BR matfx type-10 blob matching parseGenericParams:
+	// header: u32 10 (effectsType), u32 10 (slot type),
+	// two empty texture dictionaries (u32 0, u32 0) -> 16 bytes
 	// float section: u32 count=2, {len=8,"metallic",0.9f}, {len=9,"roughness",0.1f}
+	// trailing empty dictionaries: vec2, vec3, vec4, mat4, strings, ints
 	std::vector<uint8_t> blob;
 	auto pushU32 = [&](uint32_t v){
 		uint8_t b[4]; std::memcpy(b, &v, 4);
@@ -277,11 +284,13 @@ static void TestBrMatfx10ReflectionExtraction(void)
 		pushF32(v);
 	};
 
-	pushU32(10); pushU32(0); pushU32(0);
-	pushU32(0);
+	pushU32(10); pushU32(10);
+	pushU32(0); pushU32(0);
 	pushU32(2);
 	pushKeyF32("metallic", 0.9f);
 	pushKeyF32("roughness", 0.1f);
+	pushU32(0); pushU32(0); pushU32(0);
+	pushU32(0); pushU32(0); pushU32(0);
 
 	float met = 0.f, rough = 0.f;
 	CHECK(br::matfx10Float(blob.data(), blob.size(), "metallic", met) && std::fabs(met - 0.9f) < 1e-5f);

@@ -1,7 +1,7 @@
 #ifndef REVC_CUSTOM_BPCPIPELINE_H
 #define REVC_CUSTOM_BPCPIPELINE_H
 
-// Standalone Android custom/zip (.bpc) manifest, virtual archive addressing,
+// Standalone game-root (.bpc) manifest, virtual archive addressing,
 // zero-copy .btx (btxFlags + KTX 1.1) GPU descriptor parser, and FreezeMonitor.
 // Kept free of RenderWare and OpenGL header dependencies so it compiles cleanly
 // in both the engine and standalone C++ unit tests.
@@ -292,7 +292,8 @@ inline void AppendUniquePath(std::vector<std::string> &list, const std::string &
 	list.push_back(path);
 }
 
-// Candidate filesystem paths for a CDIMAGE entry under <customRoot> (e.g. "custom").
+// Candidate filesystem paths for a CDIMAGE entry under <customRoot> (e.g. "." for
+// the game root).
 // Primary layout per STARTUP_PIPELINE.md: <customRoot>/zip/mesh/<archive>.bpc.
 inline std::vector<std::string> BuildCdImageCandidates(const std::string &customRoot, const std::string &relPath)
 {

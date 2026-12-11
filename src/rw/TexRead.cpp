@@ -446,7 +446,7 @@ CreateTxdImageForVideoCard()
 
 		if (CTxdStore::GetSlot(i) != nil && CStreaming::IsObjectInCdImage(i + STREAM_OFFSET_TXD)) {
 #ifdef CUSTOM_MODELS
-			// Never repack user custom/img/ archives into models/txd.img.
+			// Never repack auto-mounted user IMGs into models/txd.img.
 			int imgIdx = _GET_INDEX(CStreaming::ms_aInfoForModel[i + STREAM_OFFSET_TXD].m_position);
 			if (CCustomModels::IsAutoMountedImage(imgIdx))
 				continue;

@@ -1,4 +1,4 @@
-// End-to-end integration test of the Android (#ifdef ANDROID) custom/zip .bpc
+// End-to-end integration test of the Android (#ifdef ANDROID) game-root .bpc
 // startup & streaming pipeline on the REAL CCustomModels + CustomCol + CustomZip,
 // including direct .btx KTX1/ASTC -> rw::gl3::uploadKtxDirect GPU upload without .txd.
 #include "common.h"
@@ -745,10 +745,9 @@ int main(void)
 	Check(getcwd(oldCwd, sizeof(oldCwd)) != nullptr, "getcwd");
 	Check(chdir(tmpRoot) == 0, "chdir tmpRoot");
 
-	mkdir("custom", 0755);
-	mkdir("custom/zip", 0755);
-	mkdir("custom/zip/mesh", 0755);
-	mkdir("custom/zip/textures", 0755);
+	mkdir("zip", 0755);
+	mkdir("zip/mesh", 0755);
+	mkdir("zip/textures", 0755);
 
 	const char *cfgDat =
 		"CDIMAGE mesh\\world_0.bpc\n"
@@ -764,7 +763,7 @@ int main(void)
 	for(int slot = 0; slot < 8; slot++)
 		colorcycleDat += "2.0 0.0 0.0 0.02  0.0 1.8 0.0 0.01  0.0 0.0 1.6 -0.01\n";
 
-	WriteFileBytes("custom/zip/common.bpc", MakeZip({
+	WriteFileBytes("zip/common.bpc", MakeZip({
 		{ "data/config.dat", Bytes(cfgDat) },
 		{ "data/texdb.dat", Bytes(texdbDat) },
 		{ "data/lods.info", Bytes(lodsInfo) },
@@ -774,7 +773,7 @@ int main(void)
 		{ "anim/ped.ani", std::vector<uint8>((const uint8*)pedAniDummy, (const uint8*)pedAniDummy + 36) }
 	}, true /* XOR-encrypted! */));
 
-	WriteFileBytes("custom/zip/mesh/world_0.bpc", MakeZip({
+	WriteFileBytes("zip/mesh/world_0.bpc", MakeZip({
 		{ "player.mod", MakeEncryptedMod() },
 		{ "road_br_01.mod", MakeEncryptedMod() },
 		{ "road_br_02.mod", MakeEncryptedMod() },
@@ -785,11 +784,11 @@ int main(void)
 		{ "world.col", MakeVcCol("road_br_01") },
 		{ "mixed_roads.cls", MakeMixedClsWithLargeClsfAndCol3Tail() }
 	}, false));
-	WriteFileBytes("custom/zip/mesh/unlisted.bpc", MakeZip({
+	WriteFileBytes("zip/mesh/unlisted.bpc", MakeZip({
 		{ "secret_model.mod", MakeEncryptedMod() }
 	}, false));
 
-	WriteFileBytes("custom/zip/textures/Roads3-0.astc.bpc", MakeZip({
+	WriteFileBytes("zip/textures/Roads3-0.astc.bpc", MakeZip({
 		{ "road_asphalt_br.btx", MakeAstcBtx() },
 		{ "brsky.btx", MakeAstcBtx() },
 		{ "ter_gpu_01_mask.btx", MakeAstcBtx() },
@@ -799,10 +798,10 @@ int main(void)
 		{ "tlayer_d.btx", MakeAstcBtx() }
 	}, false));
 	// Real-world BR companion thumbnail archive naming (<db>.astc.bpc.tmb)
-	WriteFileBytes("custom/zip/textures/Roads3-0.astc.bpc.tmb", MakeZip({
+	WriteFileBytes("zip/textures/Roads3-0.astc.bpc.tmb", MakeZip({
 		{ "road_asphalt_br.btx", MakeAstcBtx() }
 	}, false));
-	WriteFileBytes("custom/zip/textures/Secret.astc.bpc", MakeZip({
+	WriteFileBytes("zip/textures/Secret.astc.bpc", MakeZip({
 		{ "secret_tex.btx", MakeAstcBtx() }
 	}, false));
 

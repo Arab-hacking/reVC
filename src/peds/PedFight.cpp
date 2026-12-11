@@ -235,11 +235,11 @@ ReportUnavailableWeaponAnim(CPed *ped, AnimationId animId, AssocGroupId groupId 
 		clipName = def->AnimNames[animId - CAnimManager::GetAssocGroups()[group].m_IdOffset];
 	}
 	if(groupName && clipName){
-		REVC_LOG_WARNING("Weapon animation unavailable: ped=%d, weapon=%d, group=%d (%s), anim=%d (%s); check custom/%s.ifp or .ani (ANP2/ANP3) for this clip and compatible SA bones",
+		REVC_LOG_WARNING("Weapon animation unavailable: ped=%d, weapon=%d, group=%d (%s), anim=%d (%s); check %s.ifp or .ani (ANP2/ANP3) in the .bpc archives for this clip and compatible SA bones",
 			ped->GetModelIndex(), weapon, group, groupName, anim, clipName, groupName);
 		return;
 	}
-	REVC_LOG_WARNING("Weapon animation unavailable: ped=%d, weapon=%d, group=%d, anim=%d; check the matching SA IFP/ANI in custom",
+	REVC_LOG_WARNING("Weapon animation unavailable: ped=%d, weapon=%d, group=%d, anim=%d; check the matching SA IFP/ANI in the .bpc archives",
 		ped->GetModelIndex(), weapon, group, anim);
 }
 

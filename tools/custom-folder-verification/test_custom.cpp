@@ -1,4 +1,4 @@
-// Test rig for the custom folder feature: reads a zip archive the way the game
+// Test rig for the .bpc archive feature: reads a zip archive the way the game
 // does (src/extras/custom/CustomZip.cpp), converts what is inside the way the
 // game does (src/extras/custom/br/*) and checks the results.
 //

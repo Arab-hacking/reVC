@@ -1,23 +1,19 @@
 #ifndef __GTA_CUSTOMMODELS_H__
 #define __GTA_CUSTOMMODELS_H__
 
-// Runtime loader for custom resources:
-// - PC (#ifndef ANDROID):
-//   custom/anim/*.ifp                  animation banks
-//   custom/img/*.{img,dir}             VC IMG v1 with DFF/TXD/COL/CLS entries
-//   custom/data/maps/*.{ide,ipl}       loose world definitions/placements
-//   custom/common.zip                  map IDE/IPL; data/peds.ide,
-//                                      data/vehicles.ide, data/weapons.ide;
-//                                      config.dat, timecyc.json, water.dat,
-//                                      carcols.dat, lods.info (all under data/)
-// - Android and desktop CUSTOM_BPC (GL3 uses the shared TexDB path):
-//   custom/zip/common.bpc              20-byte XOR stream archive with config.dat,
+// Runtime loader for the BR resource archives that ship in the game root
+// (resolved from the working directory / STORAGE_ROOT):
+//   common.bpc                         XOR stream archive with config.dat,
 //                                      texdb.dat, lods.info, IDE/IPL, .ani
-//   custom/zip/mesh/*.bpc              mounted strictly from CDIMAGE in config.dat
+//   zip/mesh/*.bpc                     mounted strictly from CDIMAGE in config.dat
 //                                      (.mod head-TEA models, .cls, .ani)
-//   custom/zip/textures/*.astc.bpc     mounted strictly from TEXDB in texdb.dat
+//   zip/textures/*.astc.bpc            mounted strictly from TEXDB in texdb.dat
 //                                      (+ .tmb companions); .btx KTX1/ASTC uploaded
 //                                      directly to GPU without .txd conversion.
+//   data/*                             loose game-root data files (config.dat,
+//                                      texdb.dat, timecyc.json, ...) stand in
+//                                      where the archives do not carry them
+// GL3 builds use the shared TexDB path.
 
 #include <vector>
 #include <stddef.h>
@@ -26,13 +22,13 @@
 class CCustomModels
 {
 public:
-	// scans the custom folder (also done automatically on the first request)
+	// scans the game-root archives (also done automatically on the first request)
 	static void Initialise(void);
 	static void Shutdown(void);
-	// Mount every VC IMG v1 (.img + sibling .dir) under custom/img/
-	// before Streaming::Init indexes filenames. DFF/TXD use the native
-	// streamer; COL/CLS are validated and converted to VC COLL separately.
-	// IFP entries inside IMG are ignored.
+	// Register .cls/.col entries from the mounted .bpc archives and index
+	// the native IMG directories before Streaming::Init indexes filenames.
+	// DFF/TXD use the native streamer; collisions are validated and
+	// converted to VC COLL separately.
 	static void ResetImageMounts(void);
 	static void MountImages(void);
 	static bool IsAutoMountedImage(int index);
@@ -48,9 +44,9 @@ public:
 	// Palette is an explicit row-major 16x16 RGBA table, not a guessed four-colour layout.
 	static RwTexture *CreateVehiclePaletteTexture(const RwRGBA *entries, size_t count);
 	static RwTexture *CreateVehicleTonerTexture(const RwRGBA &colour);
-	// Reads a file that lives in common.bpc (or the loose custom/ tree as a
-	// fallback). The archive is the game's own data set, so a caller that can
-	// name the file gets the same bytes the client itself would use.
+	// Reads a file that lives in common.bpc (or the loose game-root tree as
+	// a fallback). The archive is the game's own data set, so a caller that
+	// can name the file gets the same bytes the client itself would use.
 	static bool ReadCommonDataFile(const char *path, std::vector<uint8> &out);
 	// BR audio index: resolves "Bank_001/sound_001.mp3" inside the named
 	// pak (GENERIC/STEPS/VEHICLE) to its offset/size in that pak's .bpc
@@ -143,11 +139,11 @@ public:
 	// Per-model collision block from user IMG COL/CLS (false when absent).
 	static bool GetCollisionBlock(const char *modelname, std::vector<uint8> &out);
 
-	// Serve an .ifp from custom/anim/; VC banks still use native assets.
+	// Serve an .ifp/.ani from the mounted archives; VC banks still use native assets.
 	static bool LoadAnimFileFromCustom(const char *filename, std::vector<uint8> &out);
 
 	// Every animation bank the custom archives provide, in index order. An SA
-	// installation keeps its whole movement set in custom/zip/mesh/*.bpc, so
+	// installation keeps its whole movement set in zip/mesh/*.bpc, so
 	// the dictionary has to be built from what is actually there rather than
 	// from a fixed list of file names.
 	typedef void (*AnimBankCallback)(const char *bankName, void *context);
@@ -158,10 +154,9 @@ public:
 	// streaming layer is asked to load them.
 	static void RegisterAnimBlocks();
 
-	// Loose world files are only scanned under custom/data/maps/. The one
-	// permitted ZIP also supplies data/peds.ide, data/vehicles.ide and
-	// data/weapons.ide. The optional active_ipl.txt selects IPLs; IDEs are
-	// always loaded.
+	// World files come from common.bpc: data/maps/*.{ide,ipl} plus the
+	// named root IDEs (data/peds.ide, data/vehicles.ide, data/weapons.ide).
+	// config.dat selects the active IPL paths; IDEs are always loaded.
 	typedef void (*WorldFileCallback)(const char *path, const unsigned char *data,
 	                                  size_t size, void *context);
 	static bool HasWorldFiles(void);
@@ -180,10 +175,10 @@ public:
 	                                 CollisionFilter filter = nullptr);
 
 	// Named tables including carmods.dat, timecyc.json, water.dat and carcols.dat can be
-	// served here. Timecyc uses loose custom/data/timecyc.json if the ZIP
-	// entry is absent/unreadable; water and colours are ZIP-only and fall
-	// back to the game's native data when absent/unusable.
-	// fromCommon means it came from that ZIP, never game-root common/.
+	// served here. Timecyc also uses the loose game-root data/timecyc.json if
+	// the archive entry is absent/unreadable; water and colours are
+	// archive-only and fall back to the game's native data when absent/unusable.
+	// fromCommon means it came from the archive, never a loose file.
 	static bool ReadDataFile(const char *relpath, std::vector<uint8> &out,
 	                         bool *fromCommon = nullptr);
 

@@ -139,11 +139,11 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	if(CCustomModels::ReadDataFile("data/water.dat", waterBytes)) {
 		commonwater::Stats stats;
 		if(commonwater::Parse(waterBytes.data(), waterBytes.size(), customWaterQuads, stats))
-			CUSTOM_LOG("common.zip data/water.dat: %u SA water quads loaded, %u invalid, %u unsupported; native VC water replaced\n",
+			CUSTOM_LOG("common archive data/water.dat: %u SA water quads loaded, %u invalid, %u unsupported; native VC water replaced\n",
 				(unsigned)stats.accepted, (unsigned)stats.invalid, (unsigned)stats.unsupported);
 		else {
 			customWaterQuads.clear();
-			CUSTOM_LOG("common.zip data/water.dat: incompatible/empty (%u invalid, %u unsupported); %s\n",
+			CUSTOM_LOG("common archive data/water.dat: incompatible/empty (%u invalid, %u unsupported); %s\n",
 				(unsigned)stats.invalid, (unsigned)stats.unsupported,
 				pWaterDat ? "using native VC water" : "no water (VC map disabled)");
 		}

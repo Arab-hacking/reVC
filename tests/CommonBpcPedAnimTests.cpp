@@ -1,13 +1,13 @@
-// Integration test for Desktop common.zip ped/data/animation fallback:
-// - Verifies common.zip entries anim/ped.ani, anim/beach.ani, and
-//   data/{ped,melee,pedstats,pedgrp}.dat activate CCustomModels without
-//   leaking common.zip anim/* into LoadAnimFileFromCustom().
+// Integration test for the game-root common.bpc ped/data/animation flow:
+// - Verifies common.bpc entries anim/ped.ani, anim/beach.ani, and
+//   data/{ped,melee,pedstats,pedgrp}.dat activate CCustomModels and are
+//   served as named banks / catalog files.
 // - Verifies CCustomModels::ForEachAnimBank / RegisterAnimBlocks registers
-//   "ped" and "beach" from common.zip.
+//   "ped" and "beach" from common.bpc.
 // - Verifies CCustomModels::ReadCommonDataFile reads the four ped tables
 //   and rejects > 1 MiB oversized tables.
 // - Verifies CAnimManager::LoadAnimFiles() and TryLoadAnimBlockFromCustom()
-//   load ANP3 .ani banks from common.zip via ReadCommonDataFile fallback.
+//   load ANP3 .ani banks from common.bpc.
 
 #include "common.h"
 #include "CustomModels.h"
@@ -215,17 +215,16 @@ static void RecordBankCb(const char *name, void *ctx) {
 }
 
 int main(void) {
-	char tmpTmpl[] = "/tmp/revc_commonzip_pedanim_XXXXXX";
+	char tmpTmpl[] = "/tmp/revc_commonbpc_pedanim_XXXXXX";
 	char *dir = mkdtemp(tmpTmpl);
 	assert(dir != nil);
 	char prevCwd[4096];
 	assert(getcwd(prevCwd, sizeof(prevCwd)) != nil);
 	assert(chdir(dir) == 0);
-	assert(mkdir("custom", 0755) == 0);
 	assert(mkdir("models", 0755) == 0);
 
-	// Part 1: common.zip containing ONLY anim/ped.ani + anim/beach.ani must activate CCustomModels!
-	WriteZip("custom/common.zip", {
+	// Part 1: common.bpc containing ONLY anim/ped.ani + anim/beach.ani must activate CCustomModels!
+	WriteZip("common.bpc", {
 		{ "anim/ped.ani", MakeMobileAnp3("ped", "walk_ped") },
 		{ "anim/beach.ani", MakeMobileAnp3("beach", "bather_lay") },
 	});
@@ -233,10 +232,10 @@ int main(void) {
 	CCustomModels::MountImages();
 	assert(CCustomModels::IsActive());
 
-	// Contract check: LoadAnimFileFromCustom must NOT serve common.zip anim entries directly
+	// Archive banks are indexed as named banks AND served directly by path
 	std::vector<uint8> buf;
-	assert(!CCustomModels::LoadAnimFileFromCustom("ANIM\\PED.IFP", buf));
-	assert(!CCustomModels::LoadAnimFileFromCustom("ANIM\\BEACH.IFP", buf));
+	assert(CCustomModels::LoadAnimFileFromCustom("ANIM\\PED.IFP", buf));
+	assert(CCustomModels::LoadAnimFileFromCustom("ANIM\\BEACH.IFP", buf));
 
 	// ForEachAnimBank must still enumerate "ped" and "beach"
 	std::vector<std::string> banks;
@@ -264,13 +263,13 @@ int main(void) {
 	CCustomModels::Shutdown();
 	CTxdStore::Shutdown();
 
-	// Part 2: data/{ped,melee,pedstats,pedgrp}.dat in common.zip readable via ReadCommonDataFile,
+	// Part 2: data/{ped,melee,pedstats,pedgrp}.dat in common.bpc readable via ReadCommonDataFile,
 	// while oversized (> 1 MiB) data/ped.dat is rejected by the guard.
 	std::vector<uint8> bigPed(1024 * 1024 + 16, ' ');
 	std::vector<uint8> meleeBytes = { 'P','U','N','C','H','\n' };
 	std::vector<uint8> statsBytes = { 'P','L','A','Y','E','R','\n' };
 	std::vector<uint8> grpBytes = { 'm','a','l','e','0','1','\n' };
-	WriteZip("custom/common.zip", {
+	WriteZip("common.bpc", {
 		{ "data/ped.dat", bigPed },
 		{ "data/melee.dat", meleeBytes },
 		{ "data/pedstats.dat", statsBytes },
@@ -288,11 +287,10 @@ int main(void) {
 	CTxdStore::Shutdown();
 
 	assert(chdir(prevCwd) == 0);
-	std::remove((std::string(dir) + "/custom/common.zip").c_str());
-	rmdir((std::string(dir) + "/custom").c_str());
+	std::remove((std::string(dir) + "/common.bpc").c_str());
 	rmdir((std::string(dir) + "/models").c_str());
 	rmdir(dir);
 
-	std::printf("CommonZipPedAnimTests: ALL PASSED\n");
+	std::printf("CommonBpcPedAnimTests: ALL PASSED\n");
 	return 0;
 }

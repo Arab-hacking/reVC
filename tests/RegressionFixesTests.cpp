@@ -504,20 +504,19 @@ int main()
 	char old[4096];
 	Check(getcwd(old, sizeof(old)) && chdir(root) == 0, "chdir");
 
-	mkdir("custom", 0755);
-	mkdir("custom/zip", 0755);
-	mkdir("custom/zip/mesh", 0755);
-	mkdir("custom/zip/textures", 0755);
+	mkdir("zip", 0755);
+	mkdir("zip/mesh", 0755);
+	mkdir("zip/textures", 0755);
 	mkdir("skins", 0755);
 
 	// Deliberately plant bogus data/surface.dat AND data/mapzones.json in common.bpc
-	WriteFileBytes("custom/zip/common.bpc", MakeZip({
+	WriteFileBytes("zip/common.bpc", MakeZip({
 		{ "data/config.dat", Bytes("CDIMAGE mesh/world.bpc\n") },
 		{ "data/texdb.dat", Bytes("TEXDB textures/skins_db\nTEXDB textures/priority_second\n") },
 		{ "data/surface.dat", Bytes("RUBBER 0.99\nHARD 0.99 0.99\nROAD 0.99 0.99 0.99\nLOOSE 0.99 0.99 0.99 0.99\nSAND 0.99 0.99 0.99 0.99 0.99\nWET 0.99 0.99 0.99 0.99 0.99 0.99\n") },
 		{ "data/mapzones.json", Bytes("{\"zones\":[{\"name\":\"z\",\"min\":[-100,-100,-100],\"max\":[100,100,100],\"weather\":3}]}") }
 	}, true));
-	WriteFileBytes("custom/zip/mesh/world.bpc", MakeZip({
+	WriteFileBytes("zip/mesh/world.bpc", MakeZip({
 		{ "prop_skin_200.mod", MakeSimpleEncryptedMod() },
 		{ "prop_skin_201.mod", MakeSimpleEncryptedMod() },
 		{ "prop_missing_202.mod", MakeSimpleEncryptedMod() }
@@ -533,12 +532,12 @@ int main()
 		std::snprintf(btxName, sizeof(btxName), "skin_%02d.btx", i);
 		skinTexEntries.push_back(std::make_pair(btxName, MakeAstcBtxSized(4, 4)));
 	}
-	WriteFileBytes("custom/zip/textures/skins_db.astc.bpc", MakeZip(skinTexEntries, false));
-	WriteFileBytes("custom/zip/textures/skins_db.astc.bpc.tmb", MakeZip({
+	WriteFileBytes("zip/textures/skins_db.astc.bpc", MakeZip(skinTexEntries, false));
+	WriteFileBytes("zip/textures/skins_db.astc.bpc.tmb", MakeZip({
 		{ "skin_preview_gpu.btx", MakeAstcBtxSized(4, 4, 0x11u) },
 		{ "skin_preview_cpu.btx", MakeAstcBtxSized(4, 4, 0x11u) }
 	}, false));
-	WriteFileBytes("custom/zip/textures/priority_second.astc.bpc", MakeZip({
+	WriteFileBytes("zip/textures/priority_second.astc.bpc", MakeZip({
 		{ "sub/prio_dup.btx", MakeAstcBtxSized(16, 16, 0x01u) }
 	}, false));
 

@@ -470,7 +470,7 @@ project "reVC"
 	files { addSrcFiles("src/vehicles") }
 	files { addSrcFiles("src/weapons") }
 	files { addSrcFiles("src/extras") }
-	files { addSrcFiles("src/extras/custom") } -- includes CustomZip.cpp for custom/common.zip
+	files { addSrcFiles("src/extras/custom") } -- includes CustomZip.cpp for .bpc zip containers
 	files { addSrcFiles("src/extras/custom/br") }
 	files { addSrcFiles("src/extras/custom/br/third_party") }
 	if(not _OPTIONS["no-git-hash"]) then

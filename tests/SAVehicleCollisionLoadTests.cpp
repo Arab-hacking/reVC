@@ -42,6 +42,11 @@ void CVehicleModelInfo::SetClump(RpClump *) {}
 void CVehicleModelInfo::SetAnimFile(const char *) {}
 void CVehicleModelInfo::ConvertAnimFileIndex() {}
 void CVehicleModelInfo::SetEmbeddedColModel(CColModel *m) { if(m_colModel) delete m_colModel; m_colModel = m; m_bHasEmbeddedColModel = true; }
+// VehicleModelInfo.h embeds CVehicleStructure by value (since base 6e338cc);
+// its constructor lives in VehicleModelInfo.cpp, which this target does not
+// link. The test never reads the structure, but the member must still be
+// constructed — keep the body inert (no dummies/upgrades active).
+CVehicleStructure::CVehicleStructure(void) { m_nNumExtras = 0; m_nMaskComponentsDamagable = 0; }
 CBaseModelInfo *CModelInfo::GetModelInfo(const char *, int *id) { if(id) *id = 100; return testVehicle; }
 void CColStore::IncludeModelIndex(int32, int32) {}
 static const uint8 *input;

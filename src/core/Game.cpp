@@ -301,7 +301,7 @@ bool CGame::InitialiseOnceAfterRW(void)
 	CPedStats::Initialise();
 	CTimeCycle::Initialise();
 #ifdef CUSTOM_MODELS
-	CCustomTimecycle::Apply();	// optional custom/data/timecyc.json or common.zip: GL3 sky/fog too
+	CCustomTimecycle::Apply();	// optional common.bpc timecyc.json: GL3 sky/fog too
 #endif
 	DMAudio.Initialise();
 
@@ -480,8 +480,9 @@ bool CGame::Initialise(void)
 
 	LoadingScreen("Loading the Game", "Setup streaming", nil);
 #ifdef CUSTOM_MODELS
-	// Index loose custom/anim and custom/data/maps plus selected common.zip
-	// paths. Model/TXD streaming from custom/img mounted earlier in
+	// Index the game-root .bpc archives (common.bpc, zip/mesh/*.bpc,
+	// zip/textures/*.astc.bpc): models, textures, collisions, IDE/IPL and
+	// data tables. Collision/native-IMG registration happened earlier in
 	// CFileLoader::InitialiseWorld.
 	CCustomModels::Initialise();
 	// The archive's own carmods.dat fills the tuning slots the game's table left
@@ -706,7 +707,7 @@ void CGame::ReInitGameObjectVariables(void)
 	CCarCtrl::ReInit();
 	CTimeCycle::Initialise();
 #ifdef CUSTOM_MODELS
-	CCustomTimecycle::Apply();	// optional custom/data/timecyc.json or common.zip: GL3 sky/fog too
+	CCustomTimecycle::Apply();	// optional common.bpc timecyc.json: GL3 sky/fog too
 #endif
 	CDraw::SetFOV(120.0f);
 	CDraw::ms_fLODDistance = 500.0f;

@@ -81,8 +81,8 @@ reVC/
 │   ├── math/         (12)    #   Vector, Matrix, Quaternion, Rect
 │   └── extras/      (135)    #   ★ Код ветки (не оригинал R*):
 │       ├── custom/    (48)   #   Подсистема кастомных ресурсов и BR:
-│       │   ├── CustomModels.*  #  сканирование custom/, монтирование
-│       │   │                   #  IMG, .bpc, common.zip; подмена моделей
+│       │   ├── CustomModels.*  #  индексация .bpc-пакетов корня игры,
+│       │   │                   #  выдача моделей/текстур/коллизий
 │       │   ├── CustomWorld.*   #  установка BR IDE/IPL/коллизий, спавн
 │       │   ├── CustomZip.*     #  самописный читатель ZIP (deflate)
 │       │   ├── BpcPipeline.h   #  контейнеры .bpc/.tmb (пакеты BR)
@@ -119,12 +119,6 @@ reVC/
 │   ├── data/                  #   freeroam_miami.scm (скрипт-заглушка)
 │   ├── models/                #   шрифты, интерфейс, generic/particle TXD
 │   ├── neo/                   #   neo.txd + tweaking-таблицы Neo-рендера
-│   ├── custom/                #   каркас папки модов (анимации, карты,
-│   │   ├── anim/              #   IMG-архивы) — см. docs/build-and-run.md
-│   │   ├── data/maps/         #   сюда кладутся .ide/.ipl
-│   │   └── img/               #   сюда — пары .img+.dir
-│   ├── img/                   #   (пусто; старый путь больше не читается)
-│   ├── zip/                   #   (пусто; ZIP-импорт отсюда отключён)
 │   └── gamecontrollerdb.txt   #   маппинги геймпадов SDL2
 │
 ├── android/          (47)     # ★ Android-лаунчер (APK)
@@ -167,7 +161,7 @@ reVC/
 ├── tools/           (22)     # Утилиты разработки и проверки:
 │   ├── imgtool.py             #   сборка/просмотр/распаковка IMG v1
 │   ├── android/check_apk.py   #   проверка APK (нативная libs + ассеты)
-│   ├── custom-folder-         #   автономный стенд проверки custom/:
+│   ├── custom-folder-         #   автономный стенд проверки .bpc-архивов:
 │   │   verification/          #   build.sh + test_*.cpp + makezip.py
 │   └── sa-vehicle-verification/ # проверка порта SA-транспорта:
 │                               #   check_includes.py, geodump,

@@ -1,5 +1,5 @@
 // Test for the ANP2/ANP3 animation package sniffer (br::SniffAnimNames):
-// runs it against a real .ifp/.ani file - the Black Russia common.zip
+// runs it against a real .ifp/.ani file - the Black Russia common.bpc
 // carries "anim/ped.ani", the size-less SA mobile layout - and prints what
 // the game would decide about it.
 //

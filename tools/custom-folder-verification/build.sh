@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the test rig for the custom folder feature.
+# Builds the test rig for the .bpc archive feature.
 #
 #   ./build.sh && ./test_custom archive.zip [reference.dff]
 #

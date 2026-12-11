@@ -638,7 +638,7 @@ StepAndTriggerSpawner(int32 delta, bool triggerAction)
 }
 
 // ---------------------------------------------------------------------------
-// Texture Lookup & Optional custom/hud/hud.txd Loader
+// Texture Lookup & Optional mobile HUD TXD Loader
 // ---------------------------------------------------------------------------
 
 struct TexLookupCtx {
@@ -806,9 +806,6 @@ static bool
 TryLoadMobileHudTxd(void)
 {
 	static const char *const kCandidatePaths[] = {
-		"custom/hud/hud.txd",
-		"CUSTOM/HUD/HUD.TXD",
-		"custom/hud/mobile.txd",
 		"models/mobile_hud.txd"
 	};
 

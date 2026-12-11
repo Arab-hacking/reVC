@@ -1,7 +1,7 @@
 #ifndef REVC_COMMON_CATALOG_H
 #define REVC_COMMON_CATALOG_H
 
-// data/config.dat inside custom/common.zip is a manifest, not a reVC level
+// data/config.dat inside common.bpc is a manifest, not a reVC level
 // DAT. Its CDIMAGE records point at .bpc containers which are NOT mounted or
 // decoded. Keeping this parser independent of the game lets us reject unsafe
 // paths and test active/commented IPL selection.

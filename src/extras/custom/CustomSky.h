@@ -12,7 +12,7 @@ public:
 	};
 
 	// Auto-registers missing IDE slots for BR_Sky_* (rip) and BR_SkyDome (SkyDome)
-	// before CStreaming::Init() indexes custom/img/ archives.
+	// before CStreaming::Init() indexes the IMG directories.
 	static void RegisterModels(void);
 	static void InitAfterStreaming(void);
 	static void Shutdown(void);

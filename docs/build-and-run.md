@@ -171,8 +171,7 @@ ctest --test-dir build-tests --output-on-failure
 
 | Переменная | Где читается | Назначение | Пример |
 |---|---|---|---|
-| `STORAGE_ROOT` | `FileMgr.cpp`, `CdStream_posix.cpp`, `sdl2.cpp`, `AndroidMain.cpp` | **Корень игры** (каталог с `models/gta3.img` и `custom/`). На Android устанавливается лаунчером; на десктопе можно задать вручную или через аргумент `--dir <путь>` | `export STORAGE_ROOT=/games/GTA-Vice-City` |
-| `REVC_CUSTOM_DIR` | `CustomModels.cpp` | Переопределяет папку пользовательских ресурсов (вместо `custom` относительно корня игры). Путь IMG-архива внутри ≤ 63 байт | `export REVC_CUSTOM_DIR=/mnt/mods/mycustom` |
+| `STORAGE_ROOT` | `FileMgr.cpp`, `CdStream_posix.cpp`, `sdl2.cpp`, `AndroidMain.cpp` | **Корень игры** (каталог с `models/gta3.img` и `.bpc`-пакетами). На Android устанавливается лаунчером; на десктопе можно задать вручную или через аргумент `--dir <путь>` | `export STORAGE_ROOT=/games/GTA-Vice-City` |
 | `REVC_SA_LOG` | `SavehDiag.h` | Если задана (непустая) — открывается доп. лог `sa_vehicle.log` для диагностики SA-транспорта | `export REVC_SA_LOG=1` |
 | `SDL_GAMECONTROLLERCONFIG` | `glfw.cpp` | Строка маппинга геймпада SDL2 (формат SDL) | `03000000…,My Pad,a:b0,…` |
 | `SDL_GAMECONTROLLERCONFIG_FILE` | `sdl2.cpp` | Путь к файлу маппингов вместо `gamecontrollerdb.txt` | `export SDL_GAMECONTROLLERCONFIG_FILE=~/pad.db` |
@@ -204,7 +203,7 @@ ctest --test-dir build-tests --output-on-failure
    В её корне обязательно должен быть `models/gta3.img` — по нему игра
    определяет корень игры.
 2. Скопируйте в эту папку **содержимое `gamefiles/`** из репозитория
-   (локализации, интерфейс, `gamecontrollerdb.txt`, каркас `custom/`):
+   (локализации, интерфейс, `gamecontrollerdb.txt`):
    ```bash
    cp -r gamefiles/. /games/GTA-Vice-City/
    ```
@@ -286,47 +285,43 @@ cmake --build build --parallel        # результат: reVC.nro
 1.0     ; множитель плотности машин (CarNumberMultiplier)
 ```
 
-### 6.3. Пользовательские ресурсы (`custom/`)
+### 6.3. Ресурсы BR в корне игры (`.bpc`-пакеты)
 
-Структура (подкорни `STORAGE_ROOT`/`REVC_CUSTOM_DIR`):
+Все архивы BR лежат **в корне игры** (`STORAGE_ROOT`; на десктопе —
+текущий каталог запуска). Структура:
 
 ```
-custom/
-├── anim/*.ifp              # банки анимаций ANP2/ANP3 (SA/BR)
-├── img/*.img + *.dir       # пары IMG v1: DFF, TXD, COL, CLS
-├── data/maps/**/*.ide      # определения объектов мира
-├── data/maps/**/*.ipl      # расстановка объектов
-├── data/maps/active_ipl.txt# необязательный белый список IPL
-├── data/timecyc.json       # необязательное освещение (приоритет над ZIP)
-└── common.zip              # необязательный архив: data/maps/…,
-                            #   data/config.dat, data/timecyc.json,
-                            #   data/water.dat, data/carcols.dat…
+<корень игры>/
+├── common.bpc                # общий архив: data/config.dat, texdb.dat,
+│                             #   data/maps/**/*.{ide,ipl}, .ani, таблицы
+├── zip/common.bpc            # альтернативное расположение общего архива
+├── zip/mesh/*.bpc            # меш-архивы из CDIMAGE-записей config.dat
+├── zip/textures/*.astc.bpc   # текстурные БД из texdb.dat (+ .tmb)
+├── textures/*.astc.bpc       # то же без префикса zip/
+└── data/                     # loose-файлы (config.dat, texdb.dat,
+                              #   timecyc.json, lods.info — запасной путь)
 ```
 
 Правила (кратко, полные — в `CustomModels.cpp` / `CustomWorld.cpp`):
 
-- Подпапки внутри папок ассетов (`anim/`, `img/`, `data/maps/`)
-  ищутся **до 8 уровней вложенности**.
-- Монтируются только **IMG v1** с внешним `.dir` (SA IMG v2 — нет);
-  путь архива ≤ 63 байт, суммарно ≤ 256 IMG-слотов. DFF-имена в `.dir`
-  должны совпадать с именами моделей из IDE.
-- Одноимённый `model.txd` ищется среди **всех** смонтированных
-  `custom/img/`, даже если `model.dff` лежит в другом архиве; если
-  совпадения нет — остаётся TXD из нативной IDE.
-- COL/CLS индексируются по **внутреннему имени модели** (можно держать
-  в отдельном collision-only архиве вида `br_collision.img`+`.dir`);
-  loose-папка `custom/collision/` не читается.
-- Loose-файлы перекрывают записи ZIP того же пути.
-- `active_ipl.txt` (по одному пути на строку, от `custom/`) важнее
-  `data/config.dat` внутри `common.zip`; без обоих читаются все IPL.
-  IDE не фильтруются никогда.
-- Читается **только** `custom/common.zip` (маппинг, `config.dat`,
-  `timecyc.json`, `water.dat`, `carcols.dat` и т.п. по whitelist);
-  прочие `custom/*.zip`, `zip/*.zip`, `gamefiles/img/`,
-  `gamefiles/zip/`, `custom/collision/`, loose `.mod/.btx/.ani` —
-  **не читаются**; `.btx` отражений/светокарт в ZIP тоже отключены.
-- Контейнеры BR (`.bpc`, `common.bpc`, `data/texdb.dat`) ищутся и в
-  корне игры, и в `custom/`.
+- Общий архив ищется как `<корень>/common.bpc`, затем
+  `<корень>/zip/common.bpc`. CDIMAGE-меша — `<корень>/zip/mesh/<имя>`
+  и `<корень>/<имя>`; TEXDB — `<корень>/zip/textures/<база>.<fmt>.bpc`
+  и `<корень>/<база>.<fmt>.bpc` (приоритет форматов ASTC > DXT >
+  PVRTC > ETC2 по возможностям GPU).
+- IDE/IPL читаются только из `common.bpc`: `data/maps/**`, плюс
+  `data/peds.ide`, `data/vehicles.ide`, `data/weapons.ide`,
+  `data/misc.ide`. Активные IPL выбирает `data/config.dat` внутри
+  архива; без его секции читаются все IPL. Файла `active_ipl.txt`
+  больше нет.
+- Модели/текстуры/коллизии/анимации (`.mod/.btx/.cls/.col/.ani/.ifp`)
+  индексируются из смонтированных `.bpc`-архивов; loose `.mod/.btx/.ani`
+  не читаются.
+- `data/timecyc.json` и `data/lods.info` при отсутствии в архиве
+  читаются из `<корень>/data/…`; остальные data-файлы — из
+  `<корень>/<путь>`.
+- Читаются только `.bpc`-контейнеры; прочие ZIP-файлы и старые папки
+  `custom/`, `img/` не используются.
 - Всё сканирование и отклонения пишутся в `debug.log`.
 
 ---

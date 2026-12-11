@@ -5,9 +5,9 @@
 
 #ifdef CUSTOM_MODELS
 
-// .bpc archive reading (custom/zip/common.bpc, custom/zip/mesh/*.bpc and
-// custom/zip/textures/*.astc.bpc) is compiled on Android and, with CUSTOM_BPC,
-// on the desktop builds too.
+// .bpc archive reading (common.bpc, zip/mesh/*.bpc and zip/textures/*.astc.bpc
+// in the game root) is compiled on Android and, with CUSTOM_BPC, on the
+// desktop builds too.
 #if defined(ANDROID) || defined(CUSTOM_BPC)
 #define CUSTOM_BPC_ARCHIVES 1
 #endif
@@ -23,7 +23,7 @@
 #include <chrono>
 #include <thread>
 #include <stdio.h>		// snprintf
-#include <stdlib.h>		// getenv
+#include <stdlib.h>
 
 #include "CustomCol.h"
 #include "CustomZip.h"
@@ -75,19 +75,17 @@
 // where the files live
 // ---------------------------------------------------------------------------
 
-// Bound a single IMG collision record, loose map/animation or common.zip entry before reading it.
+// Bound a single IMG collision record, loose map/animation or archive entry before reading it.
 #define CUSTOM_MAX_ENTRY (64*1024*1024)
-#define CUSTOM_MAX_DEPTH 8			// subdirectories under each asset folder
 
 struct CustomSource
 {
 	uint64 mtime;
-	char loose[256];	// path to a loose file, its containing IMG, common.zip, or .bpc
+	char loose[256];	// path to a loose file, its containing IMG, or .bpc
 	char fname[256];	// diagnostic name, including the archive entry if applicable
 	uint64 imgOffset;	// byte offset of a validated IMG/DIR sector slice
 	uint32 imgBytes;
 	uint32 bpcAddr;		// (archId << 24) | entryIdx in .bpc; 0xFFFFFFFF otherwise
-	int zipEntry;	// only entries from custom/common.zip; -1 for loose files and IMG
 	bool inImg;
 };
 
@@ -105,9 +103,9 @@ static int32 s_bpcBlockingLoadDepth = 0;
 static int32 s_bpcImmediateTexDepth = 0;
 #endif
 
-// Only common.zip supplies whitelisted map/actor/weapon IDE text, water,
-// car colours and optional lighting; model geometry, TXDs and collisions
-// still use custom/img/ and animation banks still use custom/anim/.
+// The common archive (common.bpc in the game root) supplies map/actor/weapon
+// IDE text, water, car colours and optional lighting; model geometry, TXDs,
+// collisions and animation banks all come from the .bpc archives.
 // The legacy converters below have no external .mod/.btx/.dff/.txd inputs.
 static std::map<std::string, CustomSource> customMods;
 static std::map<std::string, CustomSource> customBtx;
@@ -126,12 +124,6 @@ static std::map<std::string, CustomSource> customColFiles;	// whole .col contain
 static std::map<std::string, CustomSource> customImages;	// .bmp/.png/.jpg
 static std::map<std::string, CustomSource> customIdeFiles;
 static std::map<std::string, CustomSource> customIplFiles;
-// When common.zip replaces a loose map at the same path, retain the loose
-// source only as a fallback for an unreadable archive entry.
-static std::map<std::string, CustomSource> looseIdeFallbacks, looseIplFallbacks;
-// Only the whitelisted map/data entries are indexed from common.zip; never
-// index its models, animations or collisions as game resources.
-static std::unique_ptr<CustomZip> customCommonZip;
 static std::map<std::string, CustomSource> commonZipIdeFiles, commonZipIplFiles;
 static std::map<std::string, CustomSource> commonZipDataFiles;
 // The one catalog of the common archive: every entry outside its audio/
@@ -172,7 +164,6 @@ struct ColBlockRef {
 static std::map<std::string, ColBlockRef> customColBlocks;
 static std::vector<std::string> customSkinNames;	// "name.bmp" style, for the frontend
 
-static std::string customFolderPath;	// custom root (or REVC_CUSTOM_DIR)
 static std::string gameRootPath;		// game root ("."): BR archives/data may live here directly
 static bool customInitialised = false;
 static bool customActive = false;
@@ -375,7 +366,7 @@ ListDirectory(const char *dir, std::vector<std::string> &files, std::vector<std:
 }
 
 // ---------------------------------------------------------------------------
-// indexing explicit custom folders
+// indexing source entries
 // ---------------------------------------------------------------------------
 
 static CustomSource
@@ -386,7 +377,6 @@ MakeSource(uint64 mtime, const char *path, const char *fname)
 	src.imgOffset = 0;
 	src.imgBytes = 0;
 	src.bpcAddr = 0xFFFFFFFFu;
-	src.zipEntry = -1;
 	src.inImg = false;
 	src.loose[0] = '\0';
 	src.fname[0] = '\0';
@@ -407,28 +397,6 @@ AddIndex(std::map<std::string, CustomSource> &index, const std::string &key,
 {
 	std::map<std::string, CustomSource>::iterator it = index.find(key);
 	if(it == index.end() || it->second.mtime < src.mtime)
-		index[key] = src;
-}
-
-static std::string
-WorldPath(const std::string &name)
-{
-	std::string path = ToLower(name);
-	for(size_t k = 0; k < path.size(); k++)
-		if(path[k] == '\\') path[k] = '/';
-	while(!path.empty() && path[0] == '/') path.erase(0, 1);
-	return path;
-}
-
-static void
-AddWorldFile(std::map<std::string, CustomSource> &index, const std::string &path,
-             const CustomSource &src)
-{
-	std::string key = WorldPath(path);
-	if(key.empty() || key.find("../") != std::string::npos || key.size() > 255)
-		return;
-	std::map<std::string, CustomSource>::iterator it = index.find(key);
-	if(it == index.end() || src.mtime > it->second.mtime)
 		index[key] = src;
 }
 
@@ -458,11 +426,6 @@ IndexColContainer(const std::vector<uint8> &file, const CustomSource &src, int &
 	return true;
 }
 
-struct ScanStats
-{
-	int anim, ide, ipl;
-};
-
 static std::string
 Subfolder(const std::string &root, const char *name)
 {
@@ -472,41 +435,6 @@ Subfolder(const std::string &root, const char *name)
 	for(size_t i = 0; i < dirs.size(); i++)
 		if(ToLower(Stem(dirs[i])) == name) return dirs[i];
 	return std::string();
-}
-
-// Loose sources are restricted to custom/anim/ and custom/data/maps/.
-// All user models, textures and collisions live in validated custom/img/ pairs;
-// this function never scans custom/collision/, ZIPs, game-root img/ or common/.
-static void
-ScanAssetFolder(const std::string &folder, const char *kind, int depth, ScanStats &st)
-{
-	std::vector<std::string> files, dirs;
-	if(!ListDirectory(folder.c_str(), files, dirs)) return;
-	std::sort(files.begin(), files.end());
-	for(size_t i = 0; i < files.size(); i++) {
-		const std::string &path = files[i];
-		if(path.size() >= sizeof(CustomSource::loose)) continue;
-		const std::string ext = Extension(path);
-		const std::string key = ToLower(Stem(path));
-		if(key.empty() || key.size() > 63) continue;
-		std::string relative = path.substr(customFolderPath.size());
-		if(!relative.empty() && (relative[0] == '/' || relative[0] == '\\')) relative.erase(0, 1);
-		CustomSource src = MakeSource(FileTime(path.c_str()), path.c_str(), relative.c_str());
-		if(strcmp(kind, "anim") == 0) {
-			// The archive scans accept both bank extensions; a loose folder
-			// holding the same .ani banks was silently skipped before.
-			if(ext == "ifp" || ext == "ani") { AddIndex(customAnims, key, src); st.anim++; }
-		} else if(strcmp(kind, "data/maps") == 0) {
-			if(ext == "ide" || ext == "ipl") {
-				AddWorldFile(ext == "ide" ? customIdeFiles : customIplFiles, relative, src);
-				if(ext == "ide") st.ide++; else st.ipl++;
-			}
-		}
-	}
-	if(depth >= CUSTOM_MAX_DEPTH) return;
-	std::sort(dirs.begin(), dirs.end());
-	for(size_t i = 0; i < dirs.size(); i++)
-		ScanAssetFolder(dirs[i], kind, depth+1, st);
 }
 
 // The audio tree's sample data stays out of the catalog, but its small
@@ -522,127 +450,6 @@ IsAudioConfigKey(const std::string &key)
 	   name == "vehicleaudiosettings.cfg")
 		return true;
 	return name.size() > 8 && name.compare(name.size() - 8, 8, ".bpcmeta") == 0;
-}
-
-// The one ZIP exception: only custom/common.zip at the custom root. Every
-// entry outside the audio tree goes into the unified catalog; canonical
-// data/maps/ entries and the four named root IDEs are additionally
-// claimed by the specialised indices, and the old maps/ alias is accepted
-// only where no canonical entry exists.
-static void
-ScanCommonZip(void)
-{
-	std::vector<std::string> files, dirs;
-	if(!ListDirectory(customFolderPath.c_str(), files, dirs)) return;
-	std::sort(files.begin(), files.end());
-	for(size_t i = 0; i < files.size(); i++) {
-		const std::string &path = files[i];
-		if(ToLower(Stem(path)) != "common" || Extension(path) != "zip") continue;
-		if(path.size() >= sizeof(CustomSource::loose)) {
-			CUSTOM_LOG("common.zip: path too long: %s\n", path.c_str());
-			continue;
-		}
-		std::unique_ptr<CustomZip> zip(new CustomZip);
-		if(!zip->Open(path.c_str())) {
-			CUSTOM_LOG("common.zip: cannot index %s\n", path.c_str());
-			continue;
-		}
-		customCommonZip.swap(zip);
-		const uint64 mtime = FileTime(path.c_str());
-		for(int pass = 0; pass < 2; pass++) {
-			for(int n = 0; n < customCommonZip->GetNumEntries(); n++) {
-				const CustomZipEntry *ent = customCommonZip->GetEntry(n);
-				if(ent == nil || ent->name[0] == '\0' ||
-				   strlen(ent->name) >= CUSTOMZIP_MAX_NAME-1 ||
-				   ent->uncompressedSize == 0 || ent->uncompressedSize > CUSTOM_MAX_ENTRY ||
-				   ent->compressedSize > CUSTOM_MAX_ENTRY + 1024*1024 ||
-				   (ent->method != 0 && ent->method != 8)) continue;
-				std::string key = commoncatalog::Path(ent->name);
-				if(key.empty()) continue; // absolute paths, traversal and non-ASCII are rejected
-				// Reject oversized SA tables BEFORE inflating them. The formats are
-				// intentionally narrower than the general 64 MiB map/IMG ceiling.
-				if((key == "data/water.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/lods.info" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/carcols.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/carmods.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/weapon.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/ped.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/melee.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/pedstats.dat" && ent->uncompressedSize > 1024*1024) ||
-				   (key == "data/pedgrp.dat" && ent->uncompressedSize > 1024*1024)) {
-					CUSTOM_LOG("common.zip: %s exceeds data table size limit\n", key.c_str());
-					continue;
-				}
-				CustomSource src = MakeSource(mtime, path.c_str(), ent->name);
-				src.zipEntry = n;
-				// Same unified catalog as the .bpc scan fills: every entry
-				// outside the audio tree, by normalised path.
-				if(pass == 0 && key.compare(0, 6, "audio/") != 0)
-					commonFiles.insert(std::make_pair(key, src));
-				if(pass == 0 && IsAudioConfigKey(key))
-					commonZipDataFiles.insert(std::make_pair(key, src));
-				if(pass == 0 && (key == "data/config.dat" || key == "data/timecyc.json" ||
-			                 key == "data/water.dat" || key == "data/carcols.dat" || key == "data/carmods.dat" ||
-			                 key == "data/weapon.dat" || key == "data/ped.dat" || key == "data/melee.dat" ||
-			                 key == "data/pedstats.dat" || key == "data/pedgrp.dat" ||
-			                 key == "data/lods.info" ||
-			                 key == "models/generic/vehicle.txd" || key == "models/vehicle.txd")) {
-					commonZipDataFiles.insert(std::make_pair(key, src));
-					continue;
-				}
-				// These four definitions live outside data/maps/. Allow only
-				// the named IDEs, not misc/feature files or a blanket import of
-				// root data/. Normal type checks and IMG DFF requirements apply.
-				// misc.ide is one of them: config.dat names it first, and its
-				// rows are the wheel models and other generic objects the
-				// vehicles themselves reference.
-				if(pass == 0 && (key == "data/peds.ide" || key == "data/vehicles.ide" ||
-				                 key == "data/weapons.ide" || key == "data/misc.ide")) {
-					commonZipIdeFiles.insert(std::make_pair(key, src));
-					continue;
-				}
-				if(pass == 0 ? key.compare(0, 10, "data/maps/") != 0 :
-				               key.compare(0, 5, "maps/") != 0) continue;
-				if(pass == 1) key = "data/" + key;
-				if(key.size() >= sizeof(CustomSource::fname)) continue;
-				const std::string ext = Extension(key);
-				if(ext == "ide") commonZipIdeFiles.insert(std::make_pair(key, src));
-				else if(ext == "ipl") commonZipIplFiles.insert(std::make_pair(key, src));
-			}
-		}
-		std::map<std::string, CustomSource>::const_iterator config = commonZipDataFiles.find("data/config.dat");
-		if(config != commonZipDataFiles.end()) {
-			std::vector<uint8> bytes;
-			if(ReadSource(config->second, bytes))
-				commonZipConfig = commoncatalog::Parse(bytes.data(), bytes.size());
-			else
-				CUSTOM_LOG("common.zip: cannot read data/config.dat; all IPLs are eligible\n");
-		}
-		unsigned overridden = 0;
-		for(std::map<std::string, CustomSource>::const_iterator it = commonZipIdeFiles.begin();
-		    it != commonZipIdeFiles.end(); ++it) {
-			std::map<std::string, CustomSource>::iterator loose = customIdeFiles.find(it->first);
-			if(loose != customIdeFiles.end()) {
-				looseIdeFallbacks.insert(*loose);
-				overridden++;
-			}
-			customIdeFiles[it->first] = it->second;
-		}
-		for(std::map<std::string, CustomSource>::const_iterator it = commonZipIplFiles.begin();
-		    it != commonZipIplFiles.end(); ++it) {
-			std::map<std::string, CustomSource>::iterator loose = customIplFiles.find(it->first);
-			if(loose != customIplFiles.end()) {
-				looseIplFallbacks.insert(*loose);
-				overridden++;
-			}
-			customIplFiles[it->first] = it->second;
-		}
-		CUSTOM_LOG("common.zip %s: %d entries, %u IDE / %u IPL path(s), ZIP preferred over %u loose file(s); config.dat lists %u IPL (%u invalid directive(s))\n",
-			path.c_str(), customCommonZip->GetNumEntries(),
-			(unsigned)commonZipIdeFiles.size(), (unsigned)commonZipIplFiles.size(), overridden,
-			(unsigned)commonZipConfig.ipl.size(), (unsigned)commonZipConfig.invalid);
-		return; // never scan other ZIPs or folders
-	}
 }
 
 #ifdef CUSTOM_BPC_ARCHIVES
@@ -997,8 +804,6 @@ ScanBpcSystem(void)
 	std::vector<std::string> commonCands;
 	commonCands.push_back(gameRootPath + "/common.bpc");
 	commonCands.push_back(gameRootPath + "/zip/common.bpc");
-	commonCands.push_back(customFolderPath + "/zip/common.bpc");
-	commonCands.push_back(customFolderPath + "/common.bpc");
 	std::string commonPath = ResolveFirstCandidatePath(commonCands);
 
 	uint8 commonArchId = 0xFFu;
@@ -1081,35 +886,15 @@ ScanBpcSystem(void)
 		}
 		IndexBpcArchiveAssets(commonArchId, commonPath, mtime, false, totalCounts);
 
-		unsigned overridden = 0;
-		for(std::map<std::string, CustomSource>::const_iterator it = commonZipIdeFiles.begin();
-		    it != commonZipIdeFiles.end(); ++it){
-			std::map<std::string, CustomSource>::iterator loose = customIdeFiles.find(it->first);
-			if(loose != customIdeFiles.end()){
-				looseIdeFallbacks.insert(*loose);
-				overridden++;
-			}
-			customIdeFiles[it->first] = it->second;
-		}
-		for(std::map<std::string, CustomSource>::const_iterator it = commonZipIplFiles.begin();
-		    it != commonZipIplFiles.end(); ++it){
-			std::map<std::string, CustomSource>::iterator loose = customIplFiles.find(it->first);
-			if(loose != customIplFiles.end()){
-				looseIplFallbacks.insert(*loose);
-				overridden++;
-			}
-			customIplFiles[it->first] = it->second;
-		}
-		CUSTOM_LOG("bpc common: mounted %s (xor=%d, %d entries, %u IDE / %u IPL, %u loose overridden)\n",
+		customIdeFiles.insert(commonZipIdeFiles.begin(), commonZipIdeFiles.end());
+		customIplFiles.insert(commonZipIplFiles.begin(), commonZipIplFiles.end());
+		CUSTOM_LOG("bpc common: mounted %s (xor=%d, %d entries, %u IDE / %u IPL)\n",
 			commonPath.c_str(), commonZip->IsXorEncrypted() ? 1 : 0,
 			commonZip->GetNumEntries(), (unsigned)commonZipIdeFiles.size(),
-			(unsigned)commonZipIplFiles.size(), overridden);
-	}else{
-		// Parse the ZIP config before mounting its referenced mesh archives.
-		ScanCommonZip();
+			(unsigned)commonZipIplFiles.size());
 	}
 
-	// Read data/config.dat (from common.bpc/common.zip or custom/data/config.dat fallback)
+	// Read data/config.dat (from common.bpc, else the game root)
 	std::vector<uint8> configBytes;
 	std::map<std::string, CustomSource>::const_iterator cfgIt = commonZipDataFiles.find("data/config.dat");
 	if(cfgIt != commonZipDataFiles.end())
@@ -1117,8 +902,6 @@ ScanBpcSystem(void)
 	if(configBytes.empty()){
 		std::vector<std::string> cfgCands;
 		cfgCands.push_back(gameRootPath + "/data/config.dat");
-		cfgCands.push_back(customFolderPath + "/zip/data/config.dat");
-		cfgCands.push_back(customFolderPath + "/data/config.dat");
 		std::string cfgPath = ResolveFirstCandidatePath(cfgCands);
 		if(!cfgPath.empty()){
 			CustomSource cfgSrc = MakeSource(FileTime(cfgPath.c_str()), cfgPath.c_str(), "data/config.dat");
@@ -1142,7 +925,6 @@ ScanBpcSystem(void)
 	unsigned mountedMesh = 0, missingMesh = 0;
 	for(size_t i = 0; i < cdImages.size(); i++){
 		std::vector<std::string> cands = bpcpipeline::BuildCdImageCandidates(gameRootPath, cdImages[i]);
-		MergeCandidates(cands, bpcpipeline::BuildCdImageCandidates(customFolderPath, cdImages[i]));
 		std::string bpcPath = ResolveFirstCandidatePath(cands);
 		uint8 archId = 0xFFu;
 		if(bpcPath.empty() || !MountBpcArchive(bpcPath, true, archId)){
@@ -1165,7 +947,7 @@ ScanBpcSystem(void)
 			c.mods, c.clss, c.anims, c.btxs);
 	}
 
-	// Read data/texdb.dat (from common.bpc or custom/data/texdb.dat fallback)
+	// Read data/texdb.dat (from common.bpc, else the game root)
 	std::vector<uint8> texDbBytes;
 	std::map<std::string, CustomSource>::const_iterator texIt = commonZipDataFiles.find("data/texdb.dat");
 	if(texIt != commonZipDataFiles.end())
@@ -1173,8 +955,6 @@ ScanBpcSystem(void)
 	if(texDbBytes.empty()){
 		std::vector<std::string> texCands;
 		texCands.push_back(gameRootPath + "/data/texdb.dat");
-		texCands.push_back(customFolderPath + "/zip/data/texdb.dat");
-		texCands.push_back(customFolderPath + "/data/texdb.dat");
 		std::string texPath = ResolveFirstCandidatePath(texCands);
 		if(!texPath.empty()){
 			CustomSource texSrc = MakeSource(FileTime(texPath.c_str()), texPath.c_str(), "data/texdb.dat");
@@ -1209,10 +989,6 @@ ScanBpcSystem(void)
 	for(size_t i = 0; i < texDbs.size(); i++){
 		std::vector<bpcpipeline::TexDbArchivePair> pairs =
 			bpcpipeline::BuildTexDbArchivePairCandidates(gameRootPath, texDbs[i], texCaps);
-		std::vector<bpcpipeline::TexDbArchivePair> customPairs =
-			bpcpipeline::BuildTexDbArchivePairCandidates(customFolderPath, texDbs[i], texCaps);
-		pairs.insert(pairs.end(), customPairs.begin(), customPairs.end());
-
 		std::string bpcPath, tmbPath;
 		for(size_t p = 0; p < pairs.size(); p++){
 			std::string fp = ResolveExistingCasePath(pairs[p].fullPath);
@@ -1230,11 +1006,9 @@ ScanBpcSystem(void)
 			for(size_t p = 0; p < pairs.size(); p++)
 				bpcpipeline::AppendUniquePath(bpcCands, pairs[p].fullPath);
 			MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(gameRootPath, texDbs[i]));
-			MergeCandidates(bpcCands, bpcpipeline::BuildTexDbBpcCandidates(customFolderPath, texDbs[i]));
 			bpcPath = ResolveFirstCandidatePath(bpcCands);
 
 			std::vector<std::string> tmbCands = bpcpipeline::BuildTexDbTmbCandidates(gameRootPath, texDbs[i]);
-			MergeCandidates(tmbCands, bpcpipeline::BuildTexDbTmbCandidates(customFolderPath, texDbs[i]));
 			tmbPath = ResolveFirstCandidatePath(tmbCands);
 		}
 
@@ -1301,20 +1075,9 @@ EnsureInitialised(void)
 {
 	if(customInitialised) return;
 	customInitialised = true;
-	const char *folder = CUSTOM_MODELS_FOLDER;
-	const char *env = getenv("REVC_CUSTOM_DIR");
-	if(env && env[0]) folder = env;
-	customFolderPath = folder;
-	// The BR packs used to sit under custom/zip; they now ship in the game
-	// root itself. Game-root candidates are always tried first, the custom
-	// folder remains a fallback for older installs.
+	// BR packs ship directly in the game root: common.bpc, zip/mesh/*.bpc and
+	// zip/textures/*.astc.bpc resolved from the working directory (STORAGE_ROOT).
 	gameRootPath = ".";
-	ScanStats st = {};
-	const std::string anim = Subfolder(customFolderPath, "anim");
-	const std::string data = Subfolder(customFolderPath, "data");
-	const std::string maps = data.empty() ? std::string() : Subfolder(data, "maps");
-	if(!anim.empty()) ScanAssetFolder(anim, "anim", 0, st);
-	if(!maps.empty()) ScanAssetFolder(maps, "data/maps", 0, st);
 #ifdef CUSTOM_BPC_ARCHIVES
 	ScanBpcSystem();
 	customActive = !customMods.empty() || !customDff.empty() || !customBtx.empty() ||
@@ -1322,19 +1085,15 @@ EnsureInitialised(void)
 	               !customBpcColEntries.empty() || !customAnims.empty() ||
 	               !customIdeFiles.empty() || !customIplFiles.empty() ||
 	               !commonZipDataFiles.empty() || HasCommonAnimBank();
-	CUSTOM_LOG("==== custom folder (BPC + IMG): %s (game root '%s' searched first) ====\n", customFolderPath.c_str(), gameRootPath.c_str());
+	CUSTOM_LOG("==== BR resources in game root '%s' (common.bpc, mesh/*.bpc, textures/*.astc.bpc) ====\n", gameRootPath.c_str());
 #else
-	ScanCommonZip();
 	customActive = !customAnims.empty() || !customIdeFiles.empty() ||
 	               !customIplFiles.empty() || !commonZipDataFiles.empty() ||
 	               HasCommonAnimBank();
-	CUSTOM_LOG("==== custom folder: %s (IMG/DIR; loose anim/maps; common.zip fully catalogued except audio; other ZIPs, collision/, game-root img/ and common/ disabled)\n", customFolderPath.c_str());
+	CUSTOM_LOG("==== BR archives disabled (CUSTOM_BPC_ARCHIVES off); game root '%s' ====\n", gameRootPath.c_str());
 #endif
-	CUSTOM_LOG("scan: %d loose .ifp (%u names), %d loose IDE / %d loose IPL; %u total IDE / %u total IPL path(s); IMG collisions indexed at mount\n",
-		st.anim, (unsigned)customAnims.size(), st.ide, st.ipl,
-		(unsigned)customIdeFiles.size(), (unsigned)customIplFiles.size());
 	if(!customActive)
-		CUSTOM_LOG("scan: no user animation/map files; checking custom/img/ for models, textures and collisions\n");
+		CUSTOM_LOG("scan: no BR archives or loose data found in the game root\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -1342,7 +1101,7 @@ EnsureInitialised(void)
 // ---------------------------------------------------------------------------
 
 // Read only indexed loose files, bounded slices of validated IMG/DIR pairs,
-// whitelisted entries in custom/common.zip, or mounted .bpc entries.
+// or mounted .bpc entries.
 static bool
 ReadSource(const CustomSource &src, std::vector<uint8> &out)
 {
@@ -1366,18 +1125,6 @@ ReadSource(const CustomSource &src, std::vector<uint8> &out)
 		return true;
 	}
 #endif
-	if(src.zipEntry >= 0) {
-		if(!customCommonZip) return false;
-		const CustomZipEntry *ent = customCommonZip->GetEntry(src.zipEntry);
-		if(ent == nil || ent->uncompressedSize == 0 || ent->uncompressedSize > CUSTOM_MAX_ENTRY)
-			return false;
-		out.resize((size_t)ent->uncompressedSize);
-		if(!customCommonZip->Extract(src.zipEntry, out.data(), (uint32)out.size())) {
-			out.clear();
-			return false;
-		}
-		return true;
-	}
 	if(src.loose[0] == '\0') return false;
 	FILE *f = fcaseopen(src.loose, "rb");
 	if(f == nil) return false;
@@ -1420,58 +1167,8 @@ ReadSource(const CustomSource &src, std::vector<uint8> &out)
 	return ok;
 }
 
-// The IMG streamer uses a one-byte image index and expects an external VC
-// .dir. Discover pairs before Streaming::Init, after DAT CDIMAGE directives;
-// this also lets names from the custom IDEs be registered before indexing.
-struct ImagePair { std::string img, dir; };
-
-static void
-ScanImagePairs(const std::string &folder, int depth, std::vector<ImagePair> &pairs)
-{
-	std::vector<std::string> files, dirs;
-	if(!ListDirectory(folder.c_str(), files, dirs)) return;
-	std::map<std::string, std::string> byName;
-	for(size_t i = 0; i < files.size(); i++)
-		byName[ToLower(files[i])] = files[i];
-	for(size_t i = 0; i < files.size(); i++) {
-		if(Extension(files[i]) != "img") continue;
-		std::string sibling = ToLower(files[i].substr(0, files[i].find_last_of('.')) + ".dir");
-		std::map<std::string, std::string>::const_iterator found = byName.find(sibling);
-		ImagePair pair = { files[i], found == byName.end() ? std::string() : found->second };
-		pairs.push_back(pair);
-	}
-	if(depth >= CUSTOM_MAX_DEPTH) return;
-	std::sort(dirs.begin(), dirs.end());
-	for(size_t i = 0; i < dirs.size(); i++)
-		ScanImagePairs(dirs[i], depth+1, pairs);
-}
-
-static uint64
-ImageBytes(const char *path)
-{
-#ifdef _WIN32
-	WIN32_FILE_ATTRIBUTE_DATA fa;
-	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &fa) ||
-	   (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
-	return ((uint64)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
-#else
-	struct stat st;
-	return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (uint64)st.st_size : 0;
-#endif
-}
-
-static std::string
-ImagePathKey(std::string path)
-{
-	path = ToLower(path);
-	for(size_t i = 0; i < path.size(); i++)
-		if(path[i] == '\\') path[i] = '/';
-	while(path.compare(0, 2, "./") == 0) path.erase(0, 2);
-	return path;
-}
-
-// Native IDEs have been read, but their DIRs are indexed AFTER custom/img/.
-// Reserve native TXD names; the streamer's reverse IMG order prefers custom/img/.
+// Native IDEs have been read; their DIRs are indexed before streaming starts.
+// Reserve native TXD names up front so registration order stays stable.
 static void
 IndexNativeImageDirectories(void)
 {
@@ -1508,7 +1205,7 @@ IndexNativeImageDirectories(void)
 				});
 	}
 	if(reserveTxds)
-		CUSTOM_LOG("custom/img: reserved %u native TXD slots before custom images (%u without space)\n",
+		CUSTOM_LOG("native IMG: reserved %u TXD slots before archive images (%u without space)\n",
 			reserved, full);
 }
 
@@ -1596,108 +1293,14 @@ CCustomModels::FindModelDffInImage(const char *modelName, uint32 &position, uint
 	return imageModelTextures.FindDffRecord(modelName, position, sectors);
 }
 
-struct ImageCollisionStats {
-	unsigned blocks, unreadable;
-	ImageCollisionStats() : blocks(0), unreadable(0) {}
-};
-
-// COL/CLS entries in a validated user DIR are bounded sector slices. Index
-// internal model names while the IMG is mounted, then reread only selected
-// records when world or streamed COLFILE collisions are actually installed.
-static ImageCollisionStats
-IndexImageCollisions(const ImagePair &pair, int slot, uint64 imageBytes,
-                     const std::vector<uint8> &directory)
-{
-	ImageCollisionStats stats;
-	customimg::ForEachCollisionEntry(directory.data(), directory.size(), imageBytes,
-		[&](const std::string &name, bool cls, uint32 sector, uint32 sectors) {
-			CustomSource src = MakeSource((uint64)slot+1, pair.img.c_str(), name.c_str());
-			src.inImg = true;
-			src.imgOffset = (uint64)sector*2048u;
-			src.imgBytes = sectors*2048u;
-			snprintf(src.fname, sizeof(src.fname), "%s:%s", pair.img.c_str(), name.c_str());
-			std::string key = ToLower(Stem(name));
-			if(cls) {
-				AddIndex(customCls, key, src);
-				customClsSources.push_back(src);
-				customClsHasBrBlocks.push_back(false);
-			} else {
-				std::vector<uint8> file;
-				int indexed = 0;
-				if(!ReadSource(src, file) || !IndexColContainer(file, src, indexed)) {
-					CUSTOM_LOG("collision IMG entry %s: cannot index .col\n", src.fname);
-					stats.unreadable++;
-					return;
-				}
-				AddIndex(customColFiles, key, src);
-				stats.blocks += indexed;
-			}
-		});
-	return stats;
-}
-
 void
 CCustomModels::MountImages(void)
 {
 	if(customImagesScanned) return;
 	customImagesScanned = true;
 	EnsureInitialised();
-	std::vector<ImagePair> pairs;
-	const std::string images = Subfolder(customFolderPath, "img");
-	if(!images.empty()) ScanImagePairs(images, 0, pairs);
-	std::sort(pairs.begin(), pairs.end(), [](const ImagePair &a, const ImagePair &b) {
-		return ImagePathKey(a.img) < ImagePathKey(b.img);
-	});
-	unsigned mounted = 0, rejected = 0;
-	for(size_t i = 0; i < pairs.size(); i++) {
-		const ImagePair &pair = pairs[i];
-		if(pair.dir.empty() || pair.img.size() >= 64) {
-			CUSTOM_LOG("custom/img %s: missing sibling .dir or path exceeds 63 characters\n", pair.img.c_str());
-			rejected++; continue;
-		}
-		uint64 imageBytes = ImageBytes(pair.img.c_str());
-		std::vector<uint8> directory;
-		CustomSource dirFile = MakeSource(0, pair.dir.c_str(), pair.dir.c_str());
-		customimg::Stats stats;
-		std::string why;
-		FILE *img = fopen(pair.img.c_str(), "rb");
-		char magic[4] = {};
-		bool v2 = img && fread(magic, 1, 4, img) == 4 && !memcmp(magic, "VER2", 4);
-		if(img) fclose(img);
-		if(v2 || !ReadSource(dirFile, directory) ||
-		   !customimg::Validate(directory.empty() ? nil : directory.data(),
-		                       directory.size(), imageBytes, stats, why)) {
-			CUSTOM_LOG("custom/img %s: skipped (%s)\n", pair.img.c_str(),
-				v2 ? "SA IMG v2; VC IMG v1 + external .dir required" :
-				why.empty() ? "cannot read .dir" : why.c_str());
-			rejected++; continue;
-		}
-		int slot = -1;
-		for(int n = 0; n < CdStreamGetNumImages(); n++)
-			if(ImagePathKey(CdStreamGetImageName(n)) == ImagePathKey(pair.img)) {
-				slot = n; break; // already mounted through CDIMAGE
-			}
-		if(slot < 0) {
-			if(CdStreamGetNumImages() >= MAX_CDIMAGES || !CdStreamAddImage(pair.img.c_str())) {
-				CUSTOM_LOG("custom/img %s: could not mount (IMG slot limit or I/O error)\n", pair.img.c_str());
-				rejected++; continue;
-			}
-			slot = CdStreamGetNumImages()-1;
-		}
-		customImageSlots.insert(slot);
-		imageModelTextures.AddDirectory(slot, directory.data(), directory.size());
-		ImageCollisionStats collision = IndexImageCollisions(pair, slot, imageBytes, directory);
-		mounted++;
-		customActive = true;
-		CUSTOM_LOG("custom/img %s: IMG %d, %u DFF, %u TXD, %u COL, %u CLS, %u other DIR entries ignored; %u invalid collision record(s), %u collision model(s) indexed, %u unreadable COL\n",
-			pair.img.c_str(), slot, (unsigned)stats.dff, (unsigned)stats.txd,
-			(unsigned)stats.col, (unsigned)stats.cls, (unsigned)stats.ignored,
-			(unsigned)stats.badCollision, collision.blocks, collision.unreadable);
-	}
-	CUSTOM_LOG("custom/img/: %u IMG(s) found, %u mounted, %u skipped\n",
-		(unsigned)pairs.size(), mounted, rejected);
 #ifdef CUSTOM_BPC_ARCHIVES
-	// Register .cls and .col entries from mounted .bpc archives alongside any IMG collisions.
+	// Register .cls and .col entries from mounted .bpc archives.
 	for(size_t i = 0; i < customBpcClsEntries.size(); i++){
 		const CustomSource &src = customBpcClsEntries[i];
 		const char *colon = strrchr(src.fname, ':');
@@ -1719,7 +1322,7 @@ CCustomModels::MountImages(void)
 		}
 	}
 #endif
-	IndexBrCollisionBlocks(); // CED2/legacy CLS now have their IMG/.bpc sources
+	IndexBrCollisionBlocks(); // CED2/legacy CLS have their .bpc sources
 	IndexNativeImageDirectories(); // before CCustomWorld::LoadIde and CStreaming::Init
 }
 
@@ -2004,7 +1607,7 @@ CanUseModel(const std::string &key)
 	return plan.usable;
 }
 
-// A model references its textures by name; whether the custom folder can serve
+// A model references its textures by name; whether the archive can serve
 // the model's texture dictionary depends on those names, and finding them means
 // converting the model. The answer is remembered, so the check that the game
 // makes before every single read stays cheap.
@@ -4339,17 +3942,13 @@ CCustomModels::Shutdown(void)
 	customLegacyClsBlocks.clear();
 	customIdeFiles.clear();
 	customIplFiles.clear();
-	looseIdeFallbacks.clear();
-	looseIplFallbacks.clear();
 	commonZipIdeFiles.clear();
 	commonZipIplFiles.clear();
 	commonZipDataFiles.clear();
 	commonFiles.clear();
 	commonZipConfig = commoncatalog::Catalog();
-	customCommonZip.reset();
 	customImages.clear();
 	customSkinNames.clear();
-	customFolderPath.clear();
 	customModPlans.clear();
 	rejectedArchiveModels.clear();
 	customTxdPlans.clear();
@@ -4388,76 +3987,25 @@ CCustomModels::HasModelFile(const char *name)
 	return name && imageModelTextures.FindDffImage(name) >= 0;
 }
 
-// Map packs contain alternative scenes. An explicit loose manifest selects
-// IPLs first; otherwise common.zip's config.dat selects IPL paths from BOTH
-// loose maps and the archive. IDE definitions remain available for models
-// shared between scenes. With neither selection, retain load-all behaviour.
+// Map packs contain alternative scenes: common.bpc's config.dat selects the
+// active IPL paths from the archive. IDE definitions remain available for
+// models shared between scenes. With no selection, retain load-all behaviour.
 static bool
 ReadActiveIpls(std::set<std::string> &active)
 {
-	const std::string data = Subfolder(customFolderPath, "data");
-	const std::string maps = data.empty() ? std::string() : Subfolder(data, "maps");
-	const std::string filename = maps.empty() ? std::string() : maps + "/active_ipl.txt";
-	FILE *f = filename.empty() ? nil : fcaseopen(filename.c_str(), "rb");
-	if(f == nil) {
-		if(commonZipConfig.ipl.empty()) return false;
-		unsigned missing = 0;
-		for(size_t i = 0; i < commonZipConfig.ipl.size(); i++) {
-			const std::string &key = commonZipConfig.ipl[i];
-			if(customIplFiles.find(key) != customIplFiles.end()) active.insert(key);
-			else missing++;
-		}
-		if(active.empty()) {
-			CUSTOM_LOG("common.zip config.dat: no IPL paths match; loading all custom IPLs\n");
-			return false;
-		}
-		CUSTOM_LOG("common.zip config.dat: selected %u IPL path(s), %u missing; override with custom/data/maps/active_ipl.txt\n",
-			(unsigned)active.size(), missing);
-		return true;
+	if(commonZipConfig.ipl.empty()) return false;
+	unsigned missing = 0;
+	for(size_t i = 0; i < commonZipConfig.ipl.size(); i++) {
+		const std::string &key = commonZipConfig.ipl[i];
+		if(customIplFiles.find(key) != customIplFiles.end()) active.insert(key);
+		else missing++;
 	}
-	char line[512];
-	unsigned invalid = 0, missing = 0, lineNo = 0;
-	while(fgets(line, sizeof(line), f)){
-		lineNo++;
-		size_t n = strlen(line);
-		if(n && line[n-1] != '\n' && !feof(f)){
-			int c;
-			while((c = fgetc(f)) != '\n' && c != EOF) {}
-			invalid++;
-			CUSTOM_LOG("active_ipl.txt:%u: line too long\n", lineNo);
-			continue;
-		}
-		std::string text(line, n);
-		size_t comment = text.find('#');
-		size_t slash = text.find("//");
-		if(slash < comment) comment = slash;
-		if(comment != std::string::npos) text.resize(comment);
-		size_t begin = text.find_first_not_of(" \t\r\n");
-		if(begin == std::string::npos) continue;
-		text = text.substr(begin, text.find_last_not_of(" \t\r\n")-begin+1);
-		std::string key = WorldPath(text);
-		if(text[0] == '/' || key.compare(0, 10, "data/maps/") != 0 ||
-		   key.size() > 255 || key.find("../") != std::string::npos ||
-		   Extension(key) != "ipl"){
-			invalid++;
-			CUSTOM_LOG("active_ipl.txt:%u: invalid IPL path: %.120s\n", lineNo, text.c_str());
-			continue;
-		}
-		active.insert(key);
-		if(customIplFiles.find(key) == customIplFiles.end()) {
-			missing++;
-			CUSTOM_LOG("active_ipl.txt: IPL path not found: %s\n", key.c_str());
-		}
-	}
-	bool ok = !ferror(f);
-	fclose(f);
-	if(!ok){
-		CUSTOM_LOG("active_ipl.txt: read failed; loading all IPLs instead\n");
-		active.clear();
+	if(active.empty()) {
+		CUSTOM_LOG("common.bpc config.dat: no IPL paths match; loading all archive IPLs\n");
 		return false;
 	}
-	CUSTOM_LOG("custom/data/maps/active_ipl.txt: %u path(s) selected from %u IPLs, %u missing, %u invalid line(s)\n",
-		(unsigned)active.size(), (unsigned)customIplFiles.size(), missing, invalid);
+	CUSTOM_LOG("common.bpc config.dat: selected %u IPL path(s), %u missing\n",
+		(unsigned)active.size(), missing);
 	return true;
 }
 
@@ -4477,24 +4025,17 @@ CCustomModels::ForEachWorldFile(bool ide, WorldFileCallback callback, void *cont
 	EnsureInitialised();
 	if(callback == nil) return;
 	const std::map<std::string, CustomSource> &world = ide ? customIdeFiles : customIplFiles;
-	const std::map<std::string, CustomSource> &loose = ide ? looseIdeFallbacks : looseIplFallbacks;
 	auto emitEntry = [&](const std::string &pathKey, const CustomSource &src) {
 		std::vector<uint8> bytes;
 		if(!ReadSource(src, bytes)) {
-			std::map<std::string, CustomSource>::const_iterator backup = loose.find(pathKey);
-			if(src.zipEntry < 0 || backup == loose.end() ||
-			   !ReadSource(backup->second, bytes)) {
-				CUSTOM_LOG("world %s: cannot read %s\n", ide ? "IDE" : "IPL", pathKey.c_str());
-				return;
-			}
-			CUSTOM_LOG("world %s: common.zip %s unreadable; falling back to loose file\n",
-				ide ? "IDE" : "IPL", pathKey.c_str());
+			CUSTOM_LOG("world %s: cannot read %s\n", ide ? "IDE" : "IPL", pathKey.c_str());
+			return;
 		}
 		if(ide && (pathKey == "data/peds.ide" || pathKey == "data/vehicles.ide"))
-			CUSTOM_LOG("common.zip actor IDE %s: read %u bytes\n",
+			CUSTOM_LOG("archive actor IDE %s: read %u bytes\n",
 				pathKey.c_str(), (unsigned)bytes.size());
 		else if(ide && pathKey == "data/weapons.ide")
-			CUSTOM_LOG("common.zip weapon IDE %s: read %u bytes\n",
+			CUSTOM_LOG("archive weapon IDE %s: read %u bytes\n",
 				pathKey.c_str(), (unsigned)bytes.size());
 		callback(pathKey.c_str(), bytes.data(), bytes.size(), context);
 	};
@@ -4697,7 +4238,7 @@ CheckStreamPreparation(int32 streamId, bool priority)
 {
 	if(streamId == nativeModelOverride || !customActive || streamId < 0 || streamId >= NUMSTREAMINFO)
 		return true;
-	// Native custom/img/ DFFs and TXDs always go through the stock streamer.
+	// Auto-mounted IMG DFFs and TXDs always go through the stock streamer.
 	// The legacy converter cannot override their scheduled IMG reads.
 	if(streamId < STREAM_OFFSET_COL && CStreaming::ms_aInfoForModel[streamId].m_size &&
 	   CCustomModels::IsAutoMountedImage(_GET_INDEX(CStreaming::ms_aInfoForModel[streamId].m_position)))
@@ -4938,7 +4479,7 @@ CCustomModels::PrefetchStream(int32 streamId, bool priority)
 	(void)streamId;
 	(void)priority;
 #else
-	// RequestModel can run before the custom folder is indexed during startup.
+	// RequestModel can run before the archives are indexed during startup.
 	if(!customInitialised || !customActive)
 		return;
 	PumpBackgroundResults();
@@ -5430,7 +4971,7 @@ BuildDictionaryFor(const std::string &key)
 	}
 	if(customTxdFiles.find(key) != customTxdFiles.end() && MergeTxdFile(key, dict))
 		made = ((rw::TexDictionary*)dict)->count();
-	CUSTOM_LOG("textures %s: dictionary built from the custom folder, %d textures, %d missing\n",
+	CUSTOM_LOG("textures %s: dictionary built from the archives, %d textures, %d missing\n",
 		key.c_str(), made, missing);
 	(void)missing;
 	return dict;
@@ -5499,9 +5040,9 @@ CCustomModels::GetCollisionBlock(const char *modelname, std::vector<uint8> &out)
 	return false;
 }
 
-// Animation dictionaries are requested by path ("ANIM\\PED.IFP"). Only
-// loose <name>.ifp files inside custom/anim/ are indexed; the animation
-// manager validates the format and reserves native ANPK for VC skeletons.
+// Animation dictionaries are requested by path ("ANIM\\PED.IFP"). Banks are
+// indexed from the mounted .bpc archives; the animation manager validates
+// the format and reserves native ANPK for VC skeletons.
 bool
 CCustomModels::LoadAnimFileFromCustom(const char *filename, std::vector<uint8> &out)
 {
@@ -5573,12 +5114,9 @@ CCustomModels::ReadCommonDataFile(const char *path, std::vector<uint8> &out)
 		return true;
 	}
 
-	// The loose custom/ tree is a development convenience, not a second data
-	// set: it only stands in when the archive does not carry the file.
+	// Loose game-root files stand in when the archive does not carry the file.
 	std::vector<std::string> cands;
 	cands.push_back(gameRootPath + "/" + key);
-	cands.push_back(customFolderPath + "/zip/" + key);
-	cands.push_back(customFolderPath + "/" + key);
 	const std::string loosePath = ResolveFirstCandidatePath(cands);
 	if(loosePath.empty())
 		return false;
@@ -6110,25 +5648,9 @@ CCustomModels::EnsureVehicleTxdLoaded(void)
 					loadedFromSource = CTxdStore::LoadTxd(slot, stream);
 					RwStreamClose(stream, &mem);
 					if(loadedFromSource)
-						CUSTOM_LOG("vehicle.txd: loaded from common.zip (%s, %u bytes)\n",
+						CUSTOM_LOG("vehicle.txd: loaded from common archive (%s, %u bytes)\n",
 							zipKeys[i], (unsigned)bytes.size());
 				}
-			}
-		}
-	}
-	if(!loadedFromSource && !customFolderPath.empty()){
-		const std::string candidates[3] = {
-			customFolderPath + "/models/generic/vehicle.txd",
-			customFolderPath + "/models/vehicle.txd",
-			customFolderPath + "/vehicle.txd"
-		};
-		for(int i = 0; i < 3 && !loadedFromSource; i++){
-			RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, candidates[i].c_str());
-			if(stream){
-				loadedFromSource = CTxdStore::LoadTxd(slot, stream);
-				RwStreamClose(stream, nil);
-				if(loadedFromSource)
-					CUSTOM_LOG("vehicle.txd: loaded from %s\n", candidates[i].c_str());
 			}
 		}
 	}
@@ -6284,7 +5806,7 @@ CCustomModels::PrintStats(void)
 {
 	EnsureInitialised();
 	CUSTOM_LOG("--- stats ---\n");
-	CUSTOM_LOG("custom/img: %zu mounted; IMG collisions: %zu .cls (%zu CED2 blocks), %zu .col (%zu model blocks); user files: %zu loose .ifp, %zu IDE, %zu IPL (loose + common.zip)\n",
+	CUSTOM_LOG("BR: %zu IMG mounts; collisions: %zu .cls (%zu CED2 blocks), %zu .col (%zu model blocks); files: %zu anim, %zu IDE, %zu IPL\n",
 		customImageSlots.size(), customClsSources.size(), customBrColBlocks.size(),
 		customColSources.size(), customColBlocks.size(), customAnims.size(),
 		customIdeFiles.size(), customIplFiles.size());
@@ -6354,17 +5876,17 @@ CCustomModels::ReadDataFile(const char *relpath, std::vector<uint8> &out,
 		zip = FindSource(commonFiles, key);
 	if(zip != nil && ReadSource(*zip, out)) {
 		if(fromCommon) *fromCommon = true;
-		CUSTOM_LOG("data file %s: read from common.zip (%u bytes)\n", relpath, (unsigned)out.size());
+		CUSTOM_LOG("data file %s: read from common archive (%u bytes)\n", relpath, (unsigned)out.size());
 		return true;
 	}
 	out.clear();
-	// Loose fallback in custom/data/ is permitted only for timecyc.json and lods.info.
+	// Loose game-root fallback is permitted only for timecyc.json and lods.info.
 	if(key != "data/timecyc.json" && key != "data/lods.info") {
 		if(zip != nil)
-			CUSTOM_LOG("data file %s: common.zip entry unreadable; no loose fallback\n", relpath);
+			CUSTOM_LOG("data file %s: archive entry unreadable; no loose fallback\n", relpath);
 		return false;
 	}
-	const std::string data = Subfolder(customFolderPath, "data");
+	const std::string data = Subfolder(gameRootPath, "data");
 	if(!data.empty()) {
 		const char *leaf = key == "data/lods.info" ? "/lods.info" : "/timecyc.json";
 		const std::string path = data + leaf;
@@ -6372,7 +5894,7 @@ CCustomModels::ReadDataFile(const char *relpath, std::vector<uint8> &out,
 			CustomSource src = MakeSource(FileTime(path.c_str()), path.c_str(), relpath);
 			if(ReadSource(src, out)) {
 				if(zip != nil)
-					CUSTOM_LOG("data file %s: common.zip unreadable; falling back to loose file\n", relpath);
+					CUSTOM_LOG("data file %s: archive unreadable; falling back to loose file\n", relpath);
 				CUSTOM_LOG("data file %s: read from %s (%u bytes)\n",
 					relpath, path.c_str(), (unsigned)out.size());
 				return true;
@@ -6391,7 +5913,7 @@ CCustomModels::HasSkin(const char *skinname)
 	return customImages.find(ToLower(Stem(skinname))) != customImages.end();
 }
 
-// The bytes of one player skin image from the separate custom/skins/ folder.
+// The bytes of one player skin image from the legacy customImages index.
 bool
 CCustomModels::GetSkinImage(const char *skinname, std::vector<uint8> &out, char *ext, int extCap)
 {
@@ -6449,7 +5971,7 @@ CCustomModels::SkinTextureFromBtx(const char *skinname)
 		return nil;
 	RwTexture *texture = BuildTextureGuarded(*tex, key.c_str());
 	if(texture)
-		CUSTOM_LOG("skin %s: built from the .btx in the custom folder\n", skinname);
+		CUSTOM_LOG("skin %s: built from the .btx in the archives\n", skinname);
 	return texture;
 }
 

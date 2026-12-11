@@ -128,22 +128,21 @@ vendor/librw ── ничего не знает об игре; только р�
 ## 3. Пользовательские ресурсы и BR (`src/extras/custom`)
 
 ### CustomModels — центр всей системы кастомов
-Единый вход для: `custom/img/*.img`, `custom/anim/*.ifp`,
-`custom/data/maps/**/*.{ide,ipl}`, `custom/common.zip`, `.bpc`-архивы
-(пакеты BR), файлы из корня игры (`common.bpc`, `data/texdb.dat`).
+Единый вход для `.bpc`-архивов в корне игры (`common.bpc`,
+`zip/mesh/*.bpc`, `zip/textures/*.astc.bpc`), их data-файлов
+(`data/config.dat`, `data/texdb.dat`) и loose-файлов корня.
 
 Ключевые статические методы:
 
 - `Initialise()` — однократное сканирование всех источников; строит
   каталоги: `customMods` (.mod), `customDff`, `customBtx`, `customTxdFiles`,
   `customAnims`, `customIdeFiles`, `customIplFiles`, `commonZipDataFiles`.
-- `MountImages()` — валидация и монтирование IMG-пар из `custom/img`
-  (только IMG v1 + внешний `.dir`; IMG v2 отклоняется с записью в
-  `debug.log`).
+- `MountImages()` — регистрация `.cls`/`.col`-записей смонтированных
+  `.bpc`-архивов и индексация нативных IMG-директорий.
 - `CanServe(id)` / путь выдачи модели через `BackgroundAssetQueue` —
   конвертация `.mod→DFF` и `.btx→TXD` в фоновом потоке.
-- `ReadCommonDataFile(path)` — доступ к whitelist-файлам из
-  `common.zip` (`data/water.dat`, `data/carcols.dat`, `data/pedstats.dat`…).
+- `ReadCommonDataFile(path)` — доступ к файлам общего каталога архива
+  (`data/water.dat`, `data/carcols.dat`, `data/pedstats.dat`…).
 
 Зависимости: `CustomZip` (чтение ZIP), `br/brformats` (дешифровка),
 `BpcPipeline` (текстурные пакеты), `CStreaming`/`CModelInfo` (установка).
@@ -280,7 +279,7 @@ vendor/librw ── ничего не знает об игре; только р�
 
 | Группа тестов | Примеры |
 |---|---|
-| Кастомные архивы | `custom_archive_integration_tests`, `custom_img_collision_tests`, `custom_ifp_tests`, `common_zip_ped_anim_tests` |
+| Кастомные архивы | `common_bpc_ped_anim_tests`, `custom_img_collision_tests`, `custom_ifp_tests` |
 | BR-контейнеры | `bpc_pipeline_tests`, `desktop_bpc_textures_tests`, `android_bpc_archive_integration_tests`, `graphics_btx_tests` |
 | Мир/карта | `custom_world_format_tests`, `custom_world_ipl_placement_tests`, `custom_world_rotation_tests`, `world_sector_math_tests`, `world_recovery_tests` |
 | Транспорт SA | `sa_static_dff_tests`, `sa_vehicle_collision_load_tests`, `vehicle_normal_smooth_tests`, `vehicle_node_atomic_tests`, `br_vehicle_resources_tests` |

@@ -75,9 +75,9 @@ void
 CFileLoader::InitialiseWorld(void)
 {
 #ifdef CUSTOM_MODELS
-	// Model types/CDIMAGE records are read. Mount the user's custom/img/*.img
-	// now (including collision-only IMGs), before directory indexing; loose
-	// and archive IDEs follow.
+	// Model types/CDIMAGE records are read. Register archive collisions and
+	// native image directories now, before directory indexing; archive
+	// IDEs follow.
 	CCustomModels::MountImages();
 	CCustomWorld::LoadIde();
 #endif
@@ -1119,9 +1119,9 @@ CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id)
 	RpClump *clump;
 
 #if defined(CUSTOM_MODELS) && defined(LIBRW)
-	// Only custom IDE statics and simple objects replaced by custom/img/*.img need
-	// the SA clump path. Native VC simple models still use their named _lN
-	// atomics and draw-distance slots unchanged.
+	// Only custom IDE statics and simple objects need the SA clump path.
+	// Native VC simple models still use their named _lN atomics and
+	// draw-distance slots unchanged.
 	bool saStatic = CCustomWorld::OwnsModelSlot(id);
 	SAStaticTxdScope txdScope;
 	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
