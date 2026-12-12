@@ -621,6 +621,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(upgrade_frame_hierarchy_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME upgrade_frame_hierarchy_tests COMMAND upgrade_frame_hierarchy_tests)
 
+    add_executable(vehicle_light_dummy_tests
+        VehicleLightDummyTests.cpp
+        ../src/modelinfo/VehicleModelInfo.cpp
+        ../src/modelinfo/ClumpModelInfo.cpp
+        ../src/modelinfo/BaseModelInfo.cpp
+        ../src/vehicles/cHandlingDataMgr.cpp
+        ../src/vehicles/cTransmission.cpp
+        ../src/vehicles/VehicleAnimGroupData.cpp
+        ../src/collision/ColModel.cpp
+        ../src/collision/ColSphere.cpp
+        ../src/collision/ColBox.cpp
+        ../src/fakerw/fake.cpp)
+    target_include_directories(vehicle_light_dummy_tests PRIVATE
+        ${REVC_TEST_INCLUDE_DIRS})
+    target_compile_definitions(vehicle_light_dummy_tests PRIVATE
+        LIBRW RW_GL3 LIBRW_SDL2 CMAKE_BUILD USE_OUR_VERSIONING AUDIO_OAL)
+    target_compile_options(vehicle_light_dummy_tests PRIVATE
+        -ffunction-sections -fdata-sections -Wno-write-strings -Wno-multichar)
+    target_link_options(vehicle_light_dummy_tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(vehicle_light_dummy_tests PRIVATE librw::librw)
+    set_target_properties(vehicle_light_dummy_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME vehicle_light_dummy_tests COMMAND vehicle_light_dummy_tests)
+
     add_executable(weapon_atomic_and_upgrade_tag_tests
         WeaponAtomicAndUpgradeTagTests.cpp
         ../src/rw/VisibilityPlugins.cpp

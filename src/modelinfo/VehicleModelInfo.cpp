@@ -1421,7 +1421,12 @@ CVehicleModelInfo::PreprocessSACarHierarchy(void)
 	m_bSAWheelMesh = false;
 	RpAtomic *mainWheel = nil;
 	for(int i = 0; desc[i].name; i++){
-		if((desc[i].flags & (VEHICLE_FLAG_POS|VEHICLE_FLAG_COMP)) == 0) continue;
+		// SA's loop (0x4C8E60) reads every dummy node by name, not only the
+		// position and component entries: a DUMMY-only entry such as
+		// "headlights2"/"taillights2" carries neither POS nor COMP, and
+		// skipping it here left m_avDummyPos[*_SECONDARY] at zero forever, so
+		// the second lamp quad of an SA model never lit.
+		if((desc[i].flags & (VEHICLE_FLAG_POS|VEHICLE_FLAG_COMP|VEHICLE_FLAG_DUMMY)) == 0) continue;
 		RwObjectNameAssociation assoc;
 		assoc.frame = nil; assoc.name = desc[i].name;
 		RwFrameForAllChildren(RpClumpGetFrame(m_clump), FindFrameFromNameWithoutIdCB, &assoc);
@@ -1485,7 +1490,10 @@ CVehicleModelInfo::PreprocessSACarHierarchy(void)
 		m_bSAWheelMesh = mainWheel != nil;
 	}
 	for(int i = 0; desc[i].name; i++){
-		if(desc[i].flags & (VEHICLE_FLAG_POS|VEHICLE_FLAG_COMP)) continue;
+		// The first loop has already read the dummy-only entries (SA's second
+		// loop skips bIsDummy as well); processing them here by hierarchy id
+		// would only stamp render flags on whichever id-0 frame comes first.
+		if(desc[i].flags & (VEHICLE_FLAG_POS|VEHICLE_FLAG_COMP|VEHICLE_FLAG_DUMMY)) continue;
 		RwObjectIdAssociation assoc;
 		assoc.frame = nil; assoc.id = desc[i].hierId;
 		RwFrameForAllChildren(RpClumpGetFrame(m_clump), FindFrameFromIdCB, &assoc);

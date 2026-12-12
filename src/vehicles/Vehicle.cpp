@@ -2478,8 +2478,16 @@ CVehicle::DoLightEffect(eVehicleLightId lightId, bool isFront, CMatrix &vehicleM
 
 	CVector dummyPosObjSpace = GetDummyPositionObjSpace(GetDummyFromLightId(lightId, isFront));
 
-	// The second lamp of a pair exists only on models that model it.
-	if(lightId == VEHICLE_LIGHT_SECONDARY && dummyPosObjSpace.IsZero())
+	// A lamp whose dummy is missing has no position to draw. Without this the
+	// corona would register at the model's origin - the middle of the car body -
+	// and the left-hand mirror below (x -= 2*dummy.x) would collapse onto the
+	// same point, so one absent dummy reads as a third light source between the
+	// two real ones. The beam (DoHeadLightBeam) and the light pool
+	// (DoHeadLightReflection) already bail out on a zero dummy; the corona must
+	// do the same. SA never needs the check because its models always carry the
+	// frames, but a converted model may not, and the SECONDARY dummy of a model
+	// without a second lamp quad is zero by design.
+	if(dummyPosObjSpace.IsZero())
 		return false;
 
 	// Front lamps sit five centimetres ahead of their dummy: a lamp is a
