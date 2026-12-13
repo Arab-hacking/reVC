@@ -50,6 +50,7 @@ static bool s_glTried = false;		// one-shot composite chain creation
 static bool s_glInfoLogged = false;
 static bool s_activeLogged = false;
 static bool s_problemLogged = false;
+static bool s_probeDone = false;	// one-time pixel content probe
 static int32 s_glW = 0;			// size of the resolve/bloom textures
 static int32 s_glH = 0;
 
@@ -204,9 +205,11 @@ static const char *s_fsBlur =
 static bool
 CheckFbo(GLuint fbo, const char *name)
 {
-	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	// Cached binds: raw glBindFramebuffer would desync librw's
+	// currentFramebuffer cache and later cached binds could be skipped.
+	rw::gl3::bindExternalFramebuffer(fbo);
 	GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	rw::gl3::bindExternalFramebuffer(0);
 	if(st != GL_FRAMEBUFFER_COMPLETE){
 		REVC_LOG_ERROR("HdrPipeline: %s FBO incomplete (status 0x%x)", name, (unsigned)st);
 		return false;
@@ -228,9 +231,9 @@ CreateGLObjects(int32 w, int32 h)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glBindFramebuffer(GL_FRAMEBUFFER, s_resolveFbo);
+	rw::gl3::bindExternalFramebuffer(s_resolveFbo);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_resolveTex, 0);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	rw::gl3::bindExternalFramebuffer(0);
 
 	int32 bw = w / BLOOM_DIV, bh = h / BLOOM_DIV;
 	glGenFramebuffers(2, s_brightFbo);
@@ -242,9 +245,9 @@ CreateGLObjects(int32 w, int32 h)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glBindFramebuffer(GL_FRAMEBUFFER, s_brightFbo[i]);
+		rw::gl3::bindExternalFramebuffer(s_brightFbo[i]);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_brightTex[i], 0);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		rw::gl3::bindExternalFramebuffer(0);
 	}
 
 	glGenVertexArrays(1, &s_vao);
@@ -398,6 +401,14 @@ Composite(void)
 		return;
 	s_active = false;
 
+	// One-time content probe: the resolved scene pixels and the final
+	// backbuffer pixel, so a black screen pinpoints its stage in the log
+	// (-1 = stage not reached / not read).
+	float prScene[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
+	float prTop[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
+	float prBack[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
+	bool prOk = false;
+
 	bool doComposite = s_glCreated;
 	if(doComposite){
 		int32 w = s_width, h = s_height;
@@ -419,8 +430,8 @@ Composite(void)
 			// The scene FBO only becomes complete once the MSAA depth is
 			// attached (RsCameraBeginUpdate -> setFrameBuffer), so verify
 			// right before the resolve.
-			glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
-			GLenum st = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+			rw::gl3::bindExternalFramebuffer(sceneFbo);
+			GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 			if(st != GL_FRAMEBUFFER_COMPLETE){
 				if(!s_problemLogged){
 					REVC_LOG_ERROR("HdrPipeline: scene FBO incomplete (0x%x), disabling HDR for this session",
@@ -449,7 +460,18 @@ Composite(void)
 			}else{
 				srcTex = (GLuint)sceneTex;
 			}
-			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			// Content probe from the resolved (non-multisample) scene.
+			if(doComposite && !s_probeDone){
+				GLuint probeFbo = (samples > 1) ? s_resolveFbo : (GLuint)sceneFbo;
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, probeFbo);
+				while(glGetError() != GL_NO_ERROR)
+					;
+				glReadPixels(w / 2, h / 2, 1, 1, GL_RGBA, GL_FLOAT, prScene);
+				glReadPixels(w / 2, h - 2, 1, 1, GL_RGBA, GL_FLOAT, prTop);
+				if(glGetError() == GL_NO_ERROR)
+					prOk = true;
+			}
+			rw::gl3::bindExternalFramebuffer(0);
 		}
 
 		if(doComposite){
@@ -471,7 +493,7 @@ Composite(void)
 			glBindTexture(GL_TEXTURE_2D, srcTex);
 			glUniform1i(glGetUniformLocation(s_progBright, "u_scene"), 0);
 			glUniform2f(glGetUniformLocation(s_progBright, "u_texel"), 1.0f / (float)w, 1.0f / (float)h);
-			glBindFramebuffer(GL_FRAMEBUFFER, s_brightFbo[0]);
+			rw::gl3::bindExternalFramebuffer(s_brightFbo[0]);
 			glViewport(0, 0, bw, bh);
 			glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -482,13 +504,13 @@ Composite(void)
 			GLint locDir = glGetUniformLocation(s_progBlur, "u_dir");
 			glUniform1i(locSrc, 0);
 			for(int pass = 0; pass < 2; pass++){
-				glBindFramebuffer(GL_FRAMEBUFFER, s_brightFbo[1]);
+				rw::gl3::bindExternalFramebuffer(s_brightFbo[1]);
 				glBindTexture(GL_TEXTURE_2D, s_brightTex[0]);
 				glUniform2f(locDir, (1.6f + pass) / (float)bw, 0.0f);
 				glViewport(0, 0, bw, bh);
 				glDrawArrays(GL_TRIANGLES, 0, 3);
 
-				glBindFramebuffer(GL_FRAMEBUFFER, s_brightFbo[0]);
+				rw::gl3::bindExternalFramebuffer(s_brightFbo[0]);
 				glBindTexture(GL_TEXTURE_2D, s_brightTex[1]);
 				glUniform2f(locDir, 0.0f, (1.6f + pass) / (float)bh);
 				glViewport(0, 0, bw, bh);
@@ -508,10 +530,26 @@ Composite(void)
 			glUniform1f(glGetUniformLocation(s_progComposite, "u_bloomStrength"), 0.085f);
 			glDrawArrays(GL_TRIANGLES, 0, 3);
 
+			// Probe the final backbuffer pixel the user would actually see.
+			if(!s_probeDone){
+				while(glGetError() != GL_NO_ERROR)
+					;
+				glReadPixels(w / 2, h / 2, 1, 1, GL_RGBA, GL_FLOAT, prBack);
+				(void)glGetError();
+			}
+
 			glActiveTexture(GL_TEXTURE0);
 			glDepthMask(GL_TRUE);
 			glBindVertexArray(prevVao > 0 ? (GLuint)prevVao : s_vao);
 		}
+	}
+
+	if(!s_probeDone && prOk){
+		s_probeDone = true;
+		REVC_LOG_INFO("HdrPipeline: probe scene=(%.3f,%.3f,%.3f) top=(%.3f,%.3f,%.3f) backbuffer=(%.3f,%.3f,%.3f)",
+			prScene[0], prScene[1], prScene[2],
+			prTop[0], prTop[1], prTop[2],
+			prBack[0], prBack[1], prBack[2]);
 	}
 
 	// 5. Put the camera back on the backbuffer and re-begin the update so
