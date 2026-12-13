@@ -937,3 +937,17 @@ add_executable(csm_shadow_config_tests CsmShadowConfigTests.cpp)
 target_include_directories(csm_shadow_config_tests PRIVATE ../src/renderer)
 set_target_properties(csm_shadow_config_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
 add_test(NAME csm_shadow_config_tests COMMAND csm_shadow_config_tests)
+
+# Shadow rework: tuned cascade boundaries, extent clamps, texel snapping,
+# square texels, per-cascade bias helpers (SunShadowMath.h).
+add_executable(sun_shadow_math_tests SunShadowMathTests.cpp)
+target_include_directories(sun_shadow_math_tests PRIVATE ../src/renderer)
+set_target_properties(sun_shadow_math_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+add_test(NAME sun_shadow_math_tests COMMAND sun_shadow_math_tests)
+
+# Shadow pass source contracts: authored splits, bias packing, cascade
+# blend, anisotropic strip texels, runtime atlas size + FBO recreation.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME shadow_pass_contracts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ShadowPassContracts.py)
+endif()

@@ -188,6 +188,15 @@ static bool32 s_inShadowPass;
 static bool32 s_shadowEnabled;
 static bool32 s_shadowInitTried;
 static bool32 s_shadowReady;
+static int32 s_shadowTexSize; // texels of the currently allocated shadow texture
+
+// Shared CSM shadow map size; SunShadowMap.cpp retunes it per quality tier
+// (High/Ultra4096, Medium/Low2048) and the FBO is recreated on change.
+#ifdef ANDROID
+int32 shadowMapSize =1024;
+#else
+int32 shadowMapSize =4096;
+#endif
 static float32 s_pendingShadowMatrix[16];
 static float32 s_pendingShadowParams[4];
 static uint32 s_savedShadowZWrite;
@@ -2494,10 +2503,13 @@ mulMat4ColMajor(float32 *out, const float32 *a, const float32 *b)
 static bool32
 ensureShadowFbo(void)
 {
-	if(s_shadowInitTried)
+	// (Re)create when the first frame asks for it or when the tier changed
+	// the runtime shadow map size (Medium <-> High switches4096/2048).
+	if(s_shadowInitTried && s_shadowTexSize == shadowMapSize)
 		return s_shadowReady;
 	s_shadowInitTried = 1;
 	s_shadowReady = 0;
+	s_shadowTexSize = shadowMapSize;
 
 	if(gl3Caps.glversion < 30 ||
 	   shadowStaticShader == nil || shadowStaticShader_noAT == nil ||
@@ -2507,11 +2519,24 @@ ensureShadowFbo(void)
 	int32 prevStage = activeTexture < 0 ? 0 : activeTexture;
 	uint32 prevFbo = currentFramebuffer;
 
+	// Drop any texture/FBO allocated for the previous size. Clear the stage-5
+	// binding cache: the deleted name may not be reused by the new glGen, and
+	// a stale cache hit would sample an unallocated texture.
+	if(s_shadowDepthTex != 0){
+		glDeleteTextures(1, &s_shadowDepthTex);
+		s_shadowDepthTex = 0;
+		boundTexture[5] = 0;
+	}
+	if(s_shadowFbo != 0){
+		glDeleteFramebuffers(1, &s_shadowFbo);
+		s_shadowFbo = 0;
+	}
+
 	setActiveTexture(5);
 	glGenTextures(1, &s_shadowDepthTex);
 	glBindTexture(GL_TEXTURE_2D, s_shadowDepthTex);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
-	             SHADOW_MAP_SIZE, SHADOW_MAP_SIZE,
+	             shadowMapSize, shadowMapSize,
 	             0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nil);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -2588,7 +2613,7 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 
 	mulMat4ColMajor(s_pendingShadowMatrix, lightProj, lightView);
 	s_pendingShadowParams[0] = strength;
-	s_pendingShadowParams[1] = 1.0f / (float32)SHADOW_MAP_SIZE;
+	s_pendingShadowParams[1] = 1.0f / (float32)shadowMapSize;
 	s_pendingShadowParams[2] = normalBias;
 	s_pendingShadowParams[3] = fadeRadius;
 
@@ -2603,9 +2628,9 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 
 	bindFramebuffer(s_shadowFbo);
 	if(viewportY < 0) viewportY = 0;
-	if(viewportH <= 0 || viewportY + viewportH > SHADOW_MAP_SIZE)
-		viewportH = SHADOW_MAP_SIZE - viewportY;
-	glViewport(0, viewportY, SHADOW_MAP_SIZE, viewportH);
+	if(viewportH <= 0 || viewportY + viewportH > shadowMapSize)
+		viewportH = shadowMapSize - viewportY;
+	glViewport(0, viewportY, shadowMapSize, viewportH);
 	glGlobals.presentWidth = -1;
 	glGlobals.presentHeight = -1;
 
@@ -2623,11 +2648,13 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	setAlphaBlend(false);
 	flushGlRenderState();
 
-	glEnable(GL_POLYGON_OFFSET_FILL);
-	glPolygonOffset(1.8f, 3.5f);
+	// Bias is computed analytically in SampleSunShadow (normal offset +
+	// slope-scaled depth bias in world-texel units): glPolygonOffset's
+	// fixed-point units are sub-ULP on a24-bit depth buffer and only added
+	// a second, driver-dependent bias path.
 	glDepthMask(GL_TRUE);
 	// Clear only this cascade's strip (glClear ignores the viewport).
-	glScissor(0, viewportY, SHADOW_MAP_SIZE, viewportH);
+	glScissor(0, viewportY, shadowMapSize, viewportH);
 	glEnable(GL_SCISSOR_TEST);
 	glClear(GL_DEPTH_BUFFER_BIT);
 	glDisable(GL_SCISSOR_TEST);

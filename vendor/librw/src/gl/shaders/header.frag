@@ -28,7 +28,7 @@ uniform vec4 u_localInvGamma;	// x: gamma exponent
 uniform mat4 u_shadowMatrix;	// directional sun lightProj * lightView (legacy single-cascade)
 uniform vec4 u_shadowParams;	// x: strength, y: 1/mapSize, z: normalBias, w: fadeRadius
 uniform mat4 u_csmMatrices[3];	// per-cascade lightProj * lightView
-uniform vec4 u_csmParams[3];	// x: region scale Y, y: region offset Y (strip layout)
+uniform vec4 u_csmParams[3];	// x: region scale Y, y: region offset Y, z: normal offset (world m), w: depth-texel NDC
 uniform vec4 u_csmSplits;	// x,y: cascade split distances (world), w: cascade count
 uniform vec4 u_sceneLightPosRad[8]; // xyz: world pos, w: radius
 uniform vec4 u_sceneLightColor[8];  // rgb: linear intensity
@@ -221,7 +221,64 @@ vec3 ResolveWorldNormal(vec3 worldPos, vec3 worldNormal, out float hasVertNormal
 // Cascade-aware sun shadows: the cascade is picked by camera distance, each
 // cascade owns a horizontal strip of the shared map, PCF is a 16-tap
 // golden-angle (Poisson-style) disc with per-pixel rotation, and the depth
-// bias is slope-scaled.
+// bias is slope-scaled. Neighbouring cascades cross-fade over the last15%
+// of each slice so the resolution/bias change at a split is never a seam.
+//
+// One cascade's PCF lookup. Returns raw visibility [0..1]; edgeFade is the
+// cascade-box border fade (0 at the very edge,1 well inside).
+float SampleCascadePCF(int cascade, vec3 worldPos, vec3 N, vec3 L, float slope,
+                       out float edgeFade)
+{
+	// Analytic bias: normal offset (world metres, k texels per cascade —
+	// tightest on cascade0 so contact shadows start exactly at the contact
+	// point) plus a light-aligned term for grazing surfaces (hoods, curbs).
+	vec3 biasedPos = worldPos + N * (u_csmParams[cascade].z * (0.45 + 1.15 * slope))
+	                          + L * (u_csmParams[cascade].z * 0.35);
+	vec4 sc = u_csmMatrices[cascade] * vec4(biasedPos, 1.0);
+	vec3 proj = (sc.xyz / max(sc.w, 1.0e-5)) * 0.5 + 0.5;
+	vec2 edge = abs(proj.xy * 2.0 - 1.0);
+	float maxEdge = max(edge.x, edge.y);
+	if(maxEdge >= 0.995 || proj.z <= 0.0005 || proj.z >= 0.9995){
+		edgeFade = 0.0;
+		return 1.0;
+	}
+	edgeFade = smoothstep(0.995, 0.80, maxEdge);
+
+	// Map the cascade's NDC into its strip of the shared shadow map.
+	vec2 uv = vec2(proj.x, u_csmParams[cascade].y + proj.y * u_csmParams[cascade].x);
+
+	// Depth bias in NDC = this cascade's depth-texel size scaled by slope:
+	// constant for flat ground, grows on grazing surfaces where acne lives.
+	float depthBias = u_csmParams[cascade].w * (1.0 + 2.5 * slope);
+	float zRef = proj.z - depthBias;
+
+	float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float cs = cos(ang);
+	float sn = sin(ang);
+	mat2 rot = mat2(cs, sn, -sn, cs);
+
+	// Per-cascade PCF radius in texels: tight silhouette near the player,
+	// progressively softer with distance.
+	float radiusTexels = cascade == 0 ? 1.25 : (cascade == 1 ? 1.75 : 2.5);
+	// Strip texels are square in the world but not in full-map UV: X spans
+	// the whole map width, Y only this cascade's strip -> un-scale Y so the
+	// kernel stays isotropic (was Y-under-blurred before).
+	vec2 texelUv = vec2(u_shadowParams.y,
+	                    u_shadowParams.y / max(u_csmParams[cascade].x, 1.0e-6));
+	vec2 rad2 = max(texelUv * radiusTexels, vec2(0.0005));
+
+	// 16-tap golden-angle disc (Poisson-style distribution), rotated per pixel.
+	float vis = 0.0;
+	for(int t = 0; t < 16; t++){
+		float ft = float(t) + 0.5;
+		float r = sqrt(ft * (1.0 / 16.0));
+		float a = ft * 2.39996323;
+		vec2 off = rot * vec2(cos(a), sin(a)) * r;
+		vis += (zRef <= texture(tex5, uv + off * rad2).r) ? 1.0 : 0.0;
+	}
+	return vis * (1.0 / 16.0);
+}
+
 float SampleSunShadow(vec3 worldPos, vec3 N)
 {
 	float sunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
@@ -237,40 +294,25 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 	if(float(cascade) >= u_csmSplits.w)
 		return 1.0;
 
-	vec3 biasedPos = worldPos + N * (u_shadowParams.z * (0.45 + 1.15 * slope))
-	                          + L * (u_shadowParams.z * 0.35);
-	vec4 sc = u_csmMatrices[cascade] * vec4(biasedPos, 1.0);
-	vec3 proj = (sc.xyz / max(sc.w, 1.0e-5)) * 0.5 + 0.5;
-	vec2 edge = abs(proj.xy * 2.0 - 1.0);
-	float maxEdge = max(edge.x, edge.y);
-	if(maxEdge >= 0.995 || proj.z <= 0.0005 || proj.z >= 0.9995)
-		return 1.0;
-	float cascadeFade = smoothstep(0.995, 0.80, maxEdge);
+	float strength = clamp(u_shadowParams.x, 0.0, 1.0);
+	float edgeFadeP;
+	float visP = SampleCascadePCF(cascade, worldPos, N, L, slope, edgeFadeP);
+	float outVis = mix(1.0, visP, strength * edgeFadeP);
 
-	// Map the cascade's NDC into its strip of the shared shadow map.
-	vec2 uv = vec2(proj.x, u_csmParams[cascade].y + proj.y * u_csmParams[cascade].x);
-
-	// Slope-scaled depth bias (plus a small constant term).
-	float depthBias = 0.0006 + 0.0035 * slope;
-
-	float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-	float cs = cos(ang);
-	float sn = sin(ang);
-	mat2 rot = mat2(cs, sn, -sn, cs);
-	float rad = max(u_shadowParams.y * 1.85, 0.0005);
-	float zRef = proj.z - depthBias;
-
-	// 16-tap golden-angle disc (Poisson-style distribution), rotated per pixel.
-	float vis = 0.0;
-	for(int t = 0; t < 16; t++){
-		float ft = float(t) + 0.5;
-		float r = sqrt(ft * (1.0 / 16.0));
-		float a = ft * 2.39996323;
-		vec2 off = rot * vec2(cos(a), sin(a)) * r;
-		vis += (zRef <= texture(tex5, uv + off * rad).r) ? 1.0 : 0.0;
+	// Cross-fade into the next cascade over the last15% of this slice.
+	float splitLo = cascade == 0 ? 1.0 : (cascade == 1 ? u_csmSplits.x : u_csmSplits.y);
+	float splitHi = cascade == 0 ? u_csmSplits.x : (cascade == 1 ? u_csmSplits.y : u_csmSplits.z);
+	if(float(cascade + 1) < u_csmSplits.w){
+		float band = mix(splitLo, splitHi, 0.85);
+		float blend = smoothstep(band, splitHi, camDist);
+		if(blend > 0.0){
+			float edgeFadeN;
+			float visN = SampleCascadePCF(cascade + 1, worldPos, N, L, slope, edgeFadeN);
+			float outN = mix(1.0, visN, strength * edgeFadeN);
+			outVis = mix(outVis, outN, blend);
+		}
 	}
-	vis *= (1.0 / 16.0);
-	return mix(1.0, vis, clamp(u_shadowParams.x, 0.0, 1.0) * cascadeFade);
+	return outVis;
 }
 
 // --- pbr/ModelsBRDF.glsl & pbr/RoughMip.glsl & pbr/LightMaterialGBufFS.glsl ---

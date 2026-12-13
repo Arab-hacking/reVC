@@ -411,13 +411,25 @@ CSunShadowMap::Render(void)
 
 	// --- Cascade shadow splits (2 default, 3 via reVC.ini) ---
 	const int cascadeCount = graphicsconfig::ShadowCascades();
+	// Runtime atlas size per quality tier (checked every frame: the tier can
+	// change at runtime and gl3device recreates the FBO on size change).
+	// Desktop High/Ultra (the default preset) =4096, Medium/Low =2048;
+	// ANDROID keeps its historical small sizes.
+#ifdef ANDROID
+	rw::gl3::shadowMapSize = shadowTier >= graphicspresets::QUALITY_HIGH ? 2048 : 1024;
+#else
+	rw::gl3::shadowMapSize = shadowTier >= graphicspresets::QUALITY_HIGH ? 4096 : 2048;
+#endif
+	const int mapSize = rw::gl3::shadowMapSize;
 	float csmSplits[3];
-	SunShadowMath::ComputeCascadeSplits(1.0f, shadowMaxDist, cascadeCount, 0.85f, csmSplits);
+	// Authored boundaries: cascade0 =16 m for contact-shadow density,
+	// cascade1 =55 m street, cascade2 =180 m skyline (2-cascade:20/180).
+	SunShadowMath::GetCascadeBoundaries(cascadeCount, csmSplits);
 	int regionY[3];
 	int regionH[3];
 	for(int ci = 0; ci < cascadeCount; ci++){
-		regionY[ci] = (ci * rw::gl3::SHADOW_MAP_SIZE) / cascadeCount;
-		regionH[ci] = ((ci + 1) * rw::gl3::SHADOW_MAP_SIZE) / cascadeCount - regionY[ci];
+		regionY[ci] = (ci * mapSize) / cascadeCount;
+		regionH[ci] = ((ci + 1) * mapSize) / cascadeCount - regionY[ci];
 	}
 
 	// First cascade decides overall validity (sun elevation / fade are shared).
@@ -427,11 +439,11 @@ CSunShadowMap::Render(void)
 		SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
 		1.0f,
 		csmSplits[0],
-		48.0f,
+		SunShadowMath::CascadeMinExtent(0),
 		220.0f,
-		rw::gl3::SHADOW_MAP_SIZE,
+		mapSize,
 		regionH[0],
-		rw::gl3::SHADOW_MAP_SIZE);
+		mapSize);
 
 	float strength = Max(rawShad, 0.72f) * setup.fadeStrength * cloudFactor;
 	if(!setup.active || strength <= 0.02f){
@@ -458,11 +470,11 @@ CSunShadowMap::Render(void)
 				SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
 				prevSliceNear,
 				csmSplits[ci],
-				48.0f,
+				SunShadowMath::CascadeMinExtent(ci),
 				220.0f,
-				rw::gl3::SHADOW_MAP_SIZE,
+				mapSize,
 				regionH[ci],
-				rw::gl3::SHADOW_MAP_SIZE);
+				mapSize);
 		}
 		prevSliceNear = csmSplits[ci];
 		if(!setup.active)
@@ -481,8 +493,15 @@ CSunShadowMap::Render(void)
 			return;
 		}
 		memcpy(csmMatrices[ci], setup.shadowMatrix, sizeof(setup.shadowMatrix));
-		csmParams[ci][0] = (float)regionH[ci] / (float)rw::gl3::SHADOW_MAP_SIZE;
-		csmParams[ci][1] = (float)regionY[ci] / (float)rw::gl3::SHADOW_MAP_SIZE;
+		csmParams[ci][0] = (float)regionH[ci] / (float)mapSize;
+		csmParams[ci][1] = (float)regionY[ci] / (float)mapSize;
+		// Texel-scaled bias: normal offset in world metres (k texels, tightest
+		// on cascade0 for zero-peter-panning contact shadows) and one depth
+		// texel in NDC for the shader's slope term.
+		csmParams[ci][2] = SunShadowMath::CascadeNormalOffset(
+			setup.halfExtentXY, regionH[ci], ci);
+		csmParams[ci][3] = SunShadowMath::CascadeDepthTexelNdc(
+			setup.halfExtentXY, setup.halfDepthZ, regionH[ci]);
 
 
 	CVisibilityPlugins::SetRenderWareCamera(Scene.camera);

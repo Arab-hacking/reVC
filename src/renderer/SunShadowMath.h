@@ -225,6 +225,62 @@ inline float GetShadowCasterScanExtent(float halfExtentXY, float casterMargin)
 	return halfExtentXY * 1.41421356237f + casterMargin;
 }
 
+// ---------------------------------------------------------------------------
+// Tuned cascade boundaries (world metres). Unlike ComputeCascadeSplits these
+// are authored numbers: cascade0 hugs the player (16 m) for contact-shadow
+// fidelity, cascade1 covers the street (55 m), cascade2 the skyline (180 m).
+// ComputeCascadeSplits stays the generic lambda-blend splitter (own tests).
+// ---------------------------------------------------------------------------
+inline void GetCascadeBoundaries(int count, float outSplits[3])
+{
+	// Far plane of the shadowed range:180 m for every cascade layout.
+	outSplits[0] = outSplits[1] = outSplits[2] =180.0f;
+	if(count ==2){
+		outSplits[0] =20.0f;       // [1] stays180
+	}else if(count ==3){
+		outSplits[0] =16.0f;
+		outSplits[1] =55.0f;       // [2] stays180
+	}
+}
+
+// Minimum half-extent per cascade (world metres): the near cascade refuses to
+// zoom past its floor even on a clear street (texel density guarantee), far
+// cascades clamp harder because distant detail is already soft.
+inline float CascadeMinExtent(int cascade)
+{
+	static const float kMin[3] = {14.0f,40.0f,90.0f};
+	return (cascade >=0 && cascade <3) ? kMin[cascade] : kMin[0];
+}
+
+// World size of one shadow texel for a cascade fitted to halfExtentXY with a
+// `regionHeight`-texel-tall atlas strip.
+inline float CascadeTexelWorld(float halfExtentXY, int regionHeight)
+{
+	return regionHeight >0 ? (2.0f * halfExtentXY) / (float)regionHeight :0.0f;
+}
+
+// Normal-offset bias in world metres: k[cascade] texels along the surface
+// normal. Cascade0 uses the tightest k so contact shadows start exactly at
+// the wheel/sole contact point (zero peter-panning); deeper cascades buy
+// acne headroom with a larger k.
+inline float CascadeNormalOffset(float halfExtentXY, int regionHeight, int cascade)
+{
+	static const float kNormalOffsetTexels[3] = {1.25f,1.75f,2.0f};
+	float k = (cascade >=0 && cascade <3) ? kNormalOffsetTexels[cascade] :2.0f;
+	return k * CascadeTexelWorld(halfExtentXY, regionHeight);
+}
+
+// Depth bias in NDC units equal to one depth-texel of this cascade
+// (texelWorld / halfDepth): the shader scales it by (1 + k*slope), so the
+// bias tracks the cascade's real resolution instead of drifting like the old
+// fixed0.0006 +0.0035*slope constants did with halfDepth.
+inline float CascadeDepthTexelNdc(float halfExtentXY, float halfDepthZ, int regionHeight)
+{
+	if(halfDepthZ <=0.0f)
+		return 0.0f;
+	return CascadeTexelWorld(halfExtentXY, regionHeight) / halfDepthZ;
+}
+
 // Practical-split cascade distances (GPU Gems 1 style): blend of logarithmic
 // and uniform partitions. outSplits holds count-1 boundary distances with
 // outSplits[count-1] == farDist; entries beyond count are set to farDist.
@@ -271,7 +327,10 @@ inline ShadowSetup ComputeCascadeSunSetup(
 	float half = span * 0.75f;
 	if(half < minExtent) half = minExtent;
 	if(half > maxExtent) half = maxExtent;
-	float halfDepth = span * 0.9f + 48.0f;
+	// Depth reach: keeps ~96 m of caster along the light ray so buildings can
+	// still shadow the near slice (a100 m-away roof projects onto the street
+	// ~68 m along the light); was48 m, too short for the tighter16 m cascade0.
+	float halfDepth = span * 0.9f + 96.0f;
 	return ComputeSunShadowSetup(sunToSky, camPos, camForward,
 	                             half, halfDepth, mapSize,
 	                             regionWidth, regionHeight);

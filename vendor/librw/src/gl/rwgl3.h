@@ -228,16 +228,16 @@ void bindEnvCubemapStage(int32 stage, uint32 cubemapTexId);
 
 void flushCache(void);
 
-#ifdef ANDROID
-enum { SHADOW_MAP_SIZE = 1024 };
-#else
-enum { SHADOW_MAP_SIZE = 2048 };
-#endif
+// Shared CSM shadow map size in texels, runtime-tunable (desktop High =4096,
+// Medium =2048; ANDROID keeps its historical small default). Defined in
+// gl3device.cpp; SunShadowMap.cpp selects it per quality tier each frame.
+extern int32 shadowMapSize;
+
 // viewportY/viewportH select the horizontal strip of the shared shadow map
-// this pass renders into (CSM cascades); defaults cover the full map.
+// this pass renders into (CSM cascades); 0 height = the rest of the map.
 bool32 beginShadowPass(const float32 *lightView, const float32 *lightProj,
                        float32 strength, float32 normalBias, float32 fadeRadius,
-                       int32 viewportY = 0, int32 viewportH = SHADOW_MAP_SIZE);
+                       int32 viewportY = 0, int32 viewportH = 0);
 void endShadowPass(void);
 void disableShadowMap(void);
 bool32 isShadowPass(void);
