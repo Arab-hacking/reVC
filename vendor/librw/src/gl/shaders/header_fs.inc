@@ -64,6 +64,14 @@ const char *header_frag_src =
 "vec3 br_saturate3(vec3 v) { return clamp(v, 0.0, 1.0); }\n"
 "float br_luminance(vec3 col) { return dot(col, vec3(0.299, 0.587, 0.114)); }\n"
 
+"// Mirror of header.vert: fragment paths (neoVehicle legacy branch) call this too,\n"
+"// and a frag shader never sees the vertex header. Keep both bodies in sync.\n"
+"vec3 HemisphereAmbientVS(vec3 N, vec3 amb)\n"
+"{\n"
+"	float h = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);\n"
+"	return amb * mix(0.62, 1.0, h);\n"
+"}\n"
+
 "// ColorCorrectionCommon.glsl: exact sRGB -> linear transfer\n"
 "vec4 BR_SRGBtoLINEAR(vec4 srgbIn)\n"
 "{\n"

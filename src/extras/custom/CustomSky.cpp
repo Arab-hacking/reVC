@@ -176,7 +176,7 @@ static const char *s_skyDomeFragSrc =
 "			vec3 cColM = mix(cDay, vec3(0.09, 0.13, 0.22), nightMix);\n"
 "			mSky = mix(mSky, cColM, cMask);\n"
 "		}\n"
-"		FRAGCOLOR(vec4(BR_ApplyMobileColorGrade(clamp(mSky, 0.0, 1.0)), 1.0));\n"
+"		FRAGCOLOR(vec4(clamp(mSky, 0.0, 1.0), 1.0));\n"
 "		return;\n"
 "	}\n"
 "	float Br = u_skyTop.x;\n"

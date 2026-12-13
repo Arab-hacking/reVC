@@ -439,7 +439,7 @@ static const char *s_mobileWaterFS =
 "		graded = BR_TonemapAces(mix(hdrFog, linWater, vis), max(u_skyAmbient.a, 2.5), 2.2);\n"
 "	}else{\n"
 "		wCol += mix(vec3(1.0, 0.72, 0.46), vec3(1.0, 0.96, 0.88), highSun) * (sunGlint * 0.90);\n"
-"		graded = u_atmosphere.x >= 1.5 ? BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, wCol, vis)) : mix(u_fogColor.rgb, wCol, vis);\n"
+"		graded = mix(u_fogColor.rgb, wCol, vis);\n"
 "	}\n"
 "	FRAGCOLOR(vec4(graded, outAlpha));\n"
 "}\n";
