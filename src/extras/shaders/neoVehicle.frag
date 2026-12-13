@@ -87,7 +87,7 @@ main(void)
 
 	// Legacy fallback when GL3Atmosphere=0
 	if(u_atmosphere.x < 0.5){
-		vec3 legacyVert = clamp(v_prelit.rgb + u_ambLight.rgb * u_surfProps.x + v_lightFog.rgb, 0.0, 1.4);
+		vec3 legacyVert = clamp(v_prelit.rgb + HemisphereAmbientVS(N, u_ambLight.rgb * u_surfProps.x) + v_lightFog.rgb, 0.0, 1.4);
 		vec3 pass1 = legacyVert * v_color.rgb * texSample.rgb;
 		float ndotv0 = clamp(abs(dot(V, N)), 0.0, 1.0);
 		vec3 R0 = reflect(-V, N);
@@ -125,94 +125,6 @@ main(void)
 	float rawEnv = clamp(max(u_surfProps.y / 0.72, u_envMapCoef.x), 0.0, 1.0);
 	float rubberKill = mix(1.0, smoothstep(0.04, 0.18, texLum), hasTex * isOpaque);
 	float envMapCoef = rawEnv * rubberKill * (1.0 - isRoleTire);
-
-	if(u_atmosphere.x >= 1.5){
-		vec3 mBase = BR_ApplySnow(v_color.rgb * texSample.rgb, v_worldPos, N, max(1.0 - isOpaque, u_emissiveStrength.z));
-		if(isLitLamp > 0.5){
-			vec4 lampOut;
-			lampOut.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, clamp(mBase * 1.35, 0.0, 1.0), visibility));
-			lampOut.a = alpha;
-			FRAGCOLOR(lampOut);
-			return;
-		}
-		float mSunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
-		vec3 mL = mSunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(mSunLen2) : vec3(0.0, 0.0, 1.0);
-		float mDay = smoothstep(-0.04, 0.20, mL.z);
-		float mHighSun = smoothstep(0.02, 0.55, mL.z);
-		float mCloud = clamp(u_atmosphere.y, 0.0, 1.0);
-		float mShadow = mDay > 0.001 ? SampleSunShadow(v_worldPos, N) : 1.0;
-
-		float mHemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
-		vec3 mDayAmb = mix(vec3(0.84, 0.85, 0.88), vec3(0.92, 0.94, 0.98), mHighSun);
-		vec3 mSkyTint = mix(mDayAmb, clamp(u_skyAmbient.rgb * 1.35, vec3(0.55), vec3(1.04)), 0.30);
-		vec3 mAmb = mix(vec3(0.36, 0.41, 0.54), mSkyTint, mDay) * mix(0.84, 1.04, mHemi) * (1.0 - 0.12 * mCloud);
-
-		float mNdotL = max(dot(N, mL), 0.0);
-		vec3 mSunLightCol = mix(vec3(0.24, 0.19, 0.14), vec3(0.20, 0.20, 0.20), mHighSun);
-		mSunLightCol = mix(mSunLightCol, mSunLightCol * clamp(u_sunMaterial.rgb, vec3(0.55), vec3(1.15)), 0.30);
-		vec3 mDiffVec = mNdotL * mBase * mSunLightCol * (mDay * (1.0 - 0.35 * mCloud));
-
-		vec3 mH = mL + V;
-		mH *= inversesqrt(max(dot(mH, mH), 1.0e-6));
-		float isGlassM = 1.0 - smoothstep(0.72, 0.96, alpha);
-		float mEffEnv = max(envMapCoef, isGlassM * 0.85);
-		float mSpecAmt = pow(max(dot(N, mH), 0.0), 50.0) * 0.40 * mDay * (0.35 + 0.65 * mEffEnv) * (1.0 - 0.45 * mCloud);
-		vec3 mSpecVec = mSunLightCol * (mSpecAmt * 2.5);
-
-		// Mobile ParaboloidEnvMap + Fresnel [0.15 .. 0.70], pow(env, 0.8), additive composition
-		float mNoV = clamp(abs(dot(V, N)), 0.0, 1.0);
-		float mFresnel = clamp(pow(1.0 - mNoV, 3.5), 0.15, 0.70);
-		vec3 mR = reflect(-V, N);
-		mR *= inversesqrt(max(dot(mR, mR), 1.0e-6));
-		float mRxy2 = dot(mR.xy, mR.xy);
-		vec2 mDirXY = mRxy2 > 1.0e-6 ? (mR.xy * inversesqrt(mRxy2)) : vec2(0.0, 0.0);
-		vec2 mEnvUV = mDirXY * ((1.0 - abs(mR.z)) * 0.485) + vec2(0.5);
-		vec3 mTexRefl = pow(max(texture(tex1, vec2(mEnvUV.x, 1.0 - mEnvUV.y)).rgb, vec3(0.0)), vec3(0.8));
-		mTexRefl *= mix(0.48, 1.0, smoothstep(-0.42, 0.06, mR.z));
-		vec3 mEnvAdd = mTexRefl * (mFresnel * mEffEnv);
-
-		vec3 mDynDiff = v_pointSpot * 0.55;
-		vec3 mDynSpec = vec3(0.0);
-		for(int li = 0; li < 2; li++){
-			float rad = u_sceneLightPosRad[li].w;
-			if(rad <= 0.01)
-				break;
-			vec3 toLight = u_sceneLightPosRad[li].xyz - v_worldPos;
-			float d2 = dot(toLight, toLight);
-			float r2 = rad * rad;
-			if(d2 >= r2)
-				continue;
-			vec3 Lp = toLight * inversesqrt(max(d2, 1.0e-4));
-			float x2 = d2 / r2;
-			float atten = br_pow2(max(1.0 - x2, 0.0)) / (1.0 + 2.6 * x2);
-			if(u_sceneLightDir[li].w > 0.5)
-				atten *= smoothstep(0.30, 0.78, dot(-Lp, u_sceneLightDir[li].xyz));
-			float wrapDiff = max(dot(N, Lp) * 0.78 + 0.22, 0.0);
-			vec3 Hp = normalize(Lp + V);
-			float lSpec = pow(max(dot(N, Hp), 0.0), 50.0) * 0.40 * (0.25 + 0.75 * mEffEnv);
-			vec3 lCol = u_sceneLightColor[li].rgb * atten;
-			mDynDiff += lCol * (wrapDiff * 0.85);
-			mDynSpec += lCol * lSpec;
-		}
-
-		vec3 mDiffuseLit = (mBase * mAmb + mDiffVec) * mShadow + mBase * mDynDiff;
-		vec3 mGlossAdd = mSpecVec * mShadow + mDynSpec + mEnvAdd;
-		vec3 mCar = mDiffuseLit + mGlossAdd;
-		if(isGlassM > 0.05){
-			vec4 glassOut;
-			vec3 gBase = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mDiffuseLit, visibility));
-			vec3 gSpec = BR_ApplyMobileColorGrade(mGlossAdd * visibility);
-			glassOut.rgb = clamp(gBase * alpha + gSpec, 0.0, 1.0);
-			glassOut.a = clamp(max(alpha, mFresnel * 0.48), 0.0, 1.0);
-			FRAGCOLOR(glassOut);
-			return;
-		}
-		vec4 mobOut;
-		mobOut.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mCar, visibility));
-		mobOut.a = alpha;
-		FRAGCOLOR(mobOut);
-		return;
-	}
 
 	// --- Desktop GL3 PBR + Dual-Lobe GTA V Car Paint + 6-Face Cubemap ---
 	float isGlass = max(isRoleGlass, 1.0 - smoothstep(0.72, 0.96, alpha));

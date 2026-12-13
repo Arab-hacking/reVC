@@ -183,8 +183,13 @@ class GL3ShaderTests(unittest.TestCase):
         for sym in ("BR_SRGBtoLINEAR", "BR_TonemapAces", "BR_StandardBRDF",
                     "BR_GetEnvBRDFApprox", "BR_GetSkySHDiffuse", "BR_ShadeMaterialHDR",
                     "SampleSunShadow", "BR_INV_PI", "u_colorGrade",
-                    "BR_ApplyMobileColorGrade", "BR_ShadeMobileWorldLinear"):
+                    "u_csmMatrices[3]", "u_csmParams[3]", "u_csmSplits"):
             self.assertIn(sym, h_fs)
+        # Stage 2: the mobile (u_atmosphere.x >= 1.5) shading look is gone;
+        # desktop cascade shadows replaced it.
+        for gone in ("BR_ApplyMobileColorGrade", "BR_ShadeMobileWorldLinear",
+                     "u_atmosphere.x >= 1.5"):
+            self.assertNotIn(gone, h_fs)
         self.assertIn("SampleVehicleParaboloidEnv", veh_fs)
         self.assertIn("u_brLightmap > 0.5", world_fs)
         self.assertIn("SampleBackbufferFXAA", post_fs)
@@ -237,24 +242,27 @@ class GL3ShaderTests(unittest.TestCase):
         renderer_cpp = (ROOT / "src/renderer/Renderer.cpp").read_text()
         postfx_cpp = (ROOT / "src/extras/postfx.cpp").read_text()
 
-        # Mobile world/shadow/gamma parity: stronger mapped shadows, pure pow(color, u_localInvGamma), lightmapMulti=0.65
-        self.assertIn("0.55 * (1.0 - mVis)", h_fs)
+        # Stage 2: mobile world/shadow parity paths were removed; cascade
+        # shadows + the desktop ACES pipeline are the only paths now.
+        self.assertNotIn("0.55 * (1.0 - mVis)", h_fs)
+        self.assertNotIn("u_atmosphere.x >= 1.5", h_fs)
         self.assertNotIn("over / (vec3(1.0) + over * 4.0)", h_fs)
-        self.assertIn("0.65", world_fs)
-        self.assertIn("0.65f", renderer_cpp)
+        self.assertIn("0.65f", renderer_cpp)	# Android lightmapMulti feed kept
         self.assertIn("int CPostFX::EffectSwitch = POSTFX_OFF;", postfx_cpp)
 
-        # Mobile matfx_env & neoVehicle use Fresnel [0.15, 0.70] + pow(env, 0.8) + additive clearcoat
-        self.assertIn("if(u_atmosphere.x >= 1.5)", matfx_fs)
+        # matfx_env keeps the desktop Fresnel [0.15, 0.70] legacy path; the
+        # mobile shading branch (u_atmosphere.x >= 1.5) is gone.
+        self.assertNotIn("if(u_atmosphere.x >= 1.5)", matfx_fs)
         self.assertIn("0.15, 0.70", matfx_fs)
-        self.assertIn("BR_ShadeMobileWorldLinear(", matfx_fs)
-        self.assertIn("BR_ApplyMobileColorGrade(", matfx_fs)
+        self.assertNotIn("BR_ShadeMobileWorldLinear(", matfx_fs)
+        self.assertNotIn("BR_ApplyMobileColorGrade(", matfx_fs)
 
-        self.assertIn("0.15, 0.70", veh_fs)
-        self.assertIn("vec3(0.8)", veh_fs)
-        self.assertIn("u_sceneLightPosRad[li]", veh_fs)
-        self.assertIn("u_sceneLightColor[li]", veh_fs)
-        self.assertIn("if(isGlassM > 0.05)", veh_fs)
+        # Desktop neoVehicle: analytic env energy, glass via isGlass,
+        # vertex-baked point/spot lights, shared GGX smoothness ramp.
+        self.assertIn("0.15, 0.85", veh_fs)
+        self.assertIn("* 0.72", veh_fs)
+        self.assertIn("v_pointSpot", veh_fs)
+        self.assertIn("else if(isGlass > 0.5)", veh_fs)
         self.assertIn("mix(0.30, 0.78", veh_fs)
 
         # Procedural SkyDome restores prevAtmos and gates mobile stars strictly to hours 0..4 and 23

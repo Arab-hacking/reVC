@@ -372,3 +372,6 @@ src/extras/GitSHA1.cpp
 /gamefiles/img/**/*.[iI][mM][gG]
 /gamefiles/img/**/*.[dD][iI][rR]
 /gamefiles/custom/**/*.[zZ][iI][pP]
+
+# Out-of-source CMake test tree (sibling of ignored build/).
+/build-tests/

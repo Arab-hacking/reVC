@@ -26,6 +26,9 @@ struct Texture {
     bool srgb = false;
     std::vector<Mip> mips;
     bool hasAlpha = false;
+    // Mip chain already rebuilt with alpha-weighted filtering + RGB dilation
+    // (see TextureAlpha.h); set once per texture so the work runs at most once.
+    bool alphaMipsReady = false;
 };
 
 static inline bool isBtx(const uint8_t* p, size_t n) {

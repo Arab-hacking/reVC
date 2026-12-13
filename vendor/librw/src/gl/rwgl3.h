@@ -233,12 +233,30 @@ enum { SHADOW_MAP_SIZE = 1024 };
 #else
 enum { SHADOW_MAP_SIZE = 2048 };
 #endif
+// viewportY/viewportH select the horizontal strip of the shared shadow map
+// this pass renders into (CSM cascades); defaults cover the full map.
 bool32 beginShadowPass(const float32 *lightView, const float32 *lightProj,
-                       float32 strength, float32 normalBias, float32 fadeRadius);
+                       float32 strength, float32 normalBias, float32 fadeRadius,
+                       int32 viewportY = 0, int32 viewportH = SHADOW_MAP_SIZE);
 void endShadowPass(void);
 void disableShadowMap(void);
 bool32 isShadowPass(void);
 void shadowRenderAtomic(Atomic *atomic, InstanceDataHeader *header, bool32 skinned);
+
+// Cascade shadow configuration uploaded for the world shaders:
+// matrices: 3x16 column-major lightProj*lightView, splits: 3 view distances,
+// regionParams: 3x4 (x = region scale Y, y = region offset Y).
+void setShadowCascades(int32 count, const float32 *matrices,
+                       const float32 *splits, const float32 *regionParams);
+
+// Bind an arbitrary FBO while keeping librw's framebuffer cache coherent
+// (used by the HDR composite to switch between scene/resolve/backbuffer).
+void bindExternalFramebuffer(uint32 fbo);
+
+// One-shot multisample request for the next CAMERA/ZBUFFER raster created
+// (0 = plain). Consumed by rasterCreateCameraTexture / rasterCreateZbuffer.
+void setNextRasterSamples(int32 samples);
+int32 consumeNextRasterSamples(void);
 
 #endif
 
@@ -295,6 +313,7 @@ struct Gl3Raster
 
 	uint32 fbo;		// used for camera texture only!
 	Raster *fboMate;	// color or zbuffer raster mate of this one
+	int32 samples;		// >0: multisampled texture (HDR/MSAA scene target)
 	RasterLevels *backingStore;	// if we can't read back GPU memory but have to
 };
 

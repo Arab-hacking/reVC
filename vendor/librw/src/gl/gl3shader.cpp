@@ -29,7 +29,7 @@ static float uniformData[1024*4];	// enough for 64 bones + lights + shadow/sky m
 static uint32 dataPtr;
 
 static int uniformTypesize[] = {
-	0, 4, 4, 16
+	0, 4, 4, 16, 9
 };
 
 static char*
@@ -149,6 +149,9 @@ flushUniforms(void)
 				break;
 			case UNIFORM_MAT4:
 				glUniformMatrix4fv(loc, u->num, GL_FALSE, (GLfloat*)u->data);
+				break;
+			case UNIFORM_MAT3:
+				glUniformMatrix3fv(loc, u->num, GL_FALSE, (GLfloat*)u->data);
 				break;
 			}
 		currentShader->serialNums[i] = u->serialNum;

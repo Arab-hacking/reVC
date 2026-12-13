@@ -14,6 +14,7 @@
 #ifdef CUSTOM_MODELS
 #include "../extras/custom/DebugLog.h"
 #include "../extras/custom/CustomTimecycle.h"
+#include "../extras/HdrPipeline.h"
 #endif
 #include "CdStream.h"
 #include "General.h"
@@ -1554,6 +1555,10 @@ Idle(void *arg)
 		CustomPipes::EnvMapRender();
 #endif
 
+		// HDR/MSAA scene target: swap the camera before the frame starts
+		// (HUD/menus composite back onto the backbuffer further down).
+		HdrPipeline::BeginSceneFrame();
+
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			if(!DoRWStuffStartOfFrame_Horizon(255, 255, 255, 255, 255, 255, 255))
 				goto popret;
@@ -1593,6 +1598,10 @@ Idle(void *arg)
 		tbStartTimer(0, "RenderMotionBlur");
 		TheCamera.RenderMotionBlur();
 		tbEndTimer("RenderMotionBlur");
+
+		// Tone-map the HDR scene onto the backbuffer, then restore the
+		// camera so the 2D UI draws on top of the composite.
+		HdrPipeline::Composite();
 
 		tbStartTimer(0, "Render2dStuff");
 		Render2dStuff();

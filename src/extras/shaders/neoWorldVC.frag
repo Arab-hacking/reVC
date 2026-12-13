@@ -28,30 +28,6 @@ main(void)
 		float outAlpha = t0.a * v_color.a;
 		DoAlphaTest(outAlpha);
 
-		if(u_atmosphere.x >= 1.5){
-			float mDayNight = max(clamp(u_atmosphere.w, 0.0, 1.0), clamp(u_colorInterp.x, 0.0, 1.0));
-			float mLmMulti = u_lightmapMulti.x > 0.01 ? u_lightmapMulti.x : ((u_skyAmbient.a > 0.01 && u_skyAmbient.a < 2.0) ? u_skyAmbient.a : 0.65);
-			float mLmFade = clamp(mDayNight * t1.a * step(0.04, dot(t1.rgb, vec3(0.3333))), 0.0, 1.0);
-			vec3 mLit = BR_ShadeMobileWorldLinear(t0.rgb, v_color.rgb, v_worldPos, v_worldNormal, 0.0);
-			vec3 mGlow = t1.rgb * max(t0.rgb, vec3(0.22)) * (3.0 * mLmMulti);
-			vec3 mCombined = mix(mLit, max(mLit, mGlow), mLmFade);
-			if(u_emissiveColorAlpha.a > 0.5){
-				vec4 emSample = texture(tex2, uv0);
-				if(u_emissiveStrength.x > 0.001){
-					mCombined += BR_EvalEmissiveContribution(t0.rgb, emSample.rgb);
-				}else if(u_emissiveSaturation.y > 0.5){
-					mCombined += emSample.rgb * (emSample.a * clamp(u_emissiveSaturation.x, 0.0, 2.5) * BR_EvalEmissiveNightScale());
-				}
-			}else if(u_emissiveStrength.x > 0.001){
-				mCombined += BR_EvalEmissiveContribution(t0.rgb, t0.rgb);
-			}
-			vec4 mColor;
-			mColor.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mCombined, visibility));
-			mColor.a = outAlpha;
-			FRAGCOLOR(mColor);
-			return;
-		}
-
 		// Exact Building.fs + LightMapEmissive.glsl (Shaders For BLAYZ RUSSIA PC):
 		// BR dual-UV night lightmap emits with emissionStrength = 2.0 at night.
 
@@ -62,7 +38,7 @@ main(void)
 		vec4 lmLin = BR_SRGBtoLINEAR(t1);
 		float lightMapFade = dayNight * step(0.1, length(lmLin.rgb)) * lmLin.a;
 
-		vec3 baseLin = BR_SRGBtoLINEAR(vec4(snowBase, 1.0)).rgb * max(v_color.rgb, vec3(0.0));
+		vec3 baseLin = BR_SRGBtoLINEAR(vec4(snowBase, 1.0)).rgb * BR_ApplyPrelitTint(v_color.rgb, 0.7);
 		vec3 albedoLin = mix(baseLin, lmLin.rgb, lightMapFade);
 
 		float isFoliage = u_alphaRef.x > 0.01 ? 1.0 : 0.0;

@@ -41,6 +41,16 @@ add_executable(noclip_movement_tests NoClipMovementTests.cpp)
 set_target_properties(noclip_movement_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
 add_test(NAME noclip_movement_tests COMMAND noclip_movement_tests)
 
+add_executable(mesh_normals_tests MeshNormalsTests.cpp)
+target_include_directories(mesh_normals_tests PRIVATE ../src/extras/custom)
+set_target_properties(mesh_normals_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+add_test(NAME mesh_normals_tests COMMAND mesh_normals_tests)
+
+add_executable(texture_alpha_tests TextureAlphaTests.cpp)
+target_include_directories(texture_alpha_tests PRIVATE ../src/extras/custom)
+set_target_properties(texture_alpha_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+add_test(NAME texture_alpha_tests COMMAND texture_alpha_tests)
+
 add_executable(mobile_touch_math_tests MobileTouchMathTests.cpp)
 target_include_directories(mobile_touch_math_tests PRIVATE ../src/extras/custom)
 set_target_properties(mobile_touch_math_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
@@ -141,7 +151,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set(LIBRW_INSTALL OFF CACHE BOOL "No librw install in tests" FORCE)
     add_subdirectory(../vendor/librw ${CMAKE_CURRENT_BINARY_DIR}/librw-static)
     add_executable(sa_static_dff_tests
-        SAStaticDffTests.cpp ../src/extras/custom/SAStaticModel.cpp)
+        SAStaticDffTests.cpp ../src/extras/custom/SAStaticModel.cpp ../src/extras/custom/MeshNormals.cpp)
     target_compile_definitions(sa_static_dff_tests PRIVATE LIBRW)
     target_include_directories(sa_static_dff_tests PRIVATE ../src/extras/custom)
     target_link_libraries(sa_static_dff_tests PRIVATE librw::librw)
@@ -255,7 +265,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_executable(desktop_bpc_textures_tests
         DesktopBpcTexturesTests.cpp
         ../src/core/KeyGen.cpp
-        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/CustomZip.cpp
+        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
     target_include_directories(desktop_bpc_textures_tests PRIVATE
@@ -276,7 +286,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         ../src/extras/custom/CustomZones.cpp
         ../src/renderer/PlayerSkin.cpp
         ../src/core/KeyGen.cpp
-        ../src/extras/custom/CustomModels.cpp
+        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp
         ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp
         ../src/rw/TxdStore.cpp
@@ -295,7 +305,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_executable(android_bpc_archive_integration_tests
         AndroidBpcArchiveIntegrationTests.cpp
         ../src/core/KeyGen.cpp
-        ../src/extras/custom/CustomModels.cpp
+        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp
         ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp
         ../src/rw/TxdStore.cpp
@@ -448,7 +458,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_executable(desktop_bpc_collision_tests
         AndroidBpcArchiveIntegrationTests.cpp
         ../src/core/KeyGen.cpp
-        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/CustomZip.cpp
+        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp ../src/rw/TxdStore.cpp
         ../src/extras/custom/br/third_party/astc_decomp.cpp)
     target_include_directories(desktop_bpc_collision_tests PRIVATE
@@ -463,7 +473,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     add_test(NAME desktop_bpc_collision_tests COMMAND desktop_bpc_collision_tests)
 
     add_executable(collision_record_load_tests
-        CollisionRecordLoadTests.cpp ../src/core/FileLoader.cpp
+        CollisionRecordLoadTests.cpp ../src/core/FileLoader.cpp ../src/extras/custom/MeshNormals.cpp
         ../src/collision/ColModel.cpp ../src/collision/ColSphere.cpp ../src/collision/ColBox.cpp)
     target_include_directories(collision_record_load_tests PRIVATE
         ${REVC_TEST_INCLUDE_DIRS})
@@ -475,7 +485,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     set_target_properties(collision_record_load_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
     add_test(NAME collision_record_load_tests COMMAND collision_record_load_tests)
     add_executable(sa_vehicle_collision_load_tests
-        SAVehicleCollisionLoadTests.cpp ../src/core/FileLoader.cpp
+        SAVehicleCollisionLoadTests.cpp ../src/core/FileLoader.cpp ../src/extras/custom/MeshNormals.cpp
         ../src/collision/ColModel.cpp ../src/collision/ColSphere.cpp ../src/collision/ColBox.cpp)
     add_executable(sa_car_render_policy_tests
         SACarRenderPolicyTests.cpp ../src/modelinfo/VehicleModelInfo.cpp)
@@ -723,7 +733,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
             ../src/peds/Population.cpp
             ../src/peds/PedFight.cpp
             ../src/peds/PedType.cpp
-            ../src/core/FileLoader.cpp
+            ../src/core/FileLoader.cpp ../src/extras/custom/MeshNormals.cpp
             ../src/extras/custom/CustomWorld.cpp
             ../src/modelinfo/PedModelInfo.cpp
             ../src/modelinfo/ModelIndices.cpp
@@ -753,7 +763,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
         add_executable(${ipl_target}
             CustomWorldIplPlacementTests.cpp
             ../src/extras/custom/CustomWorld.cpp
-            ../src/core/FileLoader.cpp
+            ../src/core/FileLoader.cpp ../src/extras/custom/MeshNormals.cpp
             ../src/math/Matrix.cpp
             ../src/math/Vector.cpp
             ../src/math/Rect.cpp
@@ -783,7 +793,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
 
     add_executable(common_bpc_ped_anim_tests
         CommonBpcPedAnimTests.cpp
-        ../src/extras/custom/CustomModels.cpp
+        ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp
         ../src/extras/custom/CustomZip.cpp
         ../src/extras/custom/CustomCol.cpp
         ../src/rw/TxdStore.cpp
@@ -832,10 +842,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
     foreach(gfx_target br_graphics_parity_tests android_br_graphics_parity_tests)
         add_executable(${gfx_target}
             BrGraphicsParityTests.cpp
-            ../src/extras/custom/SAStaticModel.cpp
+            ../src/extras/custom/SAStaticModel.cpp ../src/extras/custom/MeshNormals.cpp
             ../src/extras/custom/CustomTimecycle.cpp
             ../src/extras/custom/CustomZones.cpp
-            ../src/extras/custom/CustomModels.cpp
+            ../src/extras/custom/CustomModels.cpp ../src/extras/custom/TextureAlpha.cpp
             ../src/extras/custom/CustomZip.cpp
             ../src/extras/custom/CustomCol.cpp
             ../src/extras/custom/br/third_party/astc_decomp.cpp
@@ -920,3 +930,10 @@ target_include_directories(graphics_presets_tests PRIVATE ../src/extras/custom)
 target_compile_definitions(graphics_presets_tests PRIVATE REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 set_target_properties(graphics_presets_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
 add_test(NAME graphics_presets_tests COMMAND graphics_presets_tests)
+
+# Stage 2: cascade shadow math (splits, region fit, strip mapping) and the
+# HDR/MSAA/cascades graphics configuration clamps.
+add_executable(csm_shadow_config_tests CsmShadowConfigTests.cpp)
+target_include_directories(csm_shadow_config_tests PRIVATE ../src/renderer)
+set_target_properties(csm_shadow_config_tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+add_test(NAME csm_shadow_config_tests COMMAND csm_shadow_config_tests)

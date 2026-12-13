@@ -34,6 +34,7 @@
 #include "CdStream.h"
 #include "DecodedAssetCache.h"
 #include "ResidentObjectCache.h"
+#include "TextureAlpha.h"
 #include "BackgroundAssetQueue.h"
 #include "SavehDiag.h"
 #ifdef CUSTOM_BPC_ARCHIVES
@@ -2117,10 +2118,20 @@ BuildTexture(const brtex::Texture &decoded, const char *name)
 {
 	// Never mutate a cached decode. Resample NPOT only for this GPU upload;
 	// the cache remains usable on either GL or Direct3D.
+	brtex::Texture alphaScratch;
+	const brtex::Texture *base = &decoded;
+	// Alpha textures: rebuild the mip chain with alpha-weighted filtering +
+	// RGB dilation (one-shot, sub-millisecond on typical texture sizes) so
+	// cutouts don't bleed black fringes.
+	if(decoded.hasAlpha && !decoded.alphaMipsReady){
+		alphaScratch = decoded;
+		texalpha::RebuildBrTexAlphaMips(alphaScratch);
+		base = &alphaScratch;
+	}
 	brtex::Texture pot;
-	const brtex::Texture *tex = &decoded;
-	if(!decoded.mips.empty() && !(brtex::isPot(decoded.mips[0].w) && brtex::isPot(decoded.mips[0].h))){
-		pot = decoded;
+	const brtex::Texture *tex = base;
+	if(!base->mips.empty() && !(brtex::isPot(base->mips[0].w) && brtex::isPot(base->mips[0].h))){
+		pot = *base;
 		brtex::makePot(pot);
 		tex = &pot;
 	}
@@ -2191,6 +2202,8 @@ BuildTexture(const brtex::Texture &decoded, const char *name)
 	texture->mask[0] = '\0';
 	RwTextureSetFilterMode(texture, levels > 1 ? rwFILTERLINEARMIPLINEAR : rwFILTERLINEAR);
 	RwTextureSetAddressing(texture, rwTEXTUREADDRESSWRAP);
+	// Anisotropy: applied at bind time by the GL3 backend (setTexture),
+	// which defaults every texture to min(16, device cap).
 	return texture;
 }
 
@@ -2707,6 +2720,13 @@ PrepareRawBtxOnWorker(const CustomSource &src, const std::string &name, const Bt
 		if(decodedCpu.mips.empty())
 			return std::shared_ptr<PreparedRawBtx>();
 
+		// Alpha-aware mip rebuild runs on this worker thread (never the main
+		// render thread): alpha-weighted downsampling + RGB dilation for
+		// textures whose btxFlags declare transparency.
+		decodedCpu.hasAlpha = (origFlags & 0x02u) != 0;
+		if(decodedCpu.hasAlpha)
+			texalpha::RebuildBrTexAlphaMips(decodedCpu);
+
 		const size_t nMips = decodedCpu.mips.size() > 16u ? 16u : decodedCpu.mips.size();
 		size_t totalBytes = 0;
 		for(size_t m = 0; m < nMips; m++)
@@ -2863,6 +2883,7 @@ ApplyRawBtxFlagsToTexture(RwTexture *texture, const PreparedRawBtx &raw, bool pr
 		texture->brFlags |= 0x04u;
 	else
 		texture->brFlags &= ~0x04u;
+	// Anisotropy: applied at bind time by the GL3 backend (setTexture).
 }
 
 static RwTexture *

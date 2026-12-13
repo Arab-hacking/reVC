@@ -1122,10 +1122,18 @@ static void*
 copyExtraVertColors(void *dst, void *src, int32 offset, int32)
 {
 	Geometry *dstGeo = (Geometry*)dst;
+	Geometry *srcGeo = (Geometry*)src;
 	RGBA *srcCols = *PLUGINOFFSET(RGBA*, src, offset);
 	if(srcCols && dstGeo->numVertices > 0){
 		RGBA *copy = rwNewT(RGBA, dstGeo->numVertices, MEMDUR_EVENT | ID_GEOMETRY);
-		memcpy(copy, srcCols, (size_t)dstGeo->numVertices * sizeof(RGBA));
+		// Vertex counts may differ (smooth-normal rebuilds split vertices):
+		// copy the overlap and zero-fill the tail instead of over-reading.
+		int32 n = dstGeo->numVertices;
+		if(srcGeo->numVertices < n)
+			n = srcGeo->numVertices;
+		memcpy(copy, srcCols, (size_t)n * sizeof(RGBA));
+		if(n < dstGeo->numVertices)
+			memset(copy + n, 0, (size_t)(dstGeo->numVertices - n) * sizeof(RGBA));
 		*PLUGINOFFSET(RGBA*, dst, offset) = copy;
 	}else{
 		*PLUGINOFFSET(RGBA*, dst, offset) = nil;

@@ -227,6 +227,13 @@ rasterCreateCameraTexture(Raster *raster)
 		natras->hasAlpha = 1;
 		natras->bpp = 2;
 		break;
+	case Raster::C16F:
+		natras->internalFormat = GL_RGBA16F;
+		natras->format = GL_RGBA;
+		natras->type = GL_FLOAT;
+		natras->hasAlpha = 1;
+		natras->bpp = 8;
+		break;
 	}
 
 	if(gl3Caps.gles){
@@ -250,35 +257,53 @@ rasterCreateCameraTexture(Raster *raster)
 	natras->numLevels = 1;
 	natras->autogenMipmap = (raster->format & (Raster::MIPMAP|Raster::AUTOMIPMAP)) == (Raster::MIPMAP|Raster::AUTOMIPMAP);
 
-	glGenTextures(1, &natras->texid);
-	uint32 prev = bindTexture(natras->texid);
-	glTexImage2D(GL_TEXTURE_2D, 0, natras->internalFormat,
-	             raster->width, raster->height,
-	             0, natras->format, natras->type, nil);
-	if(!gl3Caps.gles || gl3Caps.glversion >= 30)
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	natras->filterMode = Texture::LINEAR;
-	natras->addressU = Texture::CLAMP;
-	natras->addressV = Texture::CLAMP;
-	natras->maxAnisotropy = 1;
+	// HDR/MSAA scene target: one-shot multisample request from the game.
+	int32 msaaSamples = 0;
+	if(!gl3Caps.gles && gl3Caps.glversion >= 30)
+		msaaSamples = consumeNextRasterSamples();
+	natras->samples = msaaSamples;
 
-	bindTexture(prev);
+	glGenTextures(1, &natras->texid);
+	if(msaaSamples > 1){
+		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, natras->texid);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaaSamples,
+		                        natras->internalFormat,
+		                        raster->width, raster->height, GL_FALSE);
+		natras->filterMode = Texture::LINEAR;
+		natras->addressU = Texture::CLAMP;
+		natras->addressV = Texture::CLAMP;
+		natras->maxAnisotropy = 1;
+	}else{
+		uint32 prev = bindTexture(natras->texid);
+		glTexImage2D(GL_TEXTURE_2D, 0, natras->internalFormat,
+		             raster->width, raster->height,
+		             0, natras->format, natras->type, nil);
+		if(!gl3Caps.gles || gl3Caps.glversion >= 30)
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		natras->filterMode = Texture::LINEAR;
+		natras->addressU = Texture::CLAMP;
+		natras->addressV = Texture::CLAMP;
+		natras->maxAnisotropy = 1;
+		bindTexture(prev);
+	}
 
 
 	glGenFramebuffers(1, &natras->fbo);
 	bindFramebuffer(natras->fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, natras->texid, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+	                       msaaSamples > 1 ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D,
+	                       natras->texid, 0);
 	if(gl3Caps.gles && natras->internalFormat == GL_RGB &&
 	   glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE){
 		natras->internalFormat = GL_RGBA;
 		natras->format = GL_RGBA;
 		natras->bpp = 4;
 		raster->stride = raster->width * 4;
-		prev = bindTexture(natras->texid);
+		uint32 prev = bindTexture(natras->texid);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
 		             raster->width, raster->height,
 		             0, GL_RGBA, GL_UNSIGNED_BYTE, nil);
@@ -333,17 +358,28 @@ rasterCreateZbuffer(Raster *raster)
 
 		natras->autogenMipmap = 0;
 
+		int32 msaaSamples = (gl3Caps.glversion >= 30) ? consumeNextRasterSamples() : 0;
+		natras->samples = msaaSamples;
+
 		glGenTextures(1, &natras->texid);
-		uint32 prev = bindTexture(natras->texid);
-		glTexImage2D(GL_TEXTURE_2D, 0, natras->internalFormat,
-			     raster->width, raster->height,
-			     0, natras->format, natras->type, nil);
+		if(msaaSamples > 1){
+			// Multisample depth for the HDR/MSAA scene target; sized
+			// DEPTH24_STENCIL8 internal format (no format/type pair).
+			glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, natras->texid);
+			glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaaSamples,
+			                        GL_DEPTH24_STENCIL8,
+			                        raster->width, raster->height, GL_FALSE);
+		}else{
+			uint32 prev = bindTexture(natras->texid);
+			glTexImage2D(GL_TEXTURE_2D, 0, natras->internalFormat,
+				     raster->width, raster->height,
+				     0, natras->format, natras->type, nil);
+			bindTexture(prev);
+		}
 		natras->filterMode = 0;
 		natras->addressU = 0;
 		natras->addressV = 0;
 		natras->maxAnisotropy = 1;
-
-		bindTexture(prev);
 	}
 	natras->fbo = 0;
 	natras->fboMate = nil;
@@ -1067,6 +1103,7 @@ createNativeRaster(void *object, int32 offset, int32)
 	ras->unflippedKtx = 0;
 	ras->fbo = 0;
 	ras->fboMate = nil;
+	ras->samples = 0;
 	ras->backingStore = nil;
 	return object;
 }

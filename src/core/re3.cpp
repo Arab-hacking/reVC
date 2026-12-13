@@ -17,6 +17,7 @@
 #include "Timecycle.h"
 #ifdef RW_GL3
 #include "GL3Atmosphere.h"
+#include "GraphicsConfig.h"
 #endif
 #include "Clock.h"
 #include "World.h"
@@ -697,6 +698,12 @@ bool LoadINISettings()
 #ifdef RW_GL3
 	ReadIniIfExists("Rendering", "GL3Atmosphere", &GL3Atmosphere::Enabled);
 #endif
+	// HDR / MSAA / shadow cascades: absent keys keep the first-run defaults
+	// from GraphicsConfig.h (HDR=1, MSAA=4, 2 cascades).
+	ReadIniIfExists("Rendering", "HDR", &graphicsconfig::HdrEnabled());
+	ReadIniIfExists("Rendering", "MSAA", &graphicsconfig::MsaaSamples());
+	ReadIniIfExists("Rendering", "ShadowCascades", &graphicsconfig::ShadowCascades());
+	graphicsconfig::ClampAll();
 	ReadIniIfExists("Controller", "Method", &FrontEndMenuManager.m_ControlMethod);
 	ReadIniIfExists("General", "Language", &FrontEndMenuManager.m_PrefsLanguage);
 	ReadIniIfExists("Display", "ShowHud", &FrontEndMenuManager.m_PrefsShowHud);
@@ -930,6 +937,9 @@ void SaveINISettings()
 #endif
 	StoreIni("Graphics", "FrameLimiter", (uint8)(FrontEndMenuManager.m_PrefsFrameLimiter ? 1 : 0));
 	StoreIni("General", "SkinFile", FrontEndMenuManager.m_PrefsSkinFile, 256);
+	StoreIni("Rendering", "HDR", (int32)graphicsconfig::HdrEnabled());
+	StoreIni("Rendering", "MSAA", (int32)graphicsconfig::MsaaSamples());
+	StoreIni("Rendering", "ShadowCascades", (int32)graphicsconfig::ShadowCascades());
 	StoreIni("Controller", "Method", FrontEndMenuManager.m_ControlMethod);
 	StoreIni("General", "Language", FrontEndMenuManager.m_PrefsLanguage);
 	StoreIni("Display", "ShowHud", FrontEndMenuManager.m_PrefsShowHud);

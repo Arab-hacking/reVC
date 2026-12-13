@@ -138,6 +138,7 @@ int32 u_view;
 
 // Object
 int32 u_world;
+int32 u_normalMat;
 int32 u_ambLight;
 int32 u_lightParams;
 int32 u_lightPosition;
@@ -156,6 +157,9 @@ int32 u_localInvGamma = -1;
 int32 u_uvMatrix = -1;
 int32 u_shadowMatrix = -1;
 int32 u_shadowParams = -1;
+int32 u_csmMatrices = -1;
+int32 u_csmParams = -1;
+int32 u_csmSplits = -1;
 int32 u_sceneLightPosRad = -1;
 int32 u_sceneLightColor = -1;
 int32 u_sceneLightDir = -1;
@@ -581,7 +585,7 @@ resolveWrapMode(uint32 addressing)
 }
 
 static void
-setFilterMode(uint32 stage, int32 filter, int32 maxAniso = 1)
+setFilterMode(uint32 stage, int32 filter, int32 maxAniso = -1)
 {
 	if(rwStateCache.texstage[stage].filter != (Texture::FilterMode)filter){
 		rwStateCache.texstage[stage].filter = (Texture::FilterMode)filter;
@@ -599,7 +603,9 @@ setFilterMode(uint32 stage, int32 filter, int32 maxAniso = 1)
 				}
 				natras->filterMode = filter;
 			}
-			if(natras->maxAnisotropy != maxAniso){
+			// maxAniso < 0 means "leave the anisotropy untouched"
+			// (TEXTUREFILTER renderstate changes only the filter mode).
+			if(maxAniso >= 1 && natras->maxAnisotropy != maxAniso){
 				setActiveTexture(stage);
 				if(GLAD_GL_EXT_texture_filter_anisotropic)
 					glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, (float)maxAniso);
@@ -775,7 +781,16 @@ setTexture(int32 stage, Texture *tex)
 		return;
 	}
 	setRasterStageOnly(stage, tex->raster);
-	setFilterMode(stage, tex->getFilter(), tex->getMaxAnisotropy());
+	// Anisotropic filtering default: any texture that never opted in through
+	// the anisotropy plugin gets min(16, device cap) — one hook covers every
+	// sampler (custom BTX/ASTC included) without per-call-site wiring.
+	int32 aniso = tex->getMaxAnisotropy();
+	if(aniso <= 1){
+		int32 def = (int32)maxAnisotropy;	// device cap, set at init
+		if(def > 16) def = 16;
+		aniso = def > 1 ? def : 1;
+	}
+	setFilterMode(stage, tex->getFilter(), aniso);
 	setAddressU(stage, tex->getAddressU());
 	setAddressV(stage, tex->getAddressV());
 }
@@ -1085,6 +1100,27 @@ setWorldMatrix(Matrix *mat)
 {
 	convMatrix(&uniformObject.world, mat);
 	setUniform(u_world, &uniformObject.world);
+
+	// Normal matrix: inverse-transpose of the upper-left 3x3, row-major.
+	// Skewed world matrices (terrain, scaled objects) need this for correct
+	// light response; identity for orthonormal matrices.
+	float *m = (float*)&uniformObject.world;
+	float a = m[0], b = m[1], c = m[2];
+	float d = m[4], e = m[5], f = m[6];
+	float g = m[8], h = m[9], i = m[10];
+	float det = a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g);
+	if(det != 0.0f && det == det){
+		float inv = 1.0f / det;
+		float n[9] = {
+			(e*i - f*h) * inv, (f*g - d*i) * inv, (d*h - e*g) * inv,
+			(c*h - b*i) * inv, (a*i - c*g) * inv, (b*g - a*h) * inv,
+			(b*f - c*e) * inv, (c*d - a*f) * inv, (a*e - b*d) * inv
+		};
+		setUniform(u_normalMat, n);
+	}else{
+		static const float idn[9] = { 1,0,0, 0,1,0, 0,0,1 };
+		setUniform(u_normalMat, (void*)idn);
+	}
 	objectDirty = 1;
 }
 
@@ -1558,6 +1594,8 @@ setFrameBuffer(Camera *cam)
 			if(natfb->fbo){
 				if(gl3Caps.gles)
 					glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, natzb->texid);
+				else if(natzb->samples > 1)
+					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, natzb->texid, 0);
 				else
 					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, natzb->texid, 0);
 			}
@@ -2255,6 +2293,7 @@ initOpenGL(void)
 	u_proj = registerUniform("u_proj", UNIFORM_MAT4);
 	u_view = registerUniform("u_view", UNIFORM_MAT4);
 	u_world = registerUniform("u_world", UNIFORM_MAT4);
+	u_normalMat = registerUniform("u_normalMat", UNIFORM_MAT3);
 	u_ambLight = registerUniform("u_ambLight", UNIFORM_VEC4);
 	u_lightParams = registerUniform("u_lightParams", UNIFORM_VEC4, MAX_LIGHTS);
 	u_lightPosition = registerUniform("u_lightPosition", UNIFORM_VEC4, MAX_LIGHTS);
@@ -2277,6 +2316,9 @@ initOpenGL(void)
 	u_uvMatrix = registerUniform("u_uvMatrix", UNIFORM_MAT4);
 	u_shadowMatrix = registerUniform("u_shadowMatrix", UNIFORM_MAT4);
 	u_shadowParams = registerUniform("u_shadowParams", UNIFORM_VEC4);
+	u_csmMatrices = registerUniform("u_csmMatrices", UNIFORM_MAT4, 3);
+	u_csmParams = registerUniform("u_csmParams", UNIFORM_VEC4, 3);
+	u_csmSplits = registerUniform("u_csmSplits", UNIFORM_VEC4);
 	u_sceneLightPosRad = registerUniform("u_sceneLightPosRad", UNIFORM_VEC4, MAX_LIGHTS);
 	u_sceneLightColor = registerUniform("u_sceneLightColor", UNIFORM_VEC4, MAX_LIGHTS);
 	u_sceneLightDir = registerUniform("u_sceneLightDir", UNIFORM_VEC4, MAX_LIGHTS);
@@ -2312,7 +2354,11 @@ initOpenGL(void)
 	setUniform(u_localInvGamma, one4);
 	setUniform(u_uvMatrix, idmat);
 	setUniform(u_shadowMatrix, idmat);
+	float idmat3[9] = { 1,0,0, 0,1,0, 0,0,1 };
+	setUniform(u_normalMat, idmat3);
 	setUniform(u_shadowParams, zero4);
+	// CSM: zero cascades -> world shaders skip shadow sampling entirely.
+	setUniform(u_csmSplits, zero4);
 	setUniform(u_sceneLightPosRad, zeroLights);
 	setUniform(u_sceneLightColor, zeroLights);
 	setUniform(u_sceneLightDir, zeroLights);
@@ -2523,7 +2569,8 @@ isShadowPass(void)
 
 bool32
 beginShadowPass(const float32 *lightView, const float32 *lightProj,
-                float32 strength, float32 normalBias, float32 fadeRadius)
+                float32 strength, float32 normalBias, float32 fadeRadius,
+                int32 viewportY, int32 viewportH)
 {
 	if(strength <= 0.001f || !ensureShadowFbo()){
 		disableShadowMap();
@@ -2555,7 +2602,10 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	s_savedShadowFbo = currentFramebuffer;
 
 	bindFramebuffer(s_shadowFbo);
-	glViewport(0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+	if(viewportY < 0) viewportY = 0;
+	if(viewportH <= 0 || viewportY + viewportH > SHADOW_MAP_SIZE)
+		viewportH = SHADOW_MAP_SIZE - viewportY;
+	glViewport(0, viewportY, SHADOW_MAP_SIZE, viewportH);
 	glGlobals.presentWidth = -1;
 	glGlobals.presentHeight = -1;
 
@@ -2576,7 +2626,11 @@ beginShadowPass(const float32 *lightView, const float32 *lightProj,
 	glEnable(GL_POLYGON_OFFSET_FILL);
 	glPolygonOffset(1.8f, 3.5f);
 	glDepthMask(GL_TRUE);
+	// Clear only this cascade's strip (glClear ignores the viewport).
+	glScissor(0, viewportY, SHADOW_MAP_SIZE, viewportH);
+	glEnable(GL_SCISSOR_TEST);
 	glClear(GL_DEPTH_BUFFER_BIT);
+	glDisable(GL_SCISSOR_TEST);
 
 	setViewMatrix((float32*)lightView);
 	setProjectionMatrix((float32*)lightProj);
@@ -2619,6 +2673,43 @@ endShadowPass(void)
 	s_shadowEnabled = 1;
 	setUniform(u_shadowMatrix, s_pendingShadowMatrix);
 	setUniform(u_shadowParams, s_pendingShadowParams);
+}
+
+void
+setShadowCascades(int32 count, const float32 *matrices,
+                  const float32 *splits, const float32 *regionParams)
+{
+	if(count < 1) count = 1;
+	if(count > 3) count = 3;
+	// Buffers are always 3 entries wide; unused slots carry identity/zero.
+	setUniform(u_csmMatrices, (void*)matrices);
+	setUniform(u_csmParams, (void*)regionParams);
+	float32 s[4] = { splits[0], splits[1], splits[2], (float32)count };
+	setUniform(u_csmSplits, s);
+}
+
+void
+bindExternalFramebuffer(uint32 fbo)
+{
+	bindFramebuffer(fbo);
+}
+
+static int32 s_nextRasterSamples = 0;
+
+void
+setNextRasterSamples(int32 samples)
+{
+	s_nextRasterSamples = samples;
+}
+
+int32
+consumeNextRasterSamples(void)
+{
+	int32 s = s_nextRasterSamples;
+	s_nextRasterSamples = 0;
+	if(s < 1) return 0;
+	if(s > 16) s = 16;
+	return s;
 }
 
 void

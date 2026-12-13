@@ -1,5 +1,6 @@
 #ifdef LIBRW
 #include "SAStaticModel.h"
+#include "MeshNormals.h"
 #include <rw.h>
 #include <cctype>
 #include <cmath>
@@ -619,6 +620,7 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
     // uninstancer (or a pipeline for another platform).
     int totalVertices = 0, totalTriangles = 0, uvSets = 0;
     bool hasExtraColors = false;
+    bool needsSmoothNormals = false;
     rw::uint32 flags = rw::Geometry::POSITIONS;
     for(size_t p = 0; p < parts.size(); p++){
         rw::Atomic *a = parts[p].atomic;
@@ -655,6 +657,8 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
             return Fail(error, "missing prelight colors");
         if(rw::getExtraVertColors(g) != nil)
             hasExtraColors = true;
+        if(meshnormals::NeedsSmoothNormals(g))
+            needsSmoothNormals = true;
         totalVertices += g->numVertices;
         totalTriangles += parts[p].triangles;
         if(uvSets < g->numTexCoordSets) uvSets = g->numTexCoordSets;
@@ -792,12 +796,22 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
         }
         vbase += g->numVertices;
     }
+    // Any part without real normals: rebuild the flattened mesh with
+    // angle-weighted smooth normals and crease-aware vertex splits
+    // (fields/hills come out smooth, building edges stay sharp).
+    if(needsSmoothNormals){
+        rw::Geometry *smoothed = meshnormals::BuildSmoothNormalsGeometry(merged);
+        if(smoothed){
+            merged->destroy();
+            merged = smoothed;
+        }
+    }
     // Calculate bounds from the *baked* vertices. librw's generic helper
     // initializes extrema to +/-1e6, which can give wrong bounds for an
     // unusually large frame offset (and thus prematurely cull the object).
     const rw::V3d *verts = merged->morphTargets[0].vertices;
     rw::V3d lo = verts[0], hi = verts[0];
-    for(int i = 1; i < totalVertices; i++){
+    for(int i = 1; i < merged->numVertices; i++){
         if(verts[i].x < lo.x) lo.x = verts[i].x;
         if(verts[i].y < lo.y) lo.y = verts[i].y;
         if(verts[i].z < lo.z) lo.z = verts[i].z;
@@ -807,7 +821,7 @@ rw::Atomic *TakeAtomic(rw::Clump *clump, const char **error)
     }
     rw::V3d center = rw::scale(rw::add(lo, hi), 0.5f);
     double maxRadiusSq = 0;
-    for(int i = 0; i < totalVertices; i++){
+    for(int i = 0; i < merged->numVertices; i++){
         const double x = (double)verts[i].x - center.x;
         const double y = (double)verts[i].y - center.y;
         const double z = (double)verts[i].z - center.z;

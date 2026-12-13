@@ -49,33 +49,6 @@ main(void)
 	vec3 V = toEye * inversesqrt(max(dot(toEye, toEye), 1.0e-6));
 	float envCoef = clamp(shininess, 0.0, 1.0);
 
-	if(u_atmosphere.x >= 1.5){
-		vec3 mRefl = reflect(-V, N);
-		vec2 mEnvUV = (u_texMatrix * vec4(mRefl, 1.0)).xy;
-		vec3 mEnvTex = pow(max(texture(tex1, mEnvUV).rgb, vec3(0.0)), vec3(0.8)) * v_envColor.rgb;
-		float mNoV = clamp(abs(dot(V, N)), 0.0, 1.0);
-		float mFres = clamp(pow(1.0 - mNoV, 3.5), 0.15, 0.70);
-		float mSunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
-		vec3 mL = mSunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(mSunLen2) : vec3(0.0, 0.0, 1.0);
-		float mDay = smoothstep(-0.04, 0.20, mL.z);
-		vec3 mH = normalize(mL + V);
-		float mSunSpec = pow(max(dot(N, mH), 0.0), 50.0) * 0.40 * mDay * envCoef;
-		vec3 mSpec = (mEnvTex * (mFres * envCoef) + vec3(mSunSpec * 0.5)) * visibility;
-		vec3 mBase = BR_ShadeMobileWorldLinear(texCol.rgb, v_color.rgb, v_worldPos, v_worldNormal, 0.0);
-		vec4 mOut;
-		if(outAlpha >= 0.98){
-			mOut.rgb = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mBase, visibility) + mSpec);
-			mOut.a = outAlpha;
-		}else{
-			vec3 mGradedBase = BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mBase, visibility));
-			vec3 mGradedSpec = BR_ApplyMobileColorGrade(mSpec);
-			mOut.rgb = clamp(mGradedBase * outAlpha + mGradedSpec * fba, 0.0, 1.0);
-			mOut.a = clamp(outAlpha + br_luminance(mGradedSpec) * 0.35 * (1.0 - outAlpha), 0.0, 1.0);
-		}
-		FRAGCOLOR(mOut);
-		return;
-	}
-
 	float smoothness = mix(0.25, 0.92, envCoef);
 	float linRough = 1.0 - smoothness;
 	float ggxAlpha = max(1.0e-4, linRough * linRough);

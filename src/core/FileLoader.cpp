@@ -37,6 +37,7 @@
 #include "CustomWorld.h"
 #ifdef LIBRW
 #include "SAStaticModel.h"
+#include "MeshNormals.h"
 #endif
 #endif
 #include "MemoryHeap.h"
@@ -607,10 +608,28 @@ CFileLoader::FindRelatedModelInfoCB(RpAtomic *atomic, void *data)
 }
 
 #ifdef LIBRW
+// Angle-weighted smooth normals for geometries that ship without usable
+// normals (stub (0,0,1) or the NORMALS flag missing). Runs on every loaded
+// clump; meshes that already have normals pass a single flag check.
+static RpAtomic*
+FixClumpNormalsCB(RpAtomic *atomic, void*)
+{
+	rw::Geometry *g = atomic ? atomic->geometry : nil;
+	if(g == nil || !meshnormals::NeedsSmoothNormals(g))
+		return atomic;
+	rw::Geometry *smoothed = meshnormals::BuildSmoothNormalsGeometry(g);
+	if(smoothed){
+		atomic->setGeometry(smoothed, 0);	// addrefs new, releases old
+		smoothed->destroy();			// drop our creation ref
+	}
+	return atomic;
+}
+
 void
 InitClump(RpClump *clump)
 {
 	RpClumpForAllAtomics(clump, ConvertPlatformAtomic, nil);
+	RpClumpForAllAtomics(clump, FixClumpNormalsCB, nil);
 }
 #else
 #define InitClump(clump)

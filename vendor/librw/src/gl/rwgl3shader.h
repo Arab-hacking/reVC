@@ -14,7 +14,8 @@ enum UniformType
 	UNIFORM_NA,	// managed by the user
 	UNIFORM_VEC4,
 	UNIFORM_IVEC4,
-	UNIFORM_MAT4
+	UNIFORM_MAT4,
+	UNIFORM_MAT3
 };
 
 struct Uniform

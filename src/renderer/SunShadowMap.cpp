@@ -3,6 +3,7 @@
 #include "SunShadowMap.h"
 #include "SunShadowMath.h"
 #include "GL3Atmosphere.h"
+#include "GraphicsConfig.h"
 #include "main.h"
 #include "Game.h"
 #include "Clock.h"
@@ -408,12 +409,28 @@ CSunShadowMap::Render(void)
 	graphicspresets::GetSunShadowDistances(shadowTier, isAndroid,
 		shadowHalfExtent, shadowMaxDist, casterMargin);
 
-	SunShadowMath::ShadowSetup setup = SunShadowMath::ComputeSunShadowSetup(
+	// --- Cascade shadow splits (2 default, 3 via reVC.ini) ---
+	const int cascadeCount = graphicsconfig::ShadowCascades();
+	float csmSplits[3];
+	SunShadowMath::ComputeCascadeSplits(1.0f, shadowMaxDist, cascadeCount, 0.85f, csmSplits);
+	int regionY[3];
+	int regionH[3];
+	for(int ci = 0; ci < cascadeCount; ci++){
+		regionY[ci] = (ci * rw::gl3::SHADOW_MAP_SIZE) / cascadeCount;
+		regionH[ci] = ((ci + 1) * rw::gl3::SHADOW_MAP_SIZE) / cascadeCount - regionY[ci];
+	}
+
+	// First cascade decides overall validity (sun elevation / fade are shared).
+	SunShadowMath::ShadowSetup setup = SunShadowMath::ComputeCascadeSunSetup(
 		SunShadowMath::MakeVec3(sunDir.x, sunDir.y, sunDir.z),
 		SunShadowMath::MakeVec3(camPos.x, camPos.y, camPos.z),
 		SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
-		shadowHalfExtent,
-		shadowMaxDist,
+		1.0f,
+		csmSplits[0],
+		48.0f,
+		220.0f,
+		rw::gl3::SHADOW_MAP_SIZE,
+		regionH[0],
 		rw::gl3::SHADOW_MAP_SIZE);
 
 	float strength = Max(rawShad, 0.72f) * setup.fadeStrength * cloudFactor;
@@ -423,15 +440,50 @@ CSunShadowMap::Render(void)
 		return;
 	}
 
-	if(!rw::gl3::beginShadowPass(
-		setup.lightView,
-		setup.lightProj,
-		Min(1.0f, strength),
-		0.075f,
-		setup.halfExtentXY)){
-		s_haveCachedShadow = false;
-		return;
+	float csmMatrices[3][16];
+	float csmParams[3][4];
+	for(int ci = 0; ci < 3; ci++){
+		memset(csmMatrices[ci], 0, sizeof(csmMatrices[ci]));
+		memset(csmParams[ci], 0, sizeof(csmParams[ci]));
+		csmMatrices[ci][0] = csmMatrices[ci][5] = csmMatrices[ci][10] = csmMatrices[ci][15] = 1.0f;
 	}
+	float prevSliceNear = 1.0f;
+
+	// Each cascade renders into its horizontal strip of the shared map.
+	for(int ci = 0; ci < cascadeCount; ci++){
+		if(ci > 0){
+			setup = SunShadowMath::ComputeCascadeSunSetup(
+				SunShadowMath::MakeVec3(sunDir.x, sunDir.y, sunDir.z),
+				SunShadowMath::MakeVec3(camPos.x, camPos.y, camPos.z),
+				SunShadowMath::MakeVec3(camFwd.x, camFwd.y, camFwd.z),
+				prevSliceNear,
+				csmSplits[ci],
+				48.0f,
+				220.0f,
+				rw::gl3::SHADOW_MAP_SIZE,
+				regionH[ci],
+				rw::gl3::SHADOW_MAP_SIZE);
+		}
+		prevSliceNear = csmSplits[ci];
+		if(!setup.active)
+			continue;
+
+		if(!rw::gl3::beginShadowPass(
+			setup.lightView,
+			setup.lightProj,
+			Min(1.0f, strength),
+			0.075f,
+			setup.halfExtentXY,
+			regionY[ci],
+			regionH[ci])){
+			s_haveCachedShadow = false;
+			rw::gl3::disableShadowMap();
+			return;
+		}
+		memcpy(csmMatrices[ci], setup.shadowMatrix, sizeof(setup.shadowMatrix));
+		csmParams[ci][0] = (float)regionH[ci] / (float)rw::gl3::SHADOW_MAP_SIZE;
+		csmParams[ci][1] = (float)regionY[ci] / (float)rw::gl3::SHADOW_MAP_SIZE;
+
 
 	CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
 	float prevCullComps = CVisibilityPlugins::ms_cullCompsDist;
@@ -443,7 +495,9 @@ CSunShadowMap::Render(void)
 
 	// The light-space square rotates with sun azimuth. Use its conservative world-axis
 	// bounds plus the caster reach, otherwise diagonal angles clip edge casters.
-	const float scanExtent = SunShadowMath::GetShadowCasterScanExtent(setup.halfExtentXY, casterMargin);
+	// Strips are twice as wide as tall: scan with the larger half-extent.
+	const float scanExtent = SunShadowMath::GetShadowCasterScanExtent(
+		Max(setup.halfExtentX, setup.halfExtentXY), casterMargin);
 	const float minWorldX = setup.focusWorld.x - scanExtent;
 	const float maxWorldX = setup.focusWorld.x + scanExtent;
 	const float minWorldY = setup.focusWorld.y - scanExtent;
@@ -503,6 +557,9 @@ CSunShadowMap::Render(void)
 	CVisibilityPlugins::ms_cullCompsDist = prevCullComps;
 
 	rw::gl3::endShadowPass();
+	}
+
+	rw::gl3::setShadowCascades(cascadeCount, &csmMatrices[0][0], csmSplits, &csmParams[0][0]);
 	s_haveCachedShadow = true;
 	s_lastShadowCamPos = camPos;
 	s_sunShadowActive = true;

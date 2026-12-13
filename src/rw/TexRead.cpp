@@ -87,8 +87,10 @@ RwTextureGtaStreamRead(RwStream *stream)
 #endif
 
 #ifdef ANISOTROPIC_FILTERING
-	if(tex && RpAnisotGetMaxSupportedMaxAnisotropy() > 1)	// BUG? this was RpAnisotTextureGetMaxAnisotropy, but that doesn't make much sense
-		RpAnisotTextureSetMaxAnisotropy(tex, RpAnisotGetMaxSupportedMaxAnisotropy());
+	if(tex && RpAnisotGetMaxSupportedMaxAnisotropy() > 1){	// BUG? this was RpAnisotTextureGetMaxAnisotropy, but that doesn't make much sense
+		RwInt8 maxAniso = RpAnisotGetMaxSupportedMaxAnisotropy();
+		RpAnisotTextureSetMaxAnisotropy(tex, maxAniso > 16 ? 16 : maxAniso);
+	}
 #endif
 
 	return tex;

@@ -25,8 +25,11 @@ uniform vec4 u_sunMaterial;	// rgb: directional timecycle colour, a: shadow stre
 uniform vec4 u_atmosphere;	// x: enabled, y: clouds, z: fogginess, w: dayNightBalance
 uniform vec4 u_skyAmbient;	// rgb: sky ambient colour, a: ACES whitePoint
 uniform vec4 u_localInvGamma;	// x: gamma exponent
-uniform mat4 u_shadowMatrix;	// directional sun lightProj * lightView
+uniform mat4 u_shadowMatrix;	// directional sun lightProj * lightView (legacy single-cascade)
 uniform vec4 u_shadowParams;	// x: strength, y: 1/mapSize, z: normalBias, w: fadeRadius
+uniform mat4 u_csmMatrices[3];	// per-cascade lightProj * lightView
+uniform vec4 u_csmParams[3];	// x: region scale Y, y: region offset Y (strip layout)
+uniform vec4 u_csmSplits;	// x,y: cascade split distances (world), w: cascade count
 uniform vec4 u_sceneLightPosRad[8]; // xyz: world pos, w: radius
 uniform vec4 u_sceneLightColor[8];  // rgb: linear intensity
 uniform vec4 u_sceneLightDir[8];    // xyz: cone dir, w: >0.5 for directional spotlight
@@ -125,14 +128,6 @@ vec3 BR_TonemapAces(vec3 hdrLinear, float whitePoint, float gamma)
 	return ldr;
 }
 
-vec3 BR_ApplyMobileColorGrade(vec3 c)
-{
-	vec3 g = pow(clamp(c, 0.0, 1.0), vec3(u_localInvGamma.x));
-	if(u_postfxContrast.w > 0.5)
-		g = BR_ApplyColorGradeMatrix(g);
-	return g;
-}
-
 void BR_CheckClipPlane(vec3 worldPos)
 {
 	if(dot(u_clipPlane.xyz, u_clipPlane.xyz) > 0.001){
@@ -183,8 +178,6 @@ float AtmosphereVisibility(vec3 worldPos, float oldVisibility)
 	float d = length(worldPos - u_eye.xyz);
 	float span = max(u_fogEnd - u_fogStart, 1.0);
 	float t = clamp((d - u_fogStart) / span, 0.0, 1.0);
-	if(u_atmosphere.x >= 1.5)
-		return 1.0 - t;
 	float weather = clamp(0.7*clamp(u_atmosphere.y, 0.0, 1.0) +
 	                      0.6*clamp(u_atmosphere.z, 0.0, 1.0), 0.0, 1.0);
 	float density = 1.0 + 1.2*weather;
@@ -217,8 +210,10 @@ vec3 ResolveWorldNormal(vec3 worldPos, vec3 worldNormal, out float hasVertNormal
 	return vec3(0.0, 0.0, 1.0);
 }
 
-// 9-tap rotated Poisson PCF directional sun shadow lookup on desktop;
-// 4-tap rotated Poisson PCF on mobile (u_atmosphere.x >= 1.5).
+// Cascade-aware sun shadows: the cascade is picked by camera distance, each
+// cascade owns a horizontal strip of the shared map, PCF is a 16-tap
+// golden-angle (Poisson-style) disc with per-pixel rotation, and the depth
+// bias is slope-scaled.
 float SampleSunShadow(vec3 worldPos, vec3 N)
 {
 	float sunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
@@ -226,37 +221,17 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 	float ndotl = clamp(dot(N, L), 0.0, 1.0);
 	float slope = 1.0 - ndotl;
 
-	if(u_atmosphere.x >= 1.5){
-		float s2 = slope * slope;
-		float s4 = s2 * s2;
-		if(u_shadowParams.x <= 0.001)
-			return 1.0;
-		vec3 mBiased = worldPos + N * (u_shadowParams.z * (0.45 + 1.15 * slope))
-		                        + L * (u_shadowParams.z * 0.35);
-		vec4 mSc = u_shadowMatrix * vec4(mBiased, 1.0);
-		vec3 mProj = (mSc.xyz / max(mSc.w, 1.0e-5)) * 0.5 + 0.5;
-		vec2 mEdge = abs(mProj.xy * 2.0 - 1.0);
-		float mMaxEdge = max(mEdge.x, mEdge.y);
-		if(mMaxEdge >= 0.992 || mProj.z <= 0.0005 || mProj.z >= 0.9995)
-			return 1.0;
-		float mFade = smoothstep(0.992, 0.82, mMaxEdge);
-		float mRad = max(u_shadowParams.y * 1.10, 0.0005);
-		float mZRef = mProj.z - max(0.0018 * s4, 0.0001);
-		float mVis = 0.0;
-		mVis += (mZRef <= texture(tex5, mProj.xy + vec2(-0.94201624, -0.39906216) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex5, mProj.xy + vec2( 0.94558609, -0.76890725) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex5, mProj.xy + vec2(-0.09418410,  0.92938870) * mRad).r) ? 1.0 : 0.0;
-		mVis += (mZRef <= texture(tex5, mProj.xy + vec2( 0.34495938,  0.29387760) * mRad).r) ? 1.0 : 0.0;
-		mVis *= 0.25;
-		float mapShadowVis = 1.0 - clamp(u_shadowParams.x, 0.0, 1.0) * 0.55 * (1.0 - mVis);
-		return mix(1.0, mapShadowVis, mFade);
-	}
-
-	if(u_shadowParams.x <= 0.001)
+	if(u_shadowParams.x <= 0.001 || u_csmSplits.w < 0.5)
 		return 1.0;
+
+	float camDist = length(worldPos - u_eye.xyz);
+	int cascade = camDist < u_csmSplits.x ? 0 : (camDist < u_csmSplits.y ? 1 : 2);
+	if(float(cascade) >= u_csmSplits.w)
+		return 1.0;
+
 	vec3 biasedPos = worldPos + N * (u_shadowParams.z * (0.45 + 1.15 * slope))
 	                          + L * (u_shadowParams.z * 0.35);
-	vec4 sc = u_shadowMatrix * vec4(biasedPos, 1.0);
+	vec4 sc = u_csmMatrices[cascade] * vec4(biasedPos, 1.0);
 	vec3 proj = (sc.xyz / max(sc.w, 1.0e-5)) * 0.5 + 0.5;
 	vec2 edge = abs(proj.xy * 2.0 - 1.0);
 	float maxEdge = max(edge.x, edge.y);
@@ -264,26 +239,29 @@ float SampleSunShadow(vec3 worldPos, vec3 N)
 		return 1.0;
 	float cascadeFade = smoothstep(0.995, 0.80, maxEdge);
 
+	// Map the cascade's NDC into its strip of the shared shadow map.
+	vec2 uv = vec2(proj.x, u_csmParams[cascade].y + proj.y * u_csmParams[cascade].x);
+
+	// Slope-scaled depth bias (plus a small constant term).
+	float depthBias = 0.0006 + 0.0035 * slope;
+
 	float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	float cs = cos(ang);
 	float sn = sin(ang);
 	mat2 rot = mat2(cs, sn, -sn, cs);
 	float rad = max(u_shadowParams.y * 1.85, 0.0005);
-	float s2 = slope * slope;
-	float s4 = s2 * s2;
-	float zRef = proj.z - max(0.0014 * s4, 0.00012);
+	float zRef = proj.z - depthBias;
 
+	// 16-tap golden-angle disc (Poisson-style distribution), rotated per pixel.
 	float vis = 0.0;
-	vis += (zRef <= texture(tex5, proj.xy).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.94201624, -0.39906216)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.94558609, -0.76890725)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.09418410, -0.92938870)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.34495938,  0.29387760)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.91588581,  0.45771432)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2(-0.38277543,  0.27676845)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.97484398,  0.75648379)) * rad).r) ? 1.0 : 0.0;
-	vis += (zRef <= texture(tex5, proj.xy + (rot * vec2( 0.44323325, -0.97511554)) * rad).r) ? 1.0 : 0.0;
-	vis *= (1.0 / 9.0);
+	for(int t = 0; t < 16; t++){
+		float ft = float(t) + 0.5;
+		float r = sqrt(ft * (1.0 / 16.0));
+		float a = ft * 2.39996323;
+		vec2 off = rot * vec2(cos(a), sin(a)) * r;
+		vis += (zRef <= texture(tex5, uv + off * rad).r) ? 1.0 : 0.0;
+	}
+	vis *= (1.0 / 16.0);
 	return mix(1.0, vis, clamp(u_shadowParams.x, 0.0, 1.0) * cascadeFade);
 }
 
@@ -371,12 +349,28 @@ float BR_DecodeAlbedoAO(vec3 albedo)
 	return br_saturate(br_luminance(albedo) * (1.0 / BR_MIN_PBR_ALBEDO)) * 0.9 + 0.1;
 }
 
+// Daytime prelit balance: keep the authored hue but roll off over-bright
+// vertex colours so roads and fields stop burning out under the modern sun
+// model. strength 0.7 on the desktop world path (see ShadeWorldSurfaceEx).
+vec3 BR_ApplyPrelitTint(vec3 prelit, float strength)
+{
+	float lum = br_luminance(prelit);
+	vec3 tint = prelit / max(lum, 0.05);
+	tint = min(tint, vec3(1.5));
+	float lumGain = mix(1.0, clamp(lum / 0.85, 0.25, 1.10), strength);
+	return clamp(tint * lumGain, 0.0, 1.5);
+}
+
 vec3 BR_GetSkySHDiffuse(vec3 normal, vec3 sunAmbientColor)
 {
+	float h = clamp(normal.z * 0.5 + 0.5, 0.0, 1.0);
 	float normBlend = max(normal.z, 0.0) * 0.5 + 0.5;
 	float peak = max(sunAmbientColor.x, max(sunAmbientColor.y, sunAmbientColor.z));
 	vec3 sunSkyColor = mix(vec3(peak), sunAmbientColor, normBlend);
-	return sunSkyColor * normBlend;
+	// sky term unchanged; downward-facing normals gain a warm ground bounce
+	vec3 sky = sunSkyColor * normBlend;
+	vec3 groundBounce = sunAmbientColor * vec3(0.42, 0.40, 0.36) * (1.0 - h);
+	return sky + groundBounce;
 }
 
 vec3 BR_DecodeSpecularColor(float reflectance, float metalness, vec3 albedo)
@@ -555,89 +549,10 @@ vec3 SunMaterialLighting(vec3 worldPos, vec3 worldNormal, out float selfShade)
 	return 0.2 * u_sunMaterial.rgb * day * (diffuse + mix(0.4, 0.12, cloud)*specular);
 }
 
-vec3 BR_ShadeMobileWorldLinear(
-	vec3 texSrgb, vec3 vertColor, vec3 worldPos, vec3 worldNormal, float isSkinDynamic)
-{
-	float hasVertNormal;
-	vec3 N = ResolveWorldNormal(worldPos, worldNormal, hasVertNormal);
-	float isFoliage = (isSkinDynamic < 0.5 && u_alphaRef.x > 0.01) ? 1.0 : 0.0;
-	if(isFoliage > 0.5 && hasVertNormal < 0.5)
-		N = normalize(mix(N, vec3(0.0, 0.0, 1.0), 0.70));
-
-	float sunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
-	vec3 L = sunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(sunLen2) : vec3(0.0, 0.0, 1.0);
-	float day = smoothstep(-0.04, 0.20, L.z);
-	float highSun = smoothstep(0.02, 0.55, L.z);
-	float cloud = clamp(u_atmosphere.y, 0.0, 1.0);
-
-	float shadowVis = day > 0.001 ? SampleSunShadow(worldPos, N) : 1.0;
-
-	float hemi = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
-	vec3 daySkyAmb = mix(vec3(0.84, 0.85, 0.88), vec3(0.92, 0.94, 0.98), highSun);
-	vec3 skyTint = mix(daySkyAmb, clamp(u_skyAmbient.rgb * 1.35, vec3(0.55), vec3(1.04)), 0.30);
-	vec3 nightAmb = vec3(0.34, 0.39, 0.52);
-	vec3 ambCol = mix(nightAmb, skyTint, day) * mix(0.84, 1.04, hemi) * (1.0 - 0.12 * cloud);
-
-	float ndotl = max(dot(N, L), 0.0);
-	if(isFoliage > 0.5)
-		ndotl = max(ndotl, max(dot(-N, L), 0.0) * 0.42);
-	vec3 sunLightCol = mix(vec3(0.24, 0.19, 0.14), vec3(0.20, 0.20, 0.20), highSun);
-	sunLightCol = mix(sunLightCol, sunLightCol * clamp(u_sunMaterial.rgb, vec3(0.55), vec3(1.15)), 0.30);
-
-	vec3 baseCol = BR_ApplySnow(texSrgb, worldPos, N, max(isSkinDynamic, u_emissiveStrength.z)) * clamp(vertColor, vec3(0.36), vec3(1.20));
-	vec3 diffuseVec = ndotl * baseCol * sunLightCol * (day * (1.0 - 0.35 * cloud));
-
-	vec3 toEye = u_eye.xyz - worldPos;
-	vec3 V = toEye * inversesqrt(max(dot(toEye, toEye), 1.0e-6));
-	vec3 H = L + V;
-	H *= inversesqrt(max(dot(H, H), 1.0e-6));
-	float specAmt = pow(max(dot(N, H), 0.0), 50.0) * (isSkinDynamic > 0.5 ? 0.40 : 0.15) * day * (1.0 - 0.45 * cloud);
-	vec3 specular = sunLightCol * specAmt;
-
-	vec3 lit = (baseCol * ambCol + diffuseVec + specular) * shadowVis;
-
-	// Static world geometry uses 0 per-pixel pointlights on mobile; dynamic skins catch up to 2 nearby beams
-	if(isSkinDynamic > 0.5){
-		for(int li = 0; li < 2; li++){
-			float rad = u_sceneLightPosRad[li].w;
-			if(rad <= 0.01)
-				break;
-			vec3 toLight = u_sceneLightPosRad[li].xyz - worldPos;
-			float d2 = dot(toLight, toLight);
-			float r2 = rad * rad;
-			if(d2 >= r2)
-				continue;
-			vec3 Lp = toLight * inversesqrt(max(d2, 1.0e-4));
-			float x2 = d2 / r2;
-			float atten = br_pow2(max(1.0 - x2, 0.0)) / (1.0 + 2.8 * x2);
-			if(u_sceneLightDir[li].w > 0.5)
-				atten *= smoothstep(0.30, 0.78, dot(-Lp, u_sceneLightDir[li].xyz));
-			float wrapDiff = max(dot(N, Lp) * 0.75 + 0.25, 0.0);
-			lit += baseCol * u_sceneLightColor[li].rgb * (wrapDiff * atten * 0.85);
-		}
-	}
-	return max(lit, vec3(0.0));
-}
-
 // Building.fs (smoothness=0.20) & Skin.fs / GL3Shader.fs (smoothness=0.40)
 vec3 ShadeWorldSurfaceEx(
 	vec3 texSrgb, vec3 vertColor, vec3 worldPos, vec3 worldNormal, float visibility, float isSkinDynamic)
 {
-	if(u_atmosphere.x >= 1.5){
-		if(u_surfProps.w >= 1.5){
-			float hasMobNrm;
-			vec3 mobN = ResolveWorldNormal(worldPos, worldNormal, hasMobNrm);
-			float mobSunLen2 = dot(u_sunDir.xyz, u_sunDir.xyz);
-			vec3 mobL = mobSunLen2 > 1.0e-6 ? u_sunDir.xyz * inversesqrt(mobSunLen2) : vec3(0.0, 0.0, 1.0);
-			float mobDay = smoothstep(-0.04, 0.20, mobL.z);
-			float mobShadow = mobDay > 0.001 ? SampleSunShadow(worldPos, mobN) : 1.0;
-			vec3 mUnlit = mix(u_fogColor.rgb, clamp(texSrgb * vertColor, 0.0, 1.0) * mobShadow, visibility);
-			return BR_ApplyMobileColorGrade(mUnlit);
-		}
-		vec3 mLit = BR_ShadeMobileWorldLinear(texSrgb, vertColor, worldPos, worldNormal, isSkinDynamic);
-		return BR_ApplyMobileColorGrade(mix(u_fogColor.rgb, mLit, visibility));
-	}
-
 	if(u_surfProps.w >= 1.5){
 		vec3 unlit = clamp(texSrgb * vertColor, 0.0, 1.0);
 		if(u_atmosphere.x < 0.5)
@@ -664,7 +579,7 @@ vec3 ShadeWorldSurfaceEx(
 	float hasVertNormal;
 	vec3 N = ResolveWorldNormal(worldPos, worldNormal, hasVertNormal);
 	vec3 snowAlbedoSrgb = BR_ApplySnow(texSrgb, worldPos, N, max(isSkinDynamic, u_emissiveStrength.z));
-	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowAlbedoSrgb, 1.0)).rgb * max(vertColor, vec3(0.0));
+	vec3 albedoLin = BR_SRGBtoLINEAR(vec4(snowAlbedoSrgb, 1.0)).rgb * BR_ApplyPrelitTint(vertColor, 0.7);
 
 	float isFoliage = (isSkinDynamic < 0.5 && u_alphaRef.x > 0.01) ? 1.0 : 0.0;
 	if(isFoliage > 0.5 && hasVertNormal < 0.5){
@@ -672,8 +587,9 @@ vec3 ShadeWorldSurfaceEx(
 		N = normalize(mix(N, vec3(0.0, 0.0, 1.0), 0.70));
 	}
 
-	// Building.fs / Terrain.fs: smoothness = 0.20; Skin.fs / GL3Shader.fs: smoothness = 0.40
-	float smoothness = isSkinDynamic > 0.5 ? 0.40 : 0.20;
+	// Building.fs / Terrain.fs: smoothness = 0.20; Skin.fs / GL3Shader.fs:
+	// 0.34 (was 0.40 — slightly rougher to match the GGX/ACES balance)
+	float smoothness = isSkinDynamic > 0.5 ? 0.34 : 0.20;
 
 	vec3 hdr = BR_ShadeMaterialHDR(
 		albedoLin, worldPos, N,

@@ -285,6 +285,7 @@ struct Raster
 		D24        = 0x0800,
 		D32        = 0x0900,
 		C555       = 0x0A00,
+		C16F       = 0x0B00,	// 16-bit float RGBA (HDR scene targets)
 		AUTOMIPMAP = 0x1000,
 		PAL8       = 0x2000,
 		PAL4       = 0x4000,

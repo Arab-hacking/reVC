@@ -24,6 +24,7 @@ struct ShadowSetup
 	float centerY;       // Texel-snapped light-space Y center
 	float centerZ;       // Light-space Z center
 	float halfExtentXY;  // Ortho half-width/height in world units
+	float halfExtentX;   // Ortho half-width for non-square map regions (CSM strips)
 	float halfDepthZ;    // Ortho half-depth in world units
 	float invMapSize;    // 1.0f / mapSize
 	float fadeStrength;  // Smooth fade near sunrise/sunset [0..1]
@@ -81,16 +82,25 @@ inline void ExtractEyeFromColMajorView(const float mat[16], float eye[4])
 	eye[3] = 0.0f;
 }
 
+// regionWidth/regionHeight describe the sub-rectangle of the shared shadow
+// map this setup renders into (CSM strips); 0 = full square map.
 inline ShadowSetup ComputeSunShadowSetup(
 	const Vec3 &sunToSky,
 	const Vec3 &camPos,
 	const Vec3 &camForward,
 	float halfExtentXY = 112.0f,
 	float halfDepthZ = 200.0f,
-	int mapSize = 2048)
+	int mapSize = 2048,
+	int regionWidth = 0,
+	int regionHeight = 0)
 {
 	ShadowSetup out;
 	std::memset(&out, 0, sizeof(out));
+	if(regionWidth <= 0) regionWidth = mapSize;
+	if(regionHeight <= 0) regionHeight = mapSize;
+	// World half-width so texels stay square inside a non-square region.
+	const float regionAspect = (float)regionWidth / (float)regionHeight;
+	const float halfExtentX = halfExtentXY * regionAspect;
 	out.lightView[0] = out.lightView[5] = out.lightView[10] = out.lightView[15] = 1.0f;
 	out.lightProj[0] = out.lightProj[5] = out.lightProj[10] = out.lightProj[15] = 1.0f;
 	out.shadowMatrix[0] = out.shadowMatrix[5] = out.shadowMatrix[10] = out.shadowMatrix[15] = 1.0f;
@@ -156,8 +166,9 @@ inline ShadowSetup ComputeSunShadowSetup(
 	float cy = Dot3(focus, U);
 	float cz = Dot3(focus, F);
 
-	// Snap light-space XY origin to shadow-map texel increments to eliminate shimmering
-	float texelStep = (2.0f * halfExtentXY) / (float)mapSize;
+	// Snap light-space XY origin to shadow-map texel increments to eliminate
+	// shimmering. Step is identical on both axes (square texels by design).
+	float texelStep = (2.0f * halfExtentXY) / (float)regionHeight;
 	if(texelStep > 1.0e-5f){
 		cx = std::floor(cx / texelStep) * texelStep;
 		cy = std::floor(cy / texelStep) * texelStep;
@@ -173,6 +184,7 @@ inline ShadowSetup ComputeSunShadowSetup(
 	out.centerY = cy;
 	out.centerZ = cz;
 	out.halfExtentXY = halfExtentXY;
+	out.halfExtentX = halfExtentX;
 	out.halfDepthZ = halfDepthZ;
 	out.invMapSize = 1.0f / (float)mapSize;
 
@@ -184,7 +196,7 @@ inline ShadowSetup ComputeSunShadowSetup(
 
 	// Column-major orthographic lightProj (OpenGL NDC [-1..+1] on X, Y, Z)
 	std::memset(out.lightProj, 0, sizeof(out.lightProj));
-	out.lightProj[0]  = 1.0f / halfExtentXY;
+	out.lightProj[0]  = 1.0f / halfExtentX;
 	out.lightProj[5]  = 1.0f / halfExtentXY;
 	out.lightProj[10] = 1.0f / halfDepthZ;
 	out.lightProj[15] = 1.0f;
@@ -213,13 +225,65 @@ inline float GetShadowCasterScanExtent(float halfExtentXY, float casterMargin)
 	return halfExtentXY * 1.41421356237f + casterMargin;
 }
 
+// Practical-split cascade distances (GPU Gems 1 style): blend of logarithmic
+// and uniform partitions. outSplits holds count-1 boundary distances with
+// outSplits[count-1] == farDist; entries beyond count are set to farDist.
+inline void ComputeCascadeSplits(float nearDist, float farDist, int count,
+                                 float lambda, float outSplits[3])
+{
+	outSplits[0] = outSplits[1] = outSplits[2] = farDist;
+	if(count < 2) count = 2;
+	if(count > 3) count = 3;
+	if(!(nearDist > 0.0f) || !(farDist > nearDist))
+		return;
+	if(lambda < 0.0f) lambda = 0.0f;
+	if(lambda > 1.0f) lambda = 1.0f;
+	for(int i = 1; i <= count; i++){
+		float p = (float)i / (float)count;
+		float uni = nearDist + (farDist - nearDist) * p;
+		float logarithmic = nearDist * std::pow(farDist / nearDist, p);
+		outSplits[i - 1] = lambda * logarithmic + (1.0f - lambda) * uni;
+	}
+	outSplits[count - 1] = farDist;
+}
+
+// Per-cascade shadow volume: a box covering camera depths [sliceNear, sliceFar]
+// with texel-snapped fitting, rendered into the cascade's horizontal strip of
+// the shared shadow map (regionWidth x regionHeight pixels).
+inline ShadowSetup ComputeCascadeSunSetup(
+	const Vec3 &sunToSky,
+	const Vec3 &camPos,
+	const Vec3 &camForward,
+	float sliceNear,
+	float sliceFar,
+	float minExtent,
+	float maxExtent,
+	int regionWidth,
+	int regionHeight,
+	int mapSize)
+{
+	float span = sliceFar - sliceNear;
+	if(!(span > 1.0f))
+		span = 1.0f;
+	// Box half-size: generous margin around the slice (the frustum slice's
+	// light-space footprint grows with distance; the focus lead scales with
+	// the extent and pulls the box ahead of the camera automatically).
+	float half = span * 0.75f;
+	if(half < minExtent) half = minExtent;
+	if(half > maxExtent) half = maxExtent;
+	float halfDepth = span * 0.9f + 48.0f;
+	return ComputeSunShadowSetup(sunToSky, camPos, camForward,
+	                             half, halfDepth, mapSize,
+	                             regionWidth, regionHeight);
+}
+
 inline bool DoesSphereOverlapShadowVolume(const ShadowSetup &setup, const Vec3 &center, float radius)
 {
 	if(!setup.active)
 		return false;
 	float r = radius > 0.0f ? radius : 0.0f;
 	float lx = Dot3(center, setup.right) - setup.centerX;
-	if(std::fabs(lx) > setup.halfExtentXY + r)
+	if(std::fabs(lx) > setup.halfExtentX + r)
 		return false;
 	float ly = Dot3(center, setup.up) - setup.centerY;
 	if(std::fabs(ly) > setup.halfExtentXY + r)

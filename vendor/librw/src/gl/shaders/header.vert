@@ -71,6 +71,7 @@ layout(std140) uniform Object
 };
 #else
 uniform mat4 u_world;
+uniform mat3 u_normalMat;	// inverse-transpose of u_world's upper 3x3 (set from setWorldMatrix)
 uniform vec4 u_ambLight;
 uniform vec4 u_lightParams[MAX_LIGHTS];	// type, radius, minusCosAngle, hardSpot
 uniform vec4 u_lightPosition[MAX_LIGHTS];
@@ -177,7 +178,9 @@ vec4 BR_EvalBuildingVertexColor(vec4 inColor, vec4 matColor, vec3 worldPos, vec3
 	float isUnlit = step(1.5, u_surfProps.w);
 	float hasPrelit = step(0.5, u_surfProps.w - 2.0 * isUnlit);
 	float dayNight = clamp(u_atmosphere.w, 0.0, 1.0);
-	vec3 dayVert = mix(vec3(1.0), clamp(inColor.rgb * 1.12 + vec3(0.14), 0.0, 1.0), 0.60);
+	// Daytime lift removed (roads/fields burned out under the modern sun
+	// model); night keeps its gentle lift.
+	vec3 dayVert = mix(vec3(1.0), clamp(inColor.rgb, 0.0, 1.0), 0.60);
 	vec3 nightVert = mix(vec3(1.0), clamp(inColor.rgb * 1.05 + vec3(0.28), 0.0, 1.25), 0.55);
 	vec3 prelitCol = mix(dayVert, nightVert, dayNight);
 	vec3 litCol = mix(vec3(1.0), prelitCol, hasPrelit) + DoPointSpotLight(worldPos, worldNormal) * surfDiffuse;
@@ -198,6 +201,15 @@ vec4 BR_EvalDynamicVertexColor(vec4 inColor, vec4 matColor, vec3 worldPos, vec3 
 	vec3 col = mix(litCol, unlitCol, isUnlit);
 	float outAlpha = mix(1.0, inColor.a, hasPrelit) * matColor.a;
 	return vec4(col * matColor.rgb, outAlpha);
+}
+
+// Hemisphere ambient for the fixed-function-style vertex paths: the normal's
+// world Z blends the sky ambient down to a darker ground term, so undersides
+// stop glowing like the sky.
+vec3 HemisphereAmbientVS(vec3 N, vec3 amb)
+{
+	float h = clamp(N.z * 0.5 + 0.5, 0.0, 1.0);
+	return amb * mix(0.62, 1.0, h);
 }
 
 float DoFog(float w)
