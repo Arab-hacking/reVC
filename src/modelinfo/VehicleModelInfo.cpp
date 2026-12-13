@@ -2587,14 +2587,20 @@ CVehicleModelInfo::LoadEnvironmentMaps(void)
 void
 CVehicleModelInfo::ShutdownEnvironmentMaps(void)
 {
-	RwTextureDestroy(gpWhiteTexture);
-	gpWhiteTexture = nil;
+	if(gpWhiteTexture){
+		RwTextureDestroy(gpWhiteTexture);
+		gpWhiteTexture = nil;
+	}
 	if(gpFallbackEnvTexture){
 		RwTextureDestroy(gpFallbackEnvTexture);
 		gpFallbackEnvTexture = nil;
 	}
-	RwFrameDestroy(pMatFxIdentityFrame);
-	pMatFxIdentityFrame = nil;
+	// Lazily created the first time a vehicle actually gets an env map;
+	// shutting down before any car spawned must not destroy nil.
+	if(pMatFxIdentityFrame){
+		RwFrameDestroy(pMatFxIdentityFrame);
+		pMatFxIdentityFrame = nil;
+	}
 }
 
 int
