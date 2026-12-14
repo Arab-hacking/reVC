@@ -15,9 +15,12 @@
 #include "Weather.h"
 #include "RwHelper.h"
 #include "DebugLog.h"
+#include "Frontend.h"
+#include "GraphicsPresets.h"
 
 #include <cmath>
 #include <cstring>
+#include <ctime>
 
 namespace {
 
@@ -75,6 +78,11 @@ static GLint s_uSkyHorizonLoc = -1;
 static GLint s_uSunColorLoc = -1;
 static GLint s_uSunDirLoc = -1;
 static GLint s_uCloudParamsLoc = -1;
+// Stage B: wind/rain/quality, timecycle cloud colours + balance, moon phase.
+static GLint s_uSkyWeatherLoc = -1;
+static GLint s_uSkyCloudTopLoc = -1;
+static GLint s_uSkyCloudBotLoc = -1;
+static GLint s_uSkyMoonLoc = -1;
 
 static const char *s_skyDomeVertSrc =
 "VSIN(ATTRIB_POS) vec3 in_pos;\n"
@@ -97,6 +105,10 @@ static const char *s_skyDomeFragSrc =
 "uniform vec4 u_sunColor;        // rgb: timecycle sun corona, w: unused\n"
 "uniform vec4 u_skySunDir;       // xyz: sun direction (Y-up), w: sun visibility\n"
 "uniform vec4 u_cloudParams;     // x: time, y: cirrus coverage, z: cumulus coverage, w: lightning flash\n"
+"uniform vec4 u_skyWeather;      // xy: wind drift, z: rain, w: cloud quality tier (0..3,3=Ultra reserved)\n"
+"uniform vec4 u_skyCloudTop;     // rgb: timecycle FluffyCloudsTop (sRGB)\n"
+"uniform vec4 u_skyCloudBot;     // rgb: timecycle FluffyCloudsBottom (sRGB), w: rain/fog colour balance\n"
+"uniform vec4 u_skyMoon;         // xyz: moon direction (Y-up), w: lunar phase0..1 (0=full)\n"
 "FSIN vec3 v_localDir;\n"
 "FSIN vec2 v_uv;\n"
 "\n"
@@ -110,26 +122,23 @@ static const char *s_skyDomeFragSrc =
 "	           mix(mix(br_sky_hash(n + 113.0), br_sky_hash(n + 114.0), f.x),\n"
 "	               mix(br_sky_hash(n + 270.0), br_sky_hash(n + 271.0), f.x), f.y), f.z);\n"
 "}\n"
-"float br_sky_fbm(vec3 p)\n"
+"\n"
+"// Quality-gated fbm: octaves selected by the cloud quality tier\n"
+"// (Low=3, Medium=4, High/Ultra=5). Uniform branches keep it ES3-safe.\n"
+"float br_sky_fbm(vec3 p, float oct)\n"
 "{\n"
 "	mat3 m = mat3(0.0, 1.60, 1.20, -1.60, 0.72, -0.96, -1.20, -0.96, 1.28);\n"
-"	float f = 0.0;\n"
-"	f += br_sky_noise(p) * 0.5;\n"
-"	p = m * p * 1.1;\n"
-"	f += br_sky_noise(p) * 0.25;\n"
-"	p = m * p * 1.2;\n"
-"	f += br_sky_noise(p) * (1.0 / 6.0);\n"
-"	p = m * p * 1.3;\n"
-"	f += br_sky_noise(p) * (1.0 / 12.0);\n"
-"	p = m * p * 1.4;\n"
-"	f += br_sky_noise(p) * (1.0 / 24.0);\n"
+"	float f = br_sky_noise(p) * 0.5;\n"
+"	if(oct > 1.5){ p = m * p * 1.1; f += br_sky_noise(p) * 0.25; }\n"
+"	if(oct > 2.5){ p = m * p * 1.2; f += br_sky_noise(p) * (1.0 / 6.0); }\n"
+"	if(oct > 3.5){ p = m * p * 1.3; f += br_sky_noise(p) * (1.0 / 12.0); }\n"
+"	if(oct > 4.5){ p = m * p * 1.4; f += br_sky_noise(p) * (1.0 / 24.0); }\n"
 "	return f;\n"
 "}\n"
 "\n"
-"// Stage A unified sky core: authored timecycle palette gradient (Radmir-style\n"
-"// deep zenith / luminous horizon) + physical sun-side scattering structure +\n"
-"// HDR sun for bloom + horizon that converges to the exact world fog colour.\n"
-"// The old desktop (scattering) and mobile (gradient) branches are merged.\n"
+"// Stage B unified sky: palette gradient + physical sun structure + HDR sun\n"
+"// + Milky Way/two star populations + phased moon + wind-driven layered FBM\n"
+"// clouds with timecycle colours, weather recipes and silver lining.\n"
 "void main(void)\n"
 "{\n"
 "	vec3 pos = v_localDir * inversesqrt(max(dot(v_localDir, v_localDir), 1.0e-6));\n"
@@ -141,6 +150,8 @@ static const char *s_skyDomeFragSrc =
 "	float highSun = smoothstep(0.02, 0.58, fsun.y);\n"
 "	float sunsetBand = smoothstep(-0.18, 0.08, fsun.y) * (1.0 - smoothstep(0.08, 0.42, fsun.y));\n"
 "	float absBlend = clamp(abs(py), 0.0, 1.0);\n"
+"	float coverage = clamp(u_atmosphere.y, 0.0, 1.0);\n"
+"	float rain = clamp(u_skyWeather.z, 0.0, 1.0);\n"
 "\n"
 "	// Timecycle palette stays the source of truth; convert to linear so the\n"
 "	// shared ACES stage downstream behaves exactly like the world shaders.\n"
@@ -191,14 +202,34 @@ static const char *s_skyDomeFragSrc =
 "	vec3 mSky = py >= 0.0 ? mix(underCol, upperSky, horizBand)\n"
 "	                       : mix(horCol, underCol, smoothstep(0.0, -0.35, py));\n"
 "\n"
-"	// Procedural stars with per-star twinkle, gated by the CB hour factor.\n"
-"	float starVis = u_skyTopColor.w * smoothstep(0.06, 0.28, py);\n"
+"	// Night sky detail: Milky Way band + two star populations, dimmed by\n"
+"	// cloud coverage (stars hide behind the cloud deck).\n"
+"	float starVis = u_skyTopColor.w * smoothstep(0.06, 0.28, py) * (1.0 - 0.75 * coverage);\n"
 "	if(starVis > 0.01){\n"
+"		if(u_skyWeather.w > 0.5){\n"
+"			// Tilted galactic plane with fbm dust lanes (Medium+ presets).\n"
+"			vec3 galN = normalize(vec3(0.42, 0.62, -0.35));\n"
+"			float band = 1.0 - smoothstep(0.04, 0.40, abs(dot(pos, galN)));\n"
+"			if(band > 0.01){\n"
+"				float mwDust = br_sky_fbm(pos * 7.0 + vec3(4.1, 0.0, 2.7), 3.0);\n"
+"				float mwFine = br_sky_fbm(pos * 18.0, 2.0);\n"
+"				float mw = band * (0.30 + 0.70 * mwDust) * (0.55 + 0.45 * mwFine);\n"
+"				mSky += vec3(0.52, 0.57, 0.75) * mw * 0.20 * starVis;\n"
+"			}\n"
+"		}\n"
+"		// Sparse bright population with colour temperature + twinkle.\n"
 "		vec3 starCell = floor(pos * 190.0);\n"
 "		float sh = br_sky_hash(dot(starCell, vec3(12.9898, 78.233, 37.719)));\n"
 "		float twinkle = 0.75 + 0.25 * sin(u_cloudParams.x * 1.8 + sh * 43.0);\n"
 "		float starDot = smoothstep(0.9935, 0.9992, sh) * twinkle * starVis;\n"
-"		mSky += vec3(0.84, 0.90, 1.0) * (starDot * 0.90);\n"
+"		vec3 starCol = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.87, 0.72),\n"
+"		                   smoothstep(0.6, 0.95, br_sky_hash(sh * 71.3)));\n"
+"		mSky += starCol * (starDot * 0.90);\n"
+"		// Dense faint background population.\n"
+"		float fh = br_sky_hash(dot(floor(pos * 420.0), vec3(39.3468, 11.135, 83.155)));\n"
+"		float fineDot = smoothstep(0.9978, 0.9997, fh)\n"
+"		                * (0.7 + 0.3 * sin(u_cloudParams.x * 2.6 + fh * 91.0)) * starVis;\n"
+"		mSky += vec3(0.72, 0.78, 0.92) * fineDot * 0.35;\n"
 "	}\n"
 "\n"
 "	// HDR sun: radiance well above 1 so the core saturates through ACES and\n"
@@ -211,26 +242,87 @@ static const char *s_skyDomeFragSrc =
 "	vec3 sunTint = mix(vec3(1.0, 0.52, 0.26), coronaTint, smoothstep(0.0, 0.35, fsun.y));\n"
 "	mSky += sunTint * (sunDisc * 9.0 + sunGlare * 4.5 + sunHalo * 0.80);\n"
 "\n"
-"	// Dynamic FBM clouds (Stage B adds wind, weather recipes, preset quality).\n"
+"	// Moon with day-counter phase, craters, soft terminator and halo.\n"
+"	// Night-only; the cloud layers below occlude it naturally.\n"
+"	vec3 mdir = normalize(u_skyMoon.xyz);\n"
+"	float mmu = dot(pos, mdir);\n"
+"	float moonVis = smoothstep(0.10, -0.12, fsun.y) * smoothstep(-0.02, 0.10, mdir.y) * step(0.0, py);\n"
+"	if(moonVis > 0.001 && mmu > 0.9988){\n"
+"		vec3 tdir = pos - mdir * mmu;\n"
+"		float tlen = length(tdir);\n"
+"		float sinA = sqrt(max(1.0 - mmu * mmu, 0.0));\n"
+"		vec3 n = tlen > 1.0e-5 ? normalize(mdir * mmu + (tdir / tlen) * sinA) : mdir;\n"
+"		vec3 mt = cross(vec3(0.0, 1.0, 0.0), mdir);\n"
+"		mt = length(mt) > 1.0e-4 ? normalize(mt) : vec3(1.0, 0.0, 0.0);\n"
+"		float pa = u_skyMoon.w * 6.2831853;\n"
+"		vec3 Lm = normalize(mdir * cos(pa) + mt * sin(pa));\n"
+"		float lit = smoothstep(-0.07, 0.12, dot(n, Lm));\n"
+"		float limb = 0.60 + 0.40 * smoothstep(0.9988, 0.99995, mmu);\n"
+"		float craters = 0.88 + 0.24 * br_sky_noise(n * 90.0);\n"
+"		vec3 moonCol = mix(vec3(0.045, 0.055, 0.085), vec3(0.94, 0.92, 0.87), lit);\n"
+"		float moonDisc = smoothstep(0.9988, 0.9996, mmu);\n"
+"		mSky += moonCol * moonDisc * limb * craters * moonVis;\n"
+"		mSky += vec3(0.62, 0.70, 0.90) * pow(max(mmu, 0.0), 160.0) * 0.30 * moonVis;\n"
+"	}\n"
+"\n"
+"	// Dynamic layered FBM clouds: wind drift, weather recipes, timecycle\n"
+"	// colours, quality-scaled layer count/octaves, sun silver lining.\n"
 "	float horizonFade = smoothstep(0.02, 0.16, pye);\n"
 "	if(horizonFade > 0.001){\n"
-"		vec3 cloudCoord = pos / max(pos.y, 0.05);\n"
+"		float q = u_skyWeather.w;\n"
+"		float layers = q < 0.5 ? 1.0 : (q < 1.5 ? 2.0 : 3.0);\n"
+"		float oct = q < 0.5 ? 3.0 : (q < 1.5 ? 4.0 : 5.0);\n"
+"		float balance = clamp(u_skyCloudBot.a, 0.0, 0.9);\n"
 "		float sunUp = smoothstep(-0.08, 0.35, fsun.y);\n"
-"		vec3 dayCloudTop = mix(vec3(0.78, 0.82, 0.90), vec3(1.05, 1.02, 0.98), highSun)\n"
-"		                 + sunTint * (0.35 * sunsetBand + 0.20 * pow(max(mu, 0.0), 8.0));\n"
-"		vec3 nightCloudTop = vec3(0.065, 0.090, 0.165);\n"
-"		vec3 cloudTop = mix(dayCloudTop, nightCloudTop, nightMix);\n"
-"		vec3 cloudBase = mix(mix(tcBot * 0.55, vec3(0.30, 0.33, 0.40), 0.35) * (0.75 + 0.35 * sunUp),\n"
-"		                     nightHorizM * 0.75, nightMix);\n"
-"		float cirrus = smoothstep(1.0 - u_cloudParams.y, 1.0,\n"
-"		                   br_sky_fbm(cloudCoord * 2.0 + vec3(u_cloudParams.x * 0.05))) * 0.32;\n"
-"		mSky = mix(mSky, cloudTop, cirrus * pye * horizonFade);\n"
+"\n"
+"		// Timecycle Fluffy top/bottom; SA-style warm-lifted base in fair\n"
+"		// weather ((R*2+20, G*1.5, B*1.5)), rain/fog darkens via balance.\n"
+"		vec3 botSrgb = clamp(u_skyCloudBot.rgb, vec3(0.0), vec3(1.0));\n"
+"		vec3 botLift = clamp(vec3(min(botSrgb.r * 2.0 + 20.0 / 255.0, 1.0),\n"
+"		                          min(botSrgb.g * 1.5, 1.0),\n"
+"		                          min(botSrgb.b * 1.5, 1.0)), vec3(0.0), vec3(1.0));\n"
+"		vec3 cloudBase = BR_SRGBtoLINEAR(mix(botSrgb, botLift, sunUp * (1.0 - 0.7 * rain)));\n"
+"		cloudBase *= 1.0 - 0.60 * balance;\n"
+"		vec3 cloudTop = BR_SRGBtoLINEAR(clamp(u_skyCloudTop.rgb, vec3(0.0), vec3(1.0)));\n"
+"		cloudTop *= 0.85 + 0.45 * sunUp * highSun;\n"
+"		cloudTop += sunTint * (0.20 * sunsetBand + 0.25 * pow(max(mu, 0.0), 8.0)) * (1.0 - nightMix);\n"
+"\n"
+"		float t = u_cloudParams.x;\n"
+"		vec3 windOff = vec3(u_skyWeather.x, 0.0, u_skyWeather.y);\n"
+"		vec3 cloudCoord = pos / max(pos.y, 0.05);\n"
+"\n"
+"		// High cirrus: fast wind parallax, dissolves under storms.\n"
+"		float cirrusCov = clamp(u_cloudParams.y + 0.10 * (1.0 - coverage), 0.2, 0.85);\n"
+"		vec3 cir = cloudCoord * 2.0 + windOff * 2.6 + vec3(t * 0.05, 0.0, t * 0.03);\n"
+"		float cirrus = smoothstep(1.0 - cirrusCov, 1.0, br_sky_fbm(cir, max(oct - 1.0, 2.0))) * 0.32;\n"
+"		cirrus *= 1.0 - 0.55 * rain;\n"
+"		mSky = mix(mSky, mix(cloudTop, cloudTop * 0.75, rain),\n"
+"		           cirrus * pye * horizonFade);\n"
+"\n"
+"		// Cumulus deck: Low=1 layer, Medium=2, High/Ultra=3 (parallax\n"
+"		// speeds differ per layer; rain raises coverage and flattens tops).\n"
+"		float cumCov = clamp(u_cloudParams.z + 0.30 * rain, 0.25, 0.95);\n"
 "		for(int i = 0; i < 3; i++){\n"
-"			float cum = smoothstep(1.0 - u_cloudParams.z, 1.0,\n"
-"			              br_sky_fbm((0.7 + float(i) * 0.01) * cloudCoord + vec3(u_cloudParams.x * 0.30)));\n"
+"			if(float(i) >= layers) break;\n"
+"			float fi = float(i);\n"
+"			vec3 cc = cloudCoord * (0.7 + fi * 0.35)\n"
+"			        + windOff * (0.6 + 0.5 * fi)\n"
+"			        + vec3(t * (0.30 - 0.07 * fi), 0.0, t * (0.18 - 0.05 * fi));\n"
+"			float cum = smoothstep(1.0 - cumCov * (1.0 - 0.16 * fi), 1.0,\n"
+"			              br_sky_fbm(cc, oct));\n"
 "			float cLit = smoothstep(0.15, 0.78, cum);\n"
-"			vec3 cCol = mix(cloudBase, cloudTop, cLit);\n"
-"			mSky = mix(mSky, cCol, min(cum, 1.0) * 0.75 * pye * horizonFade);\n"
+"			vec3 cCol = mix(cloudBase * (1.0 - 0.12 * fi), cloudTop, cLit);\n"
+"			// Silver lining: thin edges facing the sun catch a bright rim.\n"
+"			float silver = pow(max(mu, 0.0), 5.0) * (1.0 - cLit) * sunUp * (1.0 - nightMix);\n"
+"			cCol += sunTint * silver * 0.9;\n"
+"			mSky = mix(mSky, cCol, min(cum * 0.8 * (1.0 + 0.15 * rain) * pye * horizonFade, 0.92));\n"
+"		}\n"
+"\n"
+"		// Overcast stratus wash for heavy coverage/rain (storm ceiling).\n"
+"		float overcast = smoothstep(0.72, 1.0, coverage + 0.45 * rain) * pye * horizonFade;\n"
+"		if(overcast > 0.001){\n"
+"			vec3 stratus = mix(cloudBase, cloudTop, 0.35 + 0.25 * (1.0 - rain));\n"
+"			mSky = mix(mSky, stratus, overcast * 0.85);\n"
 "		}\n"
 "	}\n"
 "\n"
@@ -300,12 +392,57 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	float lightning = CWeather::LightningFlash ? 1.0f : 0.0f;
 	float uCloud[4] = { tSec * 0.035f, cirrusCov, cumulusCov, lightning };
 
+	// Stage B: bounded circular wind drift from CWeather::Wind (the shader
+	// adds a per-layer parallax), rain, GraphicsPresets cloud quality tier,
+	// timecycle Fluffy colours + SA-style rain/fog balance, moon direction
+	// and day-counter-driven phase on the 29.53-day cycle.
+	static float s_windPhase = 0.0f;
+	static float s_windRadius = 0.0f;
+	static int s_moonDays = -1;
+	static int s_lastHours = -1;
+	if(s_moonDays < 0){
+		s_moonDays = (int)((long long)std::time(nullptr) / 86400LL);
+		s_lastHours = CClock::GetHours();
+	}
+	int hrsNow = CClock::GetHours();
+	if(hrsNow < s_lastHours) // day rollover (23 -> 0) advances the lunar cycle
+		s_moonDays++;
+	s_lastHours = hrsNow;
+	s_windPhase += CTimer::GetTimeStepFix() * 0.021f;
+	float windTarget = Clamp(CWeather::Wind, 0.0f, 1.5f);
+	s_windRadius += (windTarget - s_windRadius) * Clamp(CTimer::GetTimeStepFix() * 0.05f, 0.0f, 1.0f);
+	float uWeather[4] = {
+		std::cos(s_windPhase) * s_windRadius * 0.9f,
+		std::sin(s_windPhase) * s_windRadius * 0.9f,
+		Clamp(CWeather::Rain, 0.0f, 1.0f),
+		(float)graphicspresets::EffectiveQualityTier(
+			FrontEndMenuManager.m_PrefsMobileGraphics, graphicspresets::QUALITY_HIGH)
+	};
+	float balance = Clamp(0.55f * CWeather::Foggyness + 0.50f * CWeather::Rain
+	                     + 0.20f * Max(CWeather::CloudCoverage - 0.7f, 0.0f),
+	                     0.0f, 0.85f);
+	float uCloudTop[4] = { CTimeCycle::GetFluffyCloudsTopRed() / 255.0f,
+	                       CTimeCycle::GetFluffyCloudsTopGreen() / 255.0f,
+	                       CTimeCycle::GetFluffyCloudsTopBlue() / 255.0f, 0.0f };
+	float uCloudBot[4] = { CTimeCycle::GetFluffyCloudsBottomRed() / 255.0f,
+	                       CTimeCycle::GetFluffyCloudsBottomGreen() / 255.0f,
+	                       CTimeCycle::GetFluffyCloudsBottomBlue() / 255.0f,
+	                       balance };
+	CVector moonV(0.0f, -100.0f, 15.0f); // SA moon offset, swizzled like the sun
+	moonV.Normalise();
+	float moonPhase = std::fmod(s_moonDays / 29.530588f + 0.35f, 1.0f);
+	float uMoon[4] = { moonV.x, moonV.z, moonV.y, moonPhase };
+
 	if(s_uSkyTopLoc >= 0) glUniform4fv(s_uSkyTopLoc, 1, uScat);
 	if(s_uSkyTopColorLoc >= 0) glUniform4fv(s_uSkyTopColorLoc, 1, uTopCol);
 	if(s_uSkyHorizonLoc >= 0) glUniform4fv(s_uSkyHorizonLoc, 1, uBot);
 	if(s_uSunColorLoc >= 0) glUniform4fv(s_uSunColorLoc, 1, uSunCol);
 	if(s_uSunDirLoc >= 0) glUniform4fv(s_uSunDirLoc, 1, uSunDir);
 	if(s_uCloudParamsLoc >= 0) glUniform4fv(s_uCloudParamsLoc, 1, uCloud);
+	if(s_uSkyWeatherLoc >= 0) glUniform4fv(s_uSkyWeatherLoc, 1, uWeather);
+	if(s_uSkyCloudTopLoc >= 0) glUniform4fv(s_uSkyCloudTopLoc, 1, uCloudTop);
+	if(s_uSkyCloudBotLoc >= 0) glUniform4fv(s_uSkyCloudBotLoc, 1, uCloudBot);
+	if(s_uSkyMoonLoc >= 0) glUniform4fv(s_uSkyMoonLoc, 1, uMoon);
 
 	InstanceData *inst = header->inst;
 	for(rw::uint32 i = 0; i < header->numMeshes; i++){
@@ -333,6 +470,10 @@ EnsureSkyDomeProcShader(void)
 		s_uSunColorLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_sunColor");
 		s_uSunDirLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_skySunDir");
 		s_uCloudParamsLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_cloudParams");
+		s_uSkyWeatherLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_skyWeather");
+		s_uSkyCloudTopLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_skyCloudTop");
+		s_uSkyCloudBotLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_skyCloudBot");
+		s_uSkyMoonLoc = glGetUniformLocation(s_skyDomeProcShader->program, "u_skyMoon");
 		s_skyDomeProcPipe = rw::gl3::ObjPipeline::create();
 		s_skyDomeProcPipe->instanceCB = rw::gl3::defaultInstanceCB;
 		s_skyDomeProcPipe->uninstanceCB = rw::gl3::defaultUninstanceCB;
@@ -897,6 +1038,10 @@ CCustomSky::Shutdown(void)
 	s_uSunColorLoc = -1;
 	s_uSunDirLoc = -1;
 	s_uCloudParamsLoc = -1;
+	s_uSkyWeatherLoc = -1;
+	s_uSkyCloudTopLoc = -1;
+	s_uSkyCloudBotLoc = -1;
+	s_uSkyMoonLoc = -1;
 #endif
 	s_initialised = false;
 	s_hasSkyBox = false;
