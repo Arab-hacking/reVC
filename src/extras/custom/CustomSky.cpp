@@ -67,8 +67,6 @@ static bool s_hasSkyDome = false;
 #ifdef RW_GL3
 static rw::gl3::ObjPipeline *s_skyDomeProcPipe = nil;
 static rw::gl3::Shader *s_skyDomeProcShader = nil;
-static rw::Texture *s_skyDomeMaskTex = nil;
-static rw::Texture *s_skyDomeNormalTex = nil;
 static bool s_skyDomeUseProcedural = false;
 static bool s_skyDomeProcShaderTried = false;
 static GLint s_uSkyTopLoc = -1;
@@ -93,16 +91,15 @@ static const char *s_skyDomeVertSrc =
 
 // SkyboxDynamicClouds.fs + SkyboxStaticClouds.fs + Noise.glsl + UpdateExposure.fs (Shaders For BLAYZ RUSSIA PC)
 static const char *s_skyDomeFragSrc =
-"uniform sampler2D tex0;\n"
-"uniform sampler2D tex1;\n"
-"uniform vec4 u_skyTop;\n"
-"uniform vec4 u_skyTopColor;\n"
-"uniform vec4 u_skyHorizon;\n"
-"uniform vec4 u_sunColor;\n"
-"uniform vec4 u_skySunDir;\n"
-"uniform vec4 u_cloudParams;\n"
+"uniform vec4 u_skyTop; // x: Br, y: Bm, z: Mie g, w: white point\n"
+"uniform vec4 u_skyTopColor;     // rgb: timecycle SkyTop, w: star visibility\n"
+"uniform vec4 u_skyHorizon;      // rgb: timecycle SkyBottom, w: unused\n"
+"uniform vec4 u_sunColor;        // rgb: timecycle sun corona, w: unused\n"
+"uniform vec4 u_skySunDir;       // xyz: sun direction (Y-up), w: sun visibility\n"
+"uniform vec4 u_cloudParams;     // x: time, y: cirrus coverage, z: cumulus coverage, w: lightning flash\n"
 "FSIN vec3 v_localDir;\n"
 "FSIN vec2 v_uv;\n"
+"\n"
 "float br_sky_hash(float n) { return fract(sin(n) * 43758.5453); }\n"
 "float br_sky_noise(vec3 x)\n"
 "{\n"
@@ -128,127 +125,135 @@ static const char *s_skyDomeFragSrc =
 "	f += br_sky_noise(p) * (1.0 / 24.0);\n"
 "	return f;\n"
 "}\n"
+"\n"
+"// Stage A unified sky core: authored timecycle palette gradient (Radmir-style\n"
+"// deep zenith / luminous horizon) + physical sun-side scattering structure +\n"
+"// HDR sun for bloom + horizon that converges to the exact world fog colour.\n"
+"// The old desktop (scattering) and mobile (gradient) branches are merged.\n"
 "void main(void)\n"
 "{\n"
 "	vec3 pos = v_localDir * inversesqrt(max(dot(v_localDir, v_localDir), 1.0e-6));\n"
 "	vec3 fsun = u_skySunDir.xyz * inversesqrt(max(dot(u_skySunDir.xyz, u_skySunDir.xyz), 1.0e-6));\n"
-"	float py = max(pos.y, 0.0);\n"
+"	float py = pos.y;\n"
+"	float pye = max(py, 0.0);\n"
 "	float mu = dot(pos, fsun);\n"
 "	float nightMix = smoothstep(0.10, -0.22, fsun.y);\n"
-"	if(u_atmosphere.x >= 1.5){\n"
-"		float highSun = smoothstep(0.02, 0.58, fsun.y);\n"
-"		float sunsetBand = smoothstep(-0.18, 0.08, fsun.y) * (1.0 - smoothstep(0.08, 0.42, fsun.y));\n"
-"		float absBlend = clamp(abs(pos.y), 0.0, 1.0);\n"
-"		float horizBand = clamp(pos.y, 0.0, 0.20) * 5.0;\n"
-"		vec3 tcTop = clamp(u_skyTopColor.rgb, vec3(0.015), vec3(0.98));\n"
-"		vec3 tcBot = clamp(u_skyHorizon.rgb, vec3(0.025), vec3(0.98));\n"
-"		vec3 dayZenith = mix(mix(vec3(0.18, 0.36, 0.68), vec3(0.16, 0.44, 0.86), highSun), tcTop, 0.62);\n"
-"		vec3 dayHoriz = mix(mix(vec3(0.86, 0.58, 0.40), vec3(0.66, 0.80, 0.96), highSun), tcBot, 0.58);\n"
-"		vec3 nightZenithM = mix(vec3(0.018, 0.028, 0.068), tcTop * 0.85, 0.55);\n"
-"		vec3 nightHorizM = mix(vec3(0.052, 0.078, 0.150), tcBot * 0.85, 0.55);\n"
-"		vec3 zenCol = mix(dayZenith, nightZenithM, nightMix);\n"
-"		vec3 horCol = mix(dayHoriz, nightHorizM, nightMix);\n"
-"		vec3 underCol = mix(horCol * 0.86, clamp(u_skyUnderColor.rgb, vec3(0.01), vec3(0.98)), clamp(u_skyUnderColor.a, 0.0, 1.0) * 0.55);\n"
-"		vec3 upperSky = mix(horCol, zenCol, pow(absBlend, 0.54));\n"
-"		vec3 mSky = pos.y >= 0.0 ? mix(underCol, upperSky, horizBand) : mix(horCol, underCol, smoothstep(0.0, -0.35, pos.y));\n"
-"		float starVis = u_skyTopColor.w * smoothstep(0.06, 0.28, pos.y);\n"
-"		if(starVis > 0.01){\n"
-"			vec3 starCell = floor(pos * 190.0);\n"
-"			float sh = br_sky_hash(dot(starCell, vec3(12.9898, 78.233, 37.719)));\n"
-"			float twinkle = 0.75 + 0.25 * sin(u_cloudParams.x * 1.8 + sh * 43.0);\n"
-"			float starDot = smoothstep(0.9935, 0.9992, sh) * twinkle * starVis;\n"
-"			mSky += vec3(0.84, 0.90, 1.0) * (starDot * 0.90);\n"
-"		}\n"
-"		float sunGlow = pow(max(mu, 0.0), 6.0) * (1.0 - absBlend * 0.72) * sunsetBand;\n"
-"		mSky += vec3(0.62, 0.30, 0.12) * sunGlow;\n"
-"		float sunAboveM = smoothstep(-0.03, 0.08, fsun.y) * step(0.0, pos.y);\n"
-"		float sunDiscM = clamp((mu - 0.9955) * 210.0, 0.0, 1.0) * sunAboveM;\n"
-"		float sunHaloM = pow(max(mu, 0.0), 32.0) * 0.24 * sunAboveM;\n"
-"		vec3 sunColM = mix(vec3(1.0, 0.84, 0.64), clamp(u_sunColor.rgb, vec3(0.6), vec3(1.0)), 0.45);\n"
-"		mSky += sunColM * (sunDiscM * 0.95 + sunHaloM);\n"
-"		if(u_atmosphere.x >= 1.85 && pos.y > 0.03){\n"
-"			float cFade = smoothstep(0.03, 0.22, pos.y);\n"
-"			vec3 cCoord = (pos / max(pos.y, 0.07)) * 0.85 + vec3(u_cloudParams.x * 0.25, 0.0, u_cloudParams.x * 0.12);\n"
-"			float n2 = br_sky_noise(cCoord) * 0.66 + br_sky_noise(cCoord * 2.15) * 0.34;\n"
-"			float cMask = smoothstep(1.0 - u_cloudParams.z * 0.92, 0.96, n2) * cFade * 0.68;\n"
-"			float sunCloudLit = pow(max(mu, 0.0), 4.0) * (1.0 - nightMix);\n"
-"			vec3 cDay = mix(vec3(0.90, 0.76, 0.66), vec3(0.97, 0.98, 1.0), highSun) + sunColM * (sunCloudLit * 0.28);\n"
-"			vec3 cColM = mix(cDay, vec3(0.09, 0.13, 0.22), nightMix);\n"
-"			mSky = mix(mSky, cColM, cMask);\n"
-"		}\n"
-"		FRAGCOLOR(vec4(clamp(mSky, 0.0, 1.0), 1.0));\n"
-"		return;\n"
-"	}\n"
-"	float Br = u_skyTop.x;\n"
-"	float Bm = u_skyTop.y;\n"
-"	float g = u_skyTop.z;\n"
+"	float highSun = smoothstep(0.02, 0.58, fsun.y);\n"
+"	float sunsetBand = smoothstep(-0.18, 0.08, fsun.y) * (1.0 - smoothstep(0.08, 0.42, fsun.y));\n"
+"	float absBlend = clamp(abs(py), 0.0, 1.0);\n"
+"\n"
+"	// Timecycle palette stays the source of truth; convert to linear so the\n"
+"	// shared ACES stage downstream behaves exactly like the world shaders.\n"
+"	vec3 tcTop = BR_SRGBtoLINEAR(clamp(u_skyTopColor.rgb, vec3(0.015), vec3(0.98)));\n"
+"	vec3 tcBot = BR_SRGBtoLINEAR(clamp(u_skyHorizon.rgb, vec3(0.025), vec3(0.98)));\n"
+"\n"
+"	// Deep zenith -> soft luminous horizon, day/night blended.\n"
+"	vec3 dayZenith = mix(mix(vec3(0.10, 0.24, 0.55), vec3(0.09, 0.30, 0.72), highSun), tcTop, 0.62);\n"
+"	vec3 dayHoriz = mix(mix(vec3(0.72, 0.42, 0.24), vec3(0.46, 0.62, 0.85), highSun), tcBot, 0.58);\n"
+"	vec3 nightZenithM = mix(vec3(0.012, 0.018, 0.050), tcTop * 0.55, 0.50);\n"
+"	vec3 nightHorizM = mix(vec3(0.035, 0.052, 0.110), tcBot * 0.55, 0.50);\n"
+"	vec3 zenCol = mix(dayZenith, nightZenithM, nightMix);\n"
+"	vec3 horCol = mix(dayHoriz, nightHorizM, nightMix);\n"
+"\n"
+"	// Physical structure from the proven scattering core: gentle sun-side\n"
+"	// luminance and horizon shaping layered over the authored palette.\n"
+"	float Br = max(u_skyTop.x, 1.0e-5);\n"
 "	vec3 nitrogen = vec3(0.650, 0.570, 0.475);\n"
 "	vec3 Kr = Br / pow(nitrogen, vec3(4.0));\n"
-"	vec3 Km = Bm / pow(nitrogen, vec3(0.84));\n"
 "	float rayleigh = 3.0 / (8.0 * 3.14159265) * (1.0 + mu * mu);\n"
-"	vec3 mie = (Kr + Km * (1.0 - g * g) / (2.0 + g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1.0e-4), 1.5)) / (Br + Bm);\n"
-"	float e16 = exp(-py * 16.0) + 0.1;\n"
+"	float e16 = exp(-pye * 16.0) + 0.1;\n"
 "	float fsunDay = max(fsun.y, -0.01);\n"
-"	float innerExp = exp(clamp(-((py + fsunDay * 4.0) * e16 / 80.0) / Br, -40.0, 40.0));\n"
+"	float innerExp = exp(clamp(-((pye + fsunDay * 4.0) * e16 / 80.0) / Br, -40.0, 40.0));\n"
 "	vec3 dayExt = exp(-min(innerExp * e16 * Kr / Br, vec3(60.0)))\n"
-"	            * exp(-py * exp(-py * 8.0) * 4.0) * exp(-py * 2.0) * 4.0;\n"
+"	              * exp(-pye * exp(-pye * 8.0) * 4.0) * exp(-pye * 2.0) * 4.0;\n"
 "	float dayExp = mix(1.0, 0.28, smoothstep(0.12, 0.78, fsun.y));\n"
-"	vec3 dayHdr = max(rayleigh * mie * dayExt, vec3(0.0)) * dayExp;\n"
-"	vec3 nightHoriz = vec3(0.052, 0.076, 0.145);\n"
-"	vec3 nightZenith = vec3(0.018, 0.030, 0.068);\n"
-"	vec3 nightHdr = mix(nightHoriz, nightZenith, smoothstep(0.0, 0.70, py));\n"
-"	vec3 hdr = mix(dayHdr, nightHdr, nightMix);\n"
-"	// Subtle solar disc + corona above horizon\n"
-"	float sunAbove = smoothstep(-0.03, 0.08, fsun.y) * step(0.0, pos.y);\n"
-"	float sunDisc = smoothstep(0.9992, 0.99988, mu) * sunAbove;\n"
-"	hdr += dayExt * dayExp * (0.85 * sunDisc);\n"
-"	// Subtle night stars\n"
-"	float nightStarMask = smoothstep(-0.06, -0.28, fsun.y) * smoothstep(0.05, 0.35, pos.y);\n"
-"	if(nightStarMask > 0.001){\n"
-"		float starField = smoothstep(0.9962, 0.9993, br_sky_noise(pos * 190.0));\n"
-"		hdr += vec3(0.60, 0.72, 0.95) * (starField * nightStarMask * 0.65);\n"
+"	vec3 phys = max(rayleigh * dayExt * vec3(0.90, 0.95, 1.05) * dayExp, vec3(0.0));\n"
+"\n"
+"	float horizBand = clamp(py, 0.0, 0.20) * 5.0;\n"
+"	vec3 upperSky = mix(horCol, zenCol, pow(absBlend, 0.54));\n"
+"	upperSky += phys * 0.35;\n"
+"\n"
+"	// Sunset warm glow around the sun (tamed Mie forward peak, g from u_skyTop.z).\n"
+"	float g = u_skyTop.z;\n"
+"	float miePhase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1.0e-4), 1.5);\n"
+"	float glowDay = smoothstep(-0.05, 0.25, fsun.y);\n"
+"	vec3 glowCol = mix(vec3(1.0, 0.45, 0.16),\n"
+"	                   mix(vec3(1.0, 0.80, 0.55), vec3(1.0, 0.94, 0.84), highSun),\n"
+"	                   sunsetBand * 0.6 + highSun * 0.4);\n"
+"	float broadGlow = miePhase * 0.035 * (0.30 + 0.70 * sunsetBand) * glowDay * (1.0 - absBlend * 0.55);\n"
+"	float tightGlow = pow(max(mu, 0.0), 24.0) * 0.50 * glowDay;\n"
+"	upperSky += glowCol * (broadGlow + tightGlow) * (1.0 - nightMix * 0.85);\n"
+"\n"
+"	// Below-horizon continuation toward the under-sky colour.\n"
+"	vec3 underCol = mix(horCol * 0.86,\n"
+"	                    BR_SRGBtoLINEAR(clamp(u_skyUnderColor.rgb, vec3(0.01), vec3(0.98))),\n"
+"	                    clamp(u_skyUnderColor.a, 0.0, 1.0) * 0.55);\n"
+"	vec3 mSky = py >= 0.0 ? mix(underCol, upperSky, horizBand)\n"
+"	                       : mix(horCol, underCol, smoothstep(0.0, -0.35, py));\n"
+"\n"
+"	// Procedural stars with per-star twinkle, gated by the CB hour factor.\n"
+"	float starVis = u_skyTopColor.w * smoothstep(0.06, 0.28, py);\n"
+"	if(starVis > 0.01){\n"
+"		vec3 starCell = floor(pos * 190.0);\n"
+"		float sh = br_sky_hash(dot(starCell, vec3(12.9898, 78.233, 37.719)));\n"
+"		float twinkle = 0.75 + 0.25 * sin(u_cloudParams.x * 1.8 + sh * 43.0);\n"
+"		float starDot = smoothstep(0.9935, 0.9992, sh) * twinkle * starVis;\n"
+"		mSky += vec3(0.84, 0.90, 1.0) * (starDot * 0.90);\n"
 "	}\n"
-"	float time = u_cloudParams.x;\n"
-"	float horizonFade = smoothstep(0.02, 0.16, pos.y);\n"
+"\n"
+"	// HDR sun: radiance well above 1 so the core saturates through ACES and\n"
+"	// the inner halo crosses the bloom threshold (0.75 luma) in Composite.\n"
+"	float sunAbove = smoothstep(-0.03, 0.08, fsun.y) * step(0.0, py);\n"
+"	float sunDisc = smoothstep(0.9992, 0.99988, mu) * sunAbove;\n"
+"	float sunGlare = pow(max(mu, 0.0), 900.0) * sunAbove;\n"
+"	float sunHalo = pow(max(mu, 0.0), 32.0) * sunAbove;\n"
+"	vec3 coronaTint = clamp(u_sunColor.rgb, vec3(0.55), vec3(1.0));\n"
+"	vec3 sunTint = mix(vec3(1.0, 0.52, 0.26), coronaTint, smoothstep(0.0, 0.35, fsun.y));\n"
+"	mSky += sunTint * (sunDisc * 9.0 + sunGlare * 4.5 + sunHalo * 0.80);\n"
+"\n"
+"	// Dynamic FBM clouds (Stage B adds wind, weather recipes, preset quality).\n"
+"	float horizonFade = smoothstep(0.02, 0.16, pye);\n"
 "	if(horizonFade > 0.001){\n"
 "		vec3 cloudCoord = pos / max(pos.y, 0.05);\n"
 "		float sunUp = smoothstep(-0.08, 0.35, fsun.y);\n"
-"		vec3 dayCloudTop = dayExt * dayExp * 1.45 + vec3(0.55 * sunUp);\n"
+"		vec3 dayCloudTop = mix(vec3(0.78, 0.82, 0.90), vec3(1.05, 1.02, 0.98), highSun)\n"
+"		                 + sunTint * (0.35 * sunsetBand + 0.20 * pow(max(mu, 0.0), 8.0));\n"
 "		vec3 nightCloudTop = vec3(0.065, 0.090, 0.165);\n"
 "		vec3 cloudTop = mix(dayCloudTop, nightCloudTop, nightMix);\n"
-"		vec3 cloudBase = mix(hdr * 0.58 + vec3(0.09 * sunUp), nightHdr * 0.72, nightMix);\n"
-"		float cirrus = smoothstep(1.0 - u_cloudParams.y, 1.0, br_sky_fbm(cloudCoord * 2.0 + vec3(time * 0.05))) * 0.32;\n"
-"		hdr = mix(hdr, cloudTop, cirrus * py * horizonFade);\n"
+"		vec3 cloudBase = mix(mix(tcBot * 0.55, vec3(0.30, 0.33, 0.40), 0.35) * (0.75 + 0.35 * sunUp),\n"
+"		                     nightHorizM * 0.75, nightMix);\n"
+"		float cirrus = smoothstep(1.0 - u_cloudParams.y, 1.0,\n"
+"		                   br_sky_fbm(cloudCoord * 2.0 + vec3(u_cloudParams.x * 0.05))) * 0.32;\n"
+"		mSky = mix(mSky, cloudTop, cirrus * pye * horizonFade);\n"
 "		for(int i = 0; i < 3; i++){\n"
-"			float cum = smoothstep(1.0 - u_cloudParams.z, 1.0, br_sky_fbm((0.7 + float(i) * 0.01) * cloudCoord + vec3(time * 0.30)));\n"
+"			float cum = smoothstep(1.0 - u_cloudParams.z, 1.0,\n"
+"			              br_sky_fbm((0.7 + float(i) * 0.01) * cloudCoord + vec3(u_cloudParams.x * 0.30)));\n"
 "			float cLit = smoothstep(0.15, 0.78, cum);\n"
 "			vec3 cCol = mix(cloudBase, cloudTop, cLit);\n"
-"			hdr = mix(hdr, cCol, min(cum, 1.0) * 0.75 * py * horizonFade);\n"
+"			mSky = mix(mSky, cCol, min(cum, 1.0) * 0.75 * pye * horizonFade);\n"
 "		}\n"
 "	}\n"
-"	if(pos.y > 0.0 && u_skyHorizon.w > 0.5 && v_uv.y >= 0.218 && v_uv.y <= 0.480){\n"
-"		vec2 uv = vec2(v_uv.x + 0.876, (v_uv.y - 0.218) * (1.0 / (0.480 - 0.218)));\n"
-"		vec2 sampleUV = vec2(uv.x, 1.0 - uv.y);\n"
-"		vec3 nrmRaw = texture(tex1, sampleUV).rgb * 2.0 - 1.0;\n"
-"		vec3 cloudsNrm = nrmRaw * inversesqrt(max(dot(nrmRaw, nrmRaw), 1.0e-6));\n"
-"		float cloudMask = texture(tex0, sampleUV).g;\n"
-"		vec3 sunToGround = vec3(-fsun.x, -fsun.y, -fsun.z);\n"
-"		float cloudLit = max(dot(sunToGround, cloudsNrm), 0.0);\n"
-"		vec3 baseCloud = BR_SRGBtoLINEAR(vec4(u_skyHorizon.rgb, 1.0)).rgb * 0.65;\n"
-"		vec3 topCloud = BR_SRGBtoLINEAR(vec4(u_sunColor.rgb, 1.0)).rgb * 0.95;\n"
-"		vec3 staticCol = mix(baseCloud, topCloud, cloudLit);\n"
-"		hdr = mix(staticCol, hdr, clamp(mix(1.0, cloudMask, u_cloudParams.w), 0.0, 1.0));\n"
-"	}\n"
-"	// Smooth atmospheric horizon-to-ground continuation when pos.y < 0 (mirrored lower hemisphere)\n"
-"	if(pos.y < 0.0){\n"
-"		vec3 underLin = BR_SRGBtoLINEAR(vec4(u_skyUnderColor.rgb, 1.0)).rgb;\n"
-"		hdr = mix(hdr * mix(1.0, 0.88, smoothstep(0.0, -0.40, pos.y)), underLin, smoothstep(-0.04, -0.55, pos.y) * clamp(u_skyUnderColor.a, 0.0, 1.0) * 0.45);\n"
-"	}\n"
-"	hdr += vec3((br_sky_noise(pos * 256.0) - 0.5) * 0.008);\n"
+"\n"
+"	// Dither against banding, then the shared scene tonemap (ACES + grade)\n"
+"	// so the sky lands in the same display space as the world shaders.\n"
+"	mSky += vec3((br_sky_noise(pos * 256.0) - 0.5) * 0.008);\n"
 "	float wp = u_skyTop.w > 0.5 ? u_skyTop.w : 4.0;\n"
-"	vec3 ldr = BR_TonemapAces(max(hdr, vec3(0.0)), wp, 2.2);\n"
+"	vec3 ldr = BR_TonemapAces(max(mSky, vec3(0.0)), wp, 2.2);\n"
+"\n"
+"	// Seamless horizon: converge to the exact u_fogColor the distant geometry\n"
+"	// and water reach at the far plane; the band widens with fogginess.\n"
+"	float fogW = clamp(u_atmosphere.z, 0.0, 1.0);\n"
+"	float hazeTop = mix(0.045, 0.22, fogW);\n"
+"	float horizonHaze = 1.0 - smoothstep(0.0, hazeTop, abs(py));\n"
+"	horizonHaze = pow(horizonHaze, mix(1.7, 1.0, fogW));\n"
+"	ldr = mix(ldr, u_fogColor.rgb, horizonHaze);\n"
+"\n"
+"	// Lightning flash parity with the frame background flash.\n"
+"	ldr = mix(ldr, vec3(1.0), clamp(u_cloudParams.w, 0.0, 1.0) * 0.85);\n"
+"\n"
 "	FRAGCOLOR(vec4(clamp(ldr, 0.0, 1.0), 1.0));\n"
-"}\n";
+"}\n"
+"\n";
 
 static void
 SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
@@ -284,16 +289,16 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	float weatherCloud = Clamp(CWeather::CloudCoverage, 0.0f, 1.0f);
 	float cirrusCov = Clamp(0.46f + 0.20f * weatherCloud, 0.35f, 0.72f);
 	float cumulusCov = Clamp(0.42f + 0.22f * weatherCloud, 0.32f, 0.70f);
-	float hasNormalBand = (s_skyDomeMaskTex != nil && s_skyDomeNormalTex != nil && s_skyDomeMaskTex != s_skyDomeNormalTex) ? 1.0f : 0.0f;
-
 	// SkyboxDynamicClouds.fs scattering with tamed Mie forward peak (g=0.74) so sunset sky does not white-out
 	float uScat[4] = { 0.0025f, 0.00024f, 0.74f, 4.0f };
 	float uTopCol[4] = { topR, topG, topB, starFactor };
-	float uBot[4] = { botR, botG, botB, hasNormalBand };
+	float uBot[4] = { botR, botG, botB, 0.0f };
 	float uSunCol[4] = { sunR, sunG, sunB, 1.0f };
 	// Swizzle GTA Z-up sun vector into SkyboxDynamicClouds Y-up convention: (x, z, y)
 	float uSunDir[4] = { sunV.x, sunV.z, sunV.y, sunVis };
-	float uCloud[4] = { tSec * 0.035f, cirrusCov, cumulusCov, 0.35f };
+	// w: lightning flash (parity with the white frame background flash)
+	float lightning = CWeather::LightningFlash ? 1.0f : 0.0f;
+	float uCloud[4] = { tSec * 0.035f, cirrusCov, cumulusCov, lightning };
 
 	if(s_uSkyTopLoc >= 0) glUniform4fv(s_uSkyTopLoc, 1, uScat);
 	if(s_uSkyTopColorLoc >= 0) glUniform4fv(s_uSkyTopColorLoc, 1, uTopCol);
@@ -304,17 +309,11 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 
 	InstanceData *inst = header->inst;
 	for(rw::uint32 i = 0; i < header->numMeshes; i++){
-		Texture *t0 = s_skyDomeMaskTex ? s_skyDomeMaskTex : inst->material->texture;
-		Texture *t1 = s_skyDomeNormalTex ? s_skyDomeNormalTex : t0;
-		setTexture(0, t0);
-		setTexture(1, t1);
 		rw::SetRenderState(VERTEXALPHA, FALSE);
 		flushCache();
 		drawInst(header, inst);
 		inst++;
 	}
-	setTexture(1, nil);
-	setTexture(0, nil);
 	teardownVertexInput(header);
 }
 
@@ -735,35 +734,6 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 #ifdef RW_GL3
 	if(isSkyDome){
 		s_skyDomeUseProcedural = false;
-		if(s_skyDomeMaskTex){
-			RwTextureDestroy(s_skyDomeMaskTex);
-			s_skyDomeMaskTex = nil;
-		}
-		if(s_skyDomeNormalTex){
-			RwTextureDestroy(s_skyDomeNormalTex);
-			s_skyDomeNormalTex = nil;
-		}
-		int txdSlot = mi->GetTxdSlot();
-		if(txdSlot >= 0 && CTxdStore::GetSlot(txdSlot) && CTxdStore::GetSlot(txdSlot)->texDict){
-			rw::TexDictionary *dict = CTxdStore::GetSlot(txdSlot)->texDict;
-			rw::Texture *maskCand = nil;
-			rw::Texture *normCand = nil;
-			FORLIST(lnk, dict->textures){
-				rw::Texture *t = rw::Texture::fromDict(lnk);
-				if(!HasValidRaster(t))
-					continue;
-				if(ContainsCI(t->name, "nrm") || ContainsCI(t->name, "norm"))
-					normCand = t;
-				else if(ContainsCI(t->name, "mask") || ContainsCI(t->name, "cloud"))
-					maskCand = t;
-			}
-			if(maskCand != nil && normCand != nil && maskCand != normCand){
-				s_skyDomeMaskTex = maskCand;
-				s_skyDomeNormalTex = normCand;
-				RwTextureAddRef(s_skyDomeMaskTex);
-				RwTextureAddRef(s_skyDomeNormalTex);
-			}
-		}
 		// Always bind SkyboxDynamicClouds procedural pipeline on BR_SkyDome (#NewSkyDome)
 		// so dynamic sky & clouds render cleanly day and night even without static textures.
 		EnsureSkyDomeProcShader();
@@ -916,17 +886,9 @@ CCustomSky::Shutdown(void)
 		if(s_skyDomeProcPipe){
 			s_skyDomeProcPipe->destroy();
 		}
-		if(s_skyDomeMaskTex){
-			RwTextureDestroy(s_skyDomeMaskTex);
-		}
-		if(s_skyDomeNormalTex){
-			RwTextureDestroy(s_skyDomeNormalTex);
-		}
 	}
 	s_skyDomeProcShader = nil;
 	s_skyDomeProcPipe = nil;
-	s_skyDomeMaskTex = nil;
-	s_skyDomeNormalTex = nil;
 	s_skyDomeUseProcedural = false;
 	s_skyDomeProcShaderTried = false;
 	s_uSkyTopLoc = -1;
@@ -989,12 +951,15 @@ CCustomSky::Mode
 CCustomSky::CycleMode(void)
 {
 	if(s_hasSkyBox && s_hasSkyDome){
-		if(s_mode == MODE_AUTO || s_mode == MODE_SKYBOX)
+		// AUTO is the dome now: cycle AUTO -> SKYBOX -> SKYDOME -> OFF -> AUTO.
+		if(s_mode == MODE_AUTO)
+			s_mode = MODE_SKYBOX;
+		else if(s_mode == MODE_SKYBOX)
 			s_mode = MODE_SKYDOME;
 		else if(s_mode == MODE_SKYDOME)
 			s_mode = MODE_OFF;
 		else
-			s_mode = MODE_SKYBOX;
+			s_mode = MODE_AUTO;
 	}else if(s_hasSkyBox){
 		s_mode = (s_mode == MODE_OFF) ? MODE_SKYBOX : MODE_OFF;
 	}else if(s_hasSkyDome){
@@ -1010,8 +975,10 @@ CCustomSky::Render(const CVector &camPos, bool forEnvMap)
 	if(!IsActive() || !CGame::CanSeeOutSideFromCurrArea())
 		return false;
 
-	bool wantSkyBox = (s_mode == MODE_SKYBOX) || (s_mode == MODE_AUTO && s_hasSkyBox);
-	bool wantSkyDome = (s_mode == MODE_SKYDOME) || (s_mode == MODE_AUTO && !s_hasSkyBox && s_hasSkyDome);
+	// AUTO prefers the shader SkyDome (the quality default); the textured
+	// SkyBox is a manual choice or the fallback when the dome asset is absent.
+	bool wantSkyDome = (s_mode == MODE_SKYDOME) || (s_mode == MODE_AUTO && s_hasSkyDome);
+	bool wantSkyBox = (s_mode == MODE_SKYBOX) || (s_mode == MODE_AUTO && !s_hasSkyDome && s_hasSkyBox);
 
 	RwBool prevZTest = TRUE, prevZWrite = TRUE, prevVertAlpha = FALSE;
 	int32 prevCull = rwCULLMODECULLBACK;
