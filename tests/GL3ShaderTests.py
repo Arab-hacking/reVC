@@ -594,6 +594,34 @@ class GL3ShaderTests(unittest.TestCase):
         self.assertIn("u_skyUnderColor", sky_cpp)
         self.assertIn("ResetVignette()", postfx_cpp)
 
+    def test_sky_render_path_contracts(self):
+        main_cpp = (ROOT / "src/core/main.cpp").read_text()
+        pipes_cpp = (ROOT / "src/extras/custompipes.cpp").read_text()
+        water_cpp = (ROOT / "src/renderer/WaterLevel.cpp").read_text()
+        sky_cpp = (ROOT / "src/extras/custom/CustomSky.cpp").read_text()
+
+        # Stage C: the vanilla CClouds sprite path is mutually exclusive with
+        # the custom sky - both render sites are guarded, so sprite clouds
+        # can never draw over the rendered dome.
+        self.assertEqual(
+            main_cpp.count("if(!CCustomSky::Render(TheCamera.GetPosition(), false)){"), 2)
+        self.assertEqual(main_cpp.count("CClouds::Render();"), 2)
+
+        # Stage C: planar water reflections + env probes draw the same custom
+        # sky (dome or procedural sphere) through the forEnvMap entry point.
+        self.assertEqual(pipes_cpp.count("CCustomSky::Render("), 2)
+        self.assertIn("CCustomSky::Render(probePos, true)", pipes_cpp)
+        self.assertIn(
+            "CCustomSky::Render(CVector(dstM->pos.x, dstM->pos.y, dstM->pos.z), true)",
+            water_cpp)
+
+        # Stage C: procedural sphere fallback keeps AUTO on the shader dome
+        # even when the BR_SkyDome assets are absent.
+        self.assertIn("PrepareProceduralSkyDome", sky_cpp)
+        self.assertIn("RpGeometryCreate", sky_cpp)
+        self.assertIn("RpAtomicSetGeometry", sky_cpp)
+        self.assertIn("s_hasSkyDome = true;", sky_cpp)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,8 @@ static int32 s_mode = CCustomSky::MODE_AUTO;
 static bool s_initialised = false;
 static bool s_hasSkyBox = false;
 static bool s_hasSkyDome = false;
+// Stage C: one-shot guard for the code-built sphere fallback.
+static bool s_procDomeTried = false;
 
 #ifdef RW_GL3
 static rw::gl3::ObjPipeline *s_skyDomeProcPipe = nil;
@@ -897,6 +899,113 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 	return true;
 }
 
+// Stage C: procedural sphere fallback so the shader sky is always active
+// even when the BR_SkyDome DFF/TXD assets are absent from the build.
+// Code-built UV sphere centred on the camera; the direction-based dome
+// shader works straight from vertex positions and needs no textures.
+static bool
+PrepareProceduralSkyDome(SkyModelEntry &e)
+{
+	if(e.atomic != nil)
+		return true;
+	if(s_procDomeTried)
+		return false;
+	s_procDomeTried = true;
+
+	const int32 kSeg = 32;   // longitude segments
+	const int32 kRing = 16;  // latitude bands
+	const float kRadius = 100.0f;
+	const int32 numVerts = (kRing + 1) * (kSeg + 1);
+	const int32 numTris = kRing * kSeg * 2;
+
+	RpGeometry *geom = RpGeometryCreate(numVerts, numTris,
+		rpGEOMETRYLIGHT | rpGEOMETRYMODULATEMATERIALCOLOR);
+	if(geom == nil)
+		return false;
+	RpMaterial *mat = RpMaterialCreate();
+	if(mat == nil){
+		RpGeometryDestroy(geom);
+		return false;
+	}
+	RwRGBA white = { 255, 255, 255, 255 };
+	RpMaterialSetColor(mat, &white);
+
+	// UV sphere in GTA Z-up local space; the dome is drawn with cull mode
+	// NONE so winding does not matter, pole cells collapse harmlessly.
+	RwV3d *verts = RpMorphTargetGetVertices(RpGeometryGetMorphTarget(geom, 0));
+	if(verts == nil){
+		RpMaterialDestroy(mat);
+		RpGeometryDestroy(geom);
+		return false;
+	}
+	const float kPi = 3.14159265f;
+	for(int32 i = 0; i <= kRing; i++){
+		float theta = kPi * (float)i / (float)kRing;
+		float st = std::sin(theta), ct = std::cos(theta);
+		for(int32 j = 0; j <= kSeg; j++){
+			float phi = 2.0f * kPi * (float)j / (float)kSeg;
+			RwV3d &v = verts[i * (kSeg + 1) + j];
+			v.x = kRadius * st * std::cos(phi);
+			v.y = kRadius * st * std::sin(phi);
+			v.z = kRadius * ct;
+		}
+	}
+	RpTriangle *tris = RpGeometryGetTriangles(geom);
+	for(int32 i = 0; i < kRing; i++){
+		for(int32 j = 0; j < kSeg; j++){
+			RwUInt16 v00 = (RwUInt16)(i * (kSeg + 1) + j);
+			RwUInt16 v01 = (RwUInt16)(v00 + 1);
+			RwUInt16 v10 = (RwUInt16)(v00 + (kSeg + 1));
+			RwUInt16 v11 = (RwUInt16)(v10 + 1);
+			RpTriangle *t = tris + (i * kSeg + j) * 2;
+			RpGeometryTriangleSetVertexIndices(geom, t, v00, v10, v11);
+			RpGeometryTriangleSetMaterial(geom, t, mat);
+			RpGeometryTriangleSetVertexIndices(geom, t + 1, v00, v11, v01);
+			RpGeometryTriangleSetMaterial(geom, t + 1, mat);
+		}
+	}
+
+	RpMorphTarget *mt = RpGeometryGetMorphTarget(geom, 0);
+	RwSphere bs;
+	RpMorphTargetCalcBoundingSphere(mt, &bs);
+	RpMorphTargetSetBoundingSphere(mt, &bs);
+	RpGeometryUnlock(geom); // builds the render meshes
+
+	e.frame = RwFrameCreate();
+	e.atomic = RpAtomicCreate();
+	if(e.frame == nil || e.atomic == nil){
+		if(e.atomic)
+			RpAtomicDestroy(e.atomic);
+		if(e.frame)
+			RwFrameDestroy(e.frame);
+		e.atomic = nil;
+		e.frame = nil;
+		RpMaterialDestroy(mat);
+		RpGeometryDestroy(geom);
+		return false;
+	}
+	RpAtomicSetGeometry(e.atomic, geom, 0);
+	RpAtomicSetFrame(e.atomic, e.frame);
+	e.normScale = customsky::ComputeNormalizedSkyScale(0.0f, kRadius, 50.0f);
+	e.openBottom = false; // full sphere covers the lower hemisphere too
+	e.hasModelRef = false;
+#ifdef RW_GL3
+	e.atomic->pipeline = nil;
+	EnsureSkyDomeProcShader();
+	if(s_skyDomeProcPipe != nil){
+		e.atomic->pipeline = s_skyDomeProcPipe;
+		s_skyDomeUseProcedural = true;
+	}
+#endif
+	// The atomic/geometry hold their own refs now (WaterLevel pattern).
+	RpMaterialDestroy(mat);
+	RpGeometryDestroy(geom);
+	e.prepared = true;
+	e.loadAttempted = true;
+	REVC_LOG_INFO("CustomSky: BR_SkyDome assets missing - procedural sphere fallback active");
+	return true;
+}
+
 static void
 SetAtomicTintAndAlpha(RpAtomic *atomic, uint8 r, uint8 g, uint8 b, uint8 a)
 {
@@ -973,6 +1082,7 @@ CCustomSky::RegisterModels(void)
 	s_initialised = false;
 	s_hasSkyBox = false;
 	s_hasSkyDome = false;
+	s_procDomeTried = false;
 
 	int32 nextFree = 4900;
 	for(int i = 0; i < customsky::PHASE_COUNT; i++){
@@ -997,8 +1107,10 @@ CCustomSky::InitAfterStreaming(void)
 	}
 	if(s_skyDome.slot == -1)
 		CModelInfo::GetModelInfo(kSkyDomeSpec.modelName, &s_skyDome.slot);
-	if(IsSlotStreamable(s_skyDome.slot))
-		s_hasSkyDome = true;
+	// Stage C: the shader sky is ALWAYS a source - BR_SkyDome assets when
+	// streamable, the code-built sphere fallback otherwise (AUTO -> SkyDome,
+	// textured SkyBox stays manual-only).
+	s_hasSkyDome = true;
 
 	s_initialised = true;
 	if(s_hasSkyBox || s_hasSkyDome)
@@ -1046,6 +1158,7 @@ CCustomSky::Shutdown(void)
 	s_initialised = false;
 	s_hasSkyBox = false;
 	s_hasSkyDome = false;
+	s_procDomeTried = false;
 }
 
 bool
@@ -1184,7 +1297,11 @@ CCustomSky::Render(const CVector &camPos, bool forEnvMap)
 	}
 
 	if(!rendered && wantSkyDome){
-		if(PrepareSkyEntry(s_skyDome, true) && s_skyDome.atomic != nil){
+		// Stage C: missing BR_SkyDome assets fall back to the procedural
+		// sphere so the shader sky stays active in any build.
+		if(!PrepareSkyEntry(s_skyDome, true) || s_skyDome.atomic == nil)
+			PrepareProceduralSkyDome(s_skyDome);
+		if(s_skyDome.atomic != nil){
 			uint8 tr = 255, tg = 255, tb = 255;
 #ifdef RW_GL3
 			bool proc = s_skyDomeUseProcedural;
