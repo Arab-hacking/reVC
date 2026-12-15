@@ -369,7 +369,7 @@ static const char *s_skyDomeFragSrc =
 "		float weatherPatch = br_sky_noise(pos * 1.3 + vec3(clock * 0.008, 0.0, 7.7));\n"
 "		float cumCov = clamp(u_cloudParams.z + 0.10 * rain + (weatherPatch - 0.5) * 0.30,\n"
 "		                     0.50, 0.97);\n"
-"		float edge = 1.0 - cumCov;\n"
+"		float edge = 1.0 - cumCov + 0.05;\n"
 "		vec2 adv = wind * 5.0;\n"
 "\n"
 "		// Heavy overcast leaden wash (rain/thunder ceiling) behind the deck.\n"
@@ -396,9 +396,9 @@ static const char *s_skyDomeFragSrc =
 "		float t0 = 1.0 / dy;\n"
 "		float t1 = 2.2 / dy;\n"
 "		float rayLen = (t1 - t0) / stepsF;\n"
-"		float odScale = 6.0;\n"
-"		float dither = br_sky_hash(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)));\n"
-"		float t = t0 + rayLen * dither;\n"
+"		float odScale = 3.2;\n"
+"		// Fixed midpoint start: a random per-pixel hash dither caused\n		// visible salt-and-pepper grain with few march steps (no TAA).\n"
+"		float t = t0 + rayLen * 0.5;\n"
 "		float transmittance = 1.0;\n"
 "		float directSum = 0.0;\n"
 "		float ambientSum = 0.0;\n"
@@ -452,7 +452,7 @@ static const char *s_skyDomeFragSrc =
 "\n"
 "	// Dither against banding, then the shared scene tonemap (ACES + grade)\n"
 "	// so the sky lands in the same display space as the world shaders.\n"
-"	mSky += vec3((br_sky_noise(pos * 256.0) - 0.5) * 0.008);\n"
+"	mSky += vec3((br_sky_noise(pos * 256.0) - 0.5) * 0.004);\n"
 "	float wp = u_skyTop.w > 0.5 ? u_skyTop.w : 4.0;\n"
 "	vec3 ldr = BR_TonemapAces(max(mSky, vec3(0.0)), wp, 2.2);\n"
 "\n"
@@ -508,7 +508,7 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	// already carry readable clouds; coverage then builds the deck up to
 	// a heavy overcast for CLOUDY/RAINY.
 	float cirrusCov = Clamp(0.48f + 0.18f * weatherCloud, 0.48f, 0.72f);
-	float cumulusCov = Clamp(0.52f + 0.34f * weatherCloud, 0.52f, 0.86f);
+	float cumulusCov = Clamp(0.48f + 0.36f * weatherCloud, 0.48f, 0.84f);
 	// SkyboxDynamicClouds.fs scattering with tamed Mie forward peak (g=0.74) so sunset sky does not white-out
 	float uScat[4] = { 0.0025f, 0.00024f, 0.74f, 4.0f };
 	float uTopCol[4] = { topR, topG, topB, starFactor };
