@@ -367,9 +367,9 @@ static const char *s_skyDomeFragSrc =
 "		vec3 warp = vec3(br_sky_noise(wq), br_sky_noise(wq + 17.31),\n"
 "		                 br_sky_noise(wq + 43.7)) - vec3(0.5);\n"
 "		float weatherPatch = br_sky_noise(pos * 1.3 + vec3(clock * 0.008, 0.0, 7.7));\n"
-"		float cumCov = clamp(u_cloudParams.z + 0.10 * rain + (weatherPatch - 0.5) * 0.30,\n"
-"		                     0.50, 0.97);\n"
-"		float edge = 1.0 - cumCov + 0.05;\n"
+"		float cumCov = clamp(u_cloudParams.z + 0.10 * rain + (weatherPatch - 0.5) * 0.36,\n"
+"		                     0.42, 0.97);\n"
+"		float edge = 1.0 - cumCov + 0.07;\n"
 "		vec2 adv = wind * 5.0;\n"
 "\n"
 "		// Heavy overcast leaden wash (rain/thunder ceiling) behind the deck.\n"
@@ -452,7 +452,7 @@ static const char *s_skyDomeFragSrc =
 "\n"
 "	// Dither against banding, then the shared scene tonemap (ACES + grade)\n"
 "	// so the sky lands in the same display space as the world shaders.\n"
-"	mSky += vec3((br_sky_noise(pos * 256.0) - 0.5) * 0.004);\n"
+"	// Banding dither removed: at pos*256 it was a per-pixel noise that\n	// read as fine grain on the smooth sky (no TAA to average it out).\n"
 "	float wp = u_skyTop.w > 0.5 ? u_skyTop.w : 4.0;\n"
 "	vec3 ldr = BR_TonemapAces(max(mSky, vec3(0.0)), wp, 2.2);\n"
 "\n"
@@ -508,7 +508,7 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 	// already carry readable clouds; coverage then builds the deck up to
 	// a heavy overcast for CLOUDY/RAINY.
 	float cirrusCov = Clamp(0.48f + 0.18f * weatherCloud, 0.48f, 0.72f);
-	float cumulusCov = Clamp(0.48f + 0.36f * weatherCloud, 0.48f, 0.84f);
+	float cumulusCov = Clamp(0.44f + 0.40f * weatherCloud, 0.44f, 0.84f);
 	// SkyboxDynamicClouds.fs scattering with tamed Mie forward peak (g=0.74) so sunset sky does not white-out
 	float uScat[4] = { 0.0025f, 0.00024f, 0.74f, 4.0f };
 	float uTopCol[4] = { topR, topG, topB, starFactor };
