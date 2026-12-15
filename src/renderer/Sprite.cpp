@@ -572,7 +572,7 @@ CSprite::RenderBufferedOneXLUSprite2D(float x, float y, float w, float h, const 
 {
 	m_bFlushSpriteBufferSwitchZTest = 1;
 	CRGBA col(intens * colour.red >> 8, intens * colour.green >> 8, intens * colour.blue >> 8, alpha);
-	CRect rect(x - w, y - h, x + h, y + h);
+	CRect rect(x - w, y - h, x + w, y + h);
 	Set6Vertices2D(&SpriteBufferVerts[6 * nSpriteBufferIndex], rect, col, col, col, col);
 	nSpriteBufferIndex++;
 	if(nSpriteBufferIndex >= SPRITEBUFFERSIZE)

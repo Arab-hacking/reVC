@@ -57,6 +57,11 @@ struct SkyModelEntry {
 	bool prepared;
 	bool loadAttempted;
 	bool hasModelRef;
+	// Source node transform captured from the streamed DFF (identity for
+	// plain GTA assets; third-party DFFs may position/rotate/scale the
+	// sky mesh via the frame hierarchy - dropping it stretched the box).
+	RwMatrix srcLTM;
+	bool hasSrcLTM;
 };
 
 static SkyModelEntry s_skyBoxBase[customsky::PHASE_COUNT];
@@ -621,6 +626,7 @@ ResetEntry(SkyModelEntry &e)
 	e.prepared = false;
 	e.loadAttempted = false;
 	e.hasModelRef = false;
+	e.hasSrcLTM = false;
 }
 
 static void
@@ -723,7 +729,9 @@ NormalizeSkyMaterialCB(RpMaterial *mat, void *data)
 	RwSurfaceProperties surf = { 1.0f, 0.0f, 1.0f };
 	RpMaterialSetSurfaceProperties(mat, &surf);
 	if(mat->texture){
-		RwTextureSetAddressing(mat->texture, rwTEXTUREADDRESSWRAP);
+		// CLAMP, not WRAP: panoramic sky textures must not bleed the
+		// opposite edge across mesh-face seams.
+		RwTextureSetAddressing(mat->texture, rwTEXTUREADDRESSCLAMP);
 		RwTextureSetFilterMode(mat->texture, rwFILTERLINEAR);
 	}
 	return mat;
@@ -925,6 +933,15 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 	mi->AddRef();
 	e.hasModelRef = true;
 
+	// Keep the source atomic's frame transform: the clone gets a fresh
+	// identity frame below, which would otherwise discard it.
+	e.hasSrcLTM = false;
+	RwFrame *srcFrame = RpAtomicGetFrame(srcAtomic);
+	if(srcFrame){
+		e.srcLTM = *RwFrameGetMatrix(srcFrame);
+		e.hasSrcLTM = true;
+	}
+
 	e.frame = RwFrameCreate();
 	RpAtomicSetFrame(e.atomic, e.frame);
 #ifdef LIBRW
@@ -981,13 +998,9 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 		RpMorphTarget *mt = RpGeometryGetMorphTarget(geom, 0);
 		if(mt){
 			RwSphere bs = mt->boundingSphere;
-			float centerLen = std::sqrt(bs.center.x * bs.center.x +
-			                            bs.center.y * bs.center.y +
-			                            bs.center.z * bs.center.z);
-			e.normScale = customsky::ComputeNormalizedSkyScale(centerLen, bs.radius, 50.0f);
-
 			RwV3d *verts = RpMorphTargetGetVertices(mt);
 			int32 nVerts = RpGeometryGetNumVertices(geom);
+			bool openBottom = false;
 			if(verts && nVerts > 0 && bs.radius > 1.0e-3f){
 				float minZ = verts[0].z;
 				float maxZ = verts[0].z;
@@ -995,7 +1008,38 @@ PrepareSkyEntry(SkyModelEntry &e, bool isSkyDome)
 					if(verts[vi].z < minZ) minZ = verts[vi].z;
 					if(verts[vi].z > maxZ) maxZ = verts[vi].z;
 				}
-				e.openBottom = (maxZ > 0.25f * bs.radius) && (minZ > -0.25f * bs.radius);
+				// Detect the hemisphere in the ORIGINAL model space first.
+				openBottom = (maxZ > 0.25f * bs.radius) && (minZ > -0.25f * bs.radius);
+
+				// Recenter so the normalized shell surrounds the camera
+				// symmetrically: an off-center bounding sphere used to leave
+				// one wall close (perspective smear) and the far one distant.
+				// Keep z for open hemispheres - their z=0 plane is the horizon.
+				float cz = openBottom ? 0.0f : bs.center.z;
+				if(bs.center.x != 0.0f || bs.center.y != 0.0f || cz != 0.0f){
+					for(int32 vi = 0; vi < nVerts; vi++){
+						verts[vi].x -= bs.center.x;
+						verts[vi].y -= bs.center.y;
+						verts[vi].z -= cz;
+					}
+					bs.center.x = 0.0f;
+					bs.center.y = 0.0f;
+					bs.center.z = cz;
+					RpMorphTargetSetBoundingSphere(mt, &bs);
+				}
+			}
+			e.openBottom = openBottom;
+			float centerLen = std::sqrt(bs.center.x * bs.center.x +
+			                            bs.center.y * bs.center.y +
+			                            bs.center.z * bs.center.z);
+			e.normScale = customsky::ComputeNormalizedSkyScale(centerLen, bs.radius, 50.0f);
+			if(e.hasSrcLTM){
+				// Fold the source node's uniform scale into normScale so the
+				// final shell still reaches extent 50.
+				float sx = e.srcLTM.right.x, sy = e.srcLTM.right.y, sz = e.srcLTM.right.z;
+				float srcScale = std::sqrt(sx*sx + sy*sy + sz*sz);
+				if(srcScale > 1.0e-6f)
+					e.normScale /= srcScale;
 			}
 		}
 	}
@@ -1154,14 +1198,31 @@ RenderSkyEntry(SkyModelEntry &e, const CVector &camPos, uint8 r, uint8 g, uint8 
 	if(e.atomic == nil || e.frame == nil)
 		return;
 
+	// final = Translate(camPos) * Scale(normScale) * srcLTM
 	RwMatrix *m = RwFrameGetMatrix(e.frame);
 	RwMatrixSetIdentity(m);
-	m->right.x = e.normScale;
-	m->up.y = e.normScale;
-	m->at.z = e.normScale;
-	m->pos.x = camPos.x;
-	m->pos.y = camPos.y;
-	m->pos.z = camPos.z;
+	float s = e.normScale;
+	if(e.hasSrcLTM){
+		m->right.x = e.srcLTM.right.x * s;
+		m->right.y = e.srcLTM.right.y * s;
+		m->right.z = e.srcLTM.right.z * s;
+		m->up.x = e.srcLTM.up.x * s;
+		m->up.y = e.srcLTM.up.y * s;
+		m->up.z = e.srcLTM.up.z * s;
+		m->at.x = e.srcLTM.at.x * s;
+		m->at.y = e.srcLTM.at.y * s;
+		m->at.z = e.srcLTM.at.z * s;
+		m->pos.x = camPos.x + e.srcLTM.pos.x * s;
+		m->pos.y = camPos.y + e.srcLTM.pos.y * s;
+		m->pos.z = camPos.z + e.srcLTM.pos.z * s;
+	}else{
+		m->right.x = s;
+		m->up.y = s;
+		m->at.z = s;
+		m->pos.x = camPos.x;
+		m->pos.y = camPos.y;
+		m->pos.z = camPos.z;
+	}
 	RwMatrixUpdate(m);
 	RwFrameUpdateObjects(e.frame);
 
@@ -1181,11 +1242,14 @@ RenderSkyEntry(SkyModelEntry &e, const CVector &camPos, uint8 r, uint8 g, uint8 
 
 	// Mirror open-bottom sky hemispheres below Z=0 so the horizon has no clear-color seam
 	if(e.openBottom){
-		m->at.z = -e.normScale;
+		RwV3d atSave = m->at;
+		m->at.x = -m->at.x;
+		m->at.y = -m->at.y;
+		m->at.z = -m->at.z;
 		RwMatrixUpdate(m);
 		RwFrameUpdateObjects(e.frame);
 		RpAtomicRender(e.atomic);
-		m->at.z = e.normScale;
+		m->at = atSave;
 		RwMatrixUpdate(m);
 		RwFrameUpdateObjects(e.frame);
 	}

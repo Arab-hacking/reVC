@@ -1749,7 +1749,7 @@ AppEventHandler(RsEvent event, void *param)
 			RwRect *rect = (RwRect *)param;
 			if(rect != nil)
 				REVC_LOG_INFO("Camera resized to %dx%d", rect->w, rect->h);
-			CameraSize(Scene.camera, rect, SCREEN_VIEWWINDOW, DEFAULT_ASPECT_RATIO);
+			CameraSize(Scene.camera, rect, SCREEN_VIEWWINDOW, SCREEN_ASPECT_RATIO);
 			return rsEVENTPROCESSED;
 		}
 
