@@ -278,6 +278,11 @@ CAnimBlendAssociation *CAnimManager::AddAnimationToClump(RpClump *clump, CAnimBl
 	}
 
 	clumpAnims->Prepend(&anim->m_Link);
+	// Write the pose into the hierarchy interpolation frames right away:
+	// a frame rendered before the next RpAnimBlendClumpUpdateAnimations
+	// tick would read stale/zero interp data and collapse the skinned
+	// mesh into a ball.
+	RpAnimBlendClumpUpdateAnimations(clump, 0.0f, true);
 
 	return anim;
 }
@@ -315,6 +320,11 @@ CAnimBlendAssociation *CAnimManager::AddAnimationAndSync(RpClump *clump, CAnimBl
 	}
 
 	RpAnimBlendClumpGetData(clump)->m_AnimList.Prepend(&a->m_Link);
+	// Write the pose into the hierarchy interpolation frames right away:
+	// a frame rendered before the next RpAnimBlendClumpUpdateAnimations
+	// tick would read stale/zero interp data and collapse the skinned
+	// mesh into a ball.
+	RpAnimBlendClumpUpdateAnimations(clump, 0.0f, true);
 
 	return a;
 }
@@ -610,6 +620,12 @@ CAnimBlendAssociation *CAnimManager::BlendAnimation(RpClump *clump, CAnimBlendHi
 	} else {
 		a->m_BlendAmount = 1.0f;
 	}
+	// Write the pose into the hierarchy interpolation frames right away:
+	// a frame rendered before the next RpAnimBlendClumpUpdateAnimations
+	// tick would read stale/zero interp data and collapse the skinned
+	// mesh into a ball.
+	RpAnimBlendClumpUpdateAnimations(clump, 0.0f, true);
+
 	return a;
 }
 

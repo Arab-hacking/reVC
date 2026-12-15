@@ -249,6 +249,24 @@ void RpAnimBlendClumpInitSkinned(RpClump *clump) // Can't hook, `clump` passed i
 	// Initialize all frames now (FrameInitCBskin)
 	for (uint32 i = 0; i < bd->m_NumFrameData; i++)
 		bd->m_FrameDatas[i].Flags = 0;
+
+	// SetCurrentAnim() above left the hierarchy's interpolation frames at
+	// whatever the dummy animation's keyframe data contained (nil data ->
+	// zeroed or garbage -> 0/0 NaN in hanimInterpCB). A frame rendered
+	// before the first blend write then feeds NaN/identity matrices into
+	// uploadSkinMatrices and every vertex piles up at the origin: the
+	// "ped collapses into a ball" flicker. Seed the frames with the bind
+	// pose so that window shows the rest pose instead.
+	for (uint32 i = 0; i < bd->m_NumFrameData; i++) {
+		AnimBlendFrameData *fd = &bd->m_FrameDatas[i];
+		fd->KeyFrame->q.x = 0.0f;
+		fd->KeyFrame->q.y = 0.0f;
+		fd->KeyFrame->q.z = 0.0f;
+		fd->KeyFrame->q.w = 1.0f;
+		fd->KeyFrame->t.x = fd->BonePos.x;
+		fd->KeyFrame->t.y = fd->BonePos.y;
+		fd->KeyFrame->t.z = fd->BonePos.z;
+	}
 }
 
 static RwFrame *SetFrameDataFrameCB(RwFrame *f, void *data)
