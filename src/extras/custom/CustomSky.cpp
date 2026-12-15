@@ -68,6 +68,10 @@ static SkyModelEntry s_skyBoxBase[customsky::PHASE_COUNT];
 static SkyModelEntry s_skyBoxBlend[customsky::PHASE_COUNT];
 static SkyModelEntry s_skyDome;
 static int32 s_mode = CCustomSky::MODE_AUTO;
+// True while re-rendering the dome for env-map/water probes: those passes
+// use the cheap Low cloud tier (3 steps / 1 light sample / 3 octaves) -
+// reflections never need the full-cost6-step march.
+static bool s_probePassLowTier = false;
 static bool s_initialised = false;
 static bool s_hasSkyBox = false;
 static bool s_hasSkyDome = false;
@@ -548,8 +552,10 @@ SkyDomeProcRenderCB(rw::Atomic *atomic, rw::gl3::InstanceDataHeader *header)
 		std::cos(s_windPhase) * s_windRadius * 0.9f,
 		std::sin(s_windPhase) * s_windRadius * 0.9f,
 		Clamp(CWeather::Rain, 0.0f, 1.0f),
-		(float)graphicspresets::EffectiveQualityTier(
-			FrontEndMenuManager.m_PrefsMobileGraphics, graphicspresets::QUALITY_HIGH)
+		s_probePassLowTier
+			? (float)graphicspresets::QUALITY_LOW
+			: (float)graphicspresets::EffectiveQualityTier(
+				FrontEndMenuManager.m_PrefsMobileGraphics, graphicspresets::QUALITY_HIGH)
 	};
 	float balance = Clamp(0.55f * CWeather::Foggyness + 0.62f * CWeather::Rain
 	                     + 0.20f * Max(CWeather::CloudCoverage - 0.7f, 0.0f),
@@ -1522,7 +1528,9 @@ CCustomSky::Render(const CVector &camPos, bool forEnvMap)
 				tg = (uint8)(gg * 255.0f + 0.5f);
 				tb = (uint8)(bb * 255.0f + 0.5f);
 			}
+			s_probePassLowTier = forEnvMap && proc;
 			RenderSkyEntry(s_skyDome, camPos, tr, tg, tb, 255, false);
+			s_probePassLowTier = false;
 			rendered = true;
 		}else if(s_mode == MODE_AUTO && s_hasSkyBox){
 			wantSkyBox = true;
